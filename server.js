@@ -158,7 +158,7 @@ function loadDb() {
       outage: { on: false, chat: '', thread: 0, delay: 3, name: true, ...(g.outage || {}) }, survey: { on: false, days: 30, since: '', ...(g.survey || {}) },
       epAlert: { on: true, ...(g.epAlert || {}) }, wrap: { on: true, days: 5, ...(g.wrap || {}) },
       demoFollow: { on: true, d1: true, d3: true, ...(g.demoFollow || {}) }, bye: { on: true, ...(g.bye || {}) },
-      reviews: { on: true, ...(g.reviews || {}) }, upsell: { on: true, ...(g.upsell || {}) }, anniv: { on: true, days: 3, ...(g.anniv || {}) }, autoReq: { on: true, ...(g.autoReq || {}) }, sleepy: { on: true, days: 7, ...(g.sleepy || {}) }, // v357
+      reviews: { on: true, ...(g.reviews || {}) }, upsell: { on: true, ...(g.upsell || {}) }, anniv: { on: true, days: 3, ...(g.anniv || {}) }, talk: { on: true, ...(g.talk || {}) }, autoReq: { on: true, ...(g.autoReq || {}) }, sleepy: { on: true, days: 7, ...(g.sleepy || {}) }, // v357
       biz: { on: true, group: '', quiet: 3, hours: '10-22', fix: true, rsOn: true, rs: BIZ_RS_DEF, pnOn: true, pn: BIZ_PN_DEF, pnPrices: [25, 40, 55, 70], pnDays: '24 horas', smOn: true, sm: BIZ_SM_DEF, smSetup: 60, smMaint: 30, ...(g.biz || {}) } }; } // v309 · v324: asistente en tu chat privado
   if (!db.botStats || typeof db.botStats !== 'object') db.botStats = { days: {}, miss: {} };
   db.settings.selfDemo = { on: false, hours: 4, servers: [], quality: 'basico', perDay: 20, perHour: 5, userPrefix: 'prueba', userSuffix: '', passMode: 'random', links: [{ code: 'forobeta', name: 'Forobeta', on: true }, { code: 'canal', name: 'Mi canal de Telegram', on: true }], ...(db.settings.selfDemo || {}) }; // v295/v296
@@ -2741,7 +2741,7 @@ function publicData(me) {
   const P = permsOf(me), adm = me.role === 'admin';
   const seeClients = !adm || P.clients || P.support, seeServers = me.role === 'super' || (adm && P.viewServers);
   return {
-    today: today(), now: new Date().toISOString(),
+    today: today(), now: new Date().toISOString(), mainPanel: !LIC_CLIENT, /* v404 */
     me: pubUser(me),
     myTemplates: tplLocked() ? {} : me.templates || {}, // con «mismos mensajes para todos» se guardan, pero no se usan
     myPayOffer: me.payOffer || null,
@@ -3290,11 +3290,17 @@ async function telegramPoll() {
         const msg = u.message;
         if (msg && msg.chat && msg.chat.type === 'private' && Array.isArray(msg.photo) && msg.photo.length) { // v356: foto del error para su aviso
           const pm = db.clients.filter((c) => c.tgChat === msg.chat.id);
-          if (pm.length && botAlive(pm)) { const ph = msg.photo[msg.photo.length - 1].file_id, cap = msg.caption || ''; jobs.push(() => probPhoto(msg.chat.id, pm, ph, cap)); }
+          if (pm.length && botAlive(pm)) { const ph = msg.photo[msg.photo.length - 1].file_id, cap = msg.caption || ''; jobs.push(async () => { const r = await probPhoto(msg.chat.id, pm, ph, cap); if (r === false && tkOn()) return botTalkMedia(msg.chat.id, pm, msg); return r; }); }
+          continue;
+        }
+        if (msg && msg.chat && msg.chat.type === 'private' && typeof msg.text !== 'string' && tkOn() && (msg.voice || msg.audio || msg.video_note || msg.sticker || msg.animation || msg.video || msg.document)) { // v404: audios, stickers…
+          const pm = db.clients.filter((c) => c.tgChat === msg.chat.id);
+          if (pm.length && !botTooFast(msg.chat.id)) jobs.push(() => botTalkMedia(msg.chat.id, pm, msg));
           continue;
         }
         if (!msg || !msg.chat || msg.chat.type !== 'private' || typeof msg.text !== 'string') continue;
         const chat = msg.chat.id, text = msg.text.trim();
+        if (msg.reply_to_message && tkRelay.has(`${chat}:${msg.reply_to_message.message_id}`)) { jobs.push(() => tkRelayBack(msg)); continue; } // v404: el equipo contesta al cliente
         let reply;
         let welcomeBtn = null;
         // Órdenes para los clientes: /suscripcion, /renovar, /app, /calidad, /ayuda (y /start sin código si ya está enlazado)
@@ -3353,7 +3359,7 @@ Si te has equivocado, escríbelo otra vez (tienes una hora).` }).catch(() => {})
         // Texto normal (u orden que no existe) de un cliente enlazado: le enseñamos el menú con botones
         if (mine.length && cmd !== 'stop' && !/^\/start\b/i.test(text) && !/^[uc]\d+_[0-9a-f]{10}$/i.test(text)) {
           if (botTooFast(chat)) continue;
-          jobs.push(() => botReply(chat, 'menu', mine));
+          jobs.push(() => (tkOn() && !/^\//.test(text) ? botTalk(chat, mine, text, msg) : botReply(chat, 'menu', mine))); // v404: entiende lo que le escriben
           continue;
         }
         if (!mine.length && animOn('howto') && (/^\/start\s+(?:video|como)$/i.test(text) || (!/^\//.test(text) && /c[oó]mo\s+funciona|qu[eé]\s+es\s+(?:emby|esto|serviparte)|c[oó]mo\s+va\s+(?:esto|emby)|explica/i.test(text)))) { if (botTooFast(chat)) continue; jobs.push(() => howtoSend(chat)); continue; } // v372: vídeo «¿Cómo funciona?»
@@ -4751,6 +4757,214 @@ async function faultFix(f, actor) {
 }
 const botRate = new Map();
 function botTooFast(chat) { const t = Date.now(), l = botRate.get(chat) || 0; botRate.set(chat, t); if (botRate.size > 5000) botRate.clear(); return t - l < 1200; }
+/* ---------- v404: el bot entiende lo que le escriben y contesta como una persona ----------
+   Sin inteligencia artificial de pago: reconoce frases normales («no me va», «cuándo caduca», «gracias»…),
+   saluda según la hora, contesta audios y stickers, y si no lo entiende ofrece pasarlo a una persona.
+   Cuando un cliente habla con el equipo, respondéis a su mensaje en Telegram y le llega a él. */
+const tkOn = () => !LIC_CLIENT && ((db.settings.grow || {}).talk || {}).on !== false; // solo en tu panel: los alquilados siguen con el bot de siempre
+const tkLast = new Map(); // chat -> último texto que no ha entendido (para «Buscar» o «Que lo lea una persona»)
+const tkAudio = new Map(); // chat -> último audio (para «Que lo escuche una persona»)
+const tkHuman = new Map(); // chat -> { at, cid, ask }: está hablando con el equipo (lo que escriba se os pasa)
+const tkRelay = new Map(); // `${chatEquipo}:${mensaje}` -> { to, cid, at }: al responder a ese aviso, le llega al cliente
+const tkNorm = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/([a-z])\1{2,}/g, '$1').replace(/[^a-z0-9ñ]+/g, ' ').trim();
+const tkPick = (a) => a[Math.floor(Math.random() * a.length)];
+const tkWait = (ms) => new Promise((r) => setTimeout(r, ms));
+const tkFirst = (list) => { const c = bestAcc(list) || {}; const n = String((list.find((x) => !x.buyExtraOf && x.status !== 'trash') || c).panelName || '').trim().split(/\s+/)[0]; return /^[\p{L}]{2,20}$/u.test(n) ? n.charAt(0).toUpperCase() + n.slice(1) : ''; };
+const tkHello = (said) => { const m = /\b(buenos d[ií]as|buenas tardes|buenas noches)\b/i.exec(String(said || '')); if (m) return '¡' + m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase(); const h = new Date().getHours(); return h >= 6 && h < 14 ? '¡Buenos días' : h >= 14 && h < 21 ? '¡Buenas tardes' : '¡Buenas noches'; };
+/** escribe como una persona: primero «escribiendo…» y un momento de espera según lo largo que sea */
+async function tkSay(chat, text, kb, html) {
+  tgTyping(chat); await tkWait(Math.min(1600, 450 + String(text).length * 6));
+  return tg('sendMessage', { chat_id: chat, text, disable_web_page_preview: true, ...(html ? { parse_mode: 'HTML' } : {}), ...(kb ? { reply_markup: kb } : {}) });
+}
+/** v404: fuera de horario (por defecto de 22:00 a 10:00) no hay nadie: lo decimos claro */
+const tkNight = () => { const r = bizHours(); return r && r.out ? r : null; };
+const tkSelfKb = () => tkKb([[tkB('💳 Renovar', 'renovar'), tkB('🔧 Algo no funciona', 'problemas')], [tkB('🔑 Mis datos', 'datos'), tkB('📋 Mi cuenta', 'estado')], [tkB('🏠 Menú', 'menu')]]);
+const tkClosedTxt = (r) => `🌙 <b>Ahora estamos cerrados.</b> Abrimos ${r.when} a las <b>${r.open}</b>.\n\nPor la noche no hay nadie del equipo, pero <b>el bot funciona siempre</b>: puedes renovar, ver tus datos y arreglar los problemas tú solo con los botones 👇`;
+/** «Ya se lo he pasado al equipo»: de día o de noche */
+function tkDone(chat, name, pre = '') {
+  const r = tkNight();
+  if (r) return tkSay(chat, `${pre}📝 Apuntado${name ? ', ' + name : ''}. Ahora estamos cerrados 🌙 Te contestamos <b>${r.when} a partir de las ${r.open}</b>.\n\nMientras, el bot te ayuda con todo lo demás 👇`, tkSelfKb(), true);
+  return tkSay(chat, `${pre}📨 ¡Hecho${name ? ', ' + name : ''}! Ya se lo he pasado a una persona del equipo. Te contestamos por aquí mismo 🙂`);
+}
+const tkReact = (chat, mid, emoji) => (mid ? tg('setMessageReaction', { chat_id: chat, message_id: mid, reaction: [{ type: 'emoji', emoji }] }).catch(() => {}) : null);
+const tkKb = (rows) => ({ inline_keyboard: rows });
+const tkB = (t, k) => ({ text: t, callback_data: 'bm:' + k });
+/** Qué quiere decir: devuelve { k, q } (q = título si pregunta por una peli) */
+function tkIntent(raw) {
+  const n = tkNorm(raw), w = n.split(' ').filter(Boolean).length;
+  if (!n) return { k: 'risa' }; // solo emojis
+  if (/^((ja|je|ji|jo|ha|he)+j?|xd+|lol|jaj+a*|jej+e*)( (ja|je|xd)+)*$/.test(n)) return { k: 'risa' };
+  if (/\b(hablar|habla|hablo) con (alguien|una persona|una persona real|un humano|vosotros|usted|el equipo|soporte|el jefe|el encargado|el administrador)\b|\b(persona real|un humano|un agente|operador|atencion al cliente|me atienda alguien|que me llamen|llamame|quiero hablar)\b/.test(n)) return { k: 'human' };
+  if (/\b(darme de baja|dar de baja|me doy de baja|cancelar|anular|no quiero seguir|no voy a renovar|no renuevo|dejarlo)\b/.test(n)) return { k: 'baja' };
+  if (/\b(contrasena|contrasenia|clave|password|pass|usuario|mis datos|datos de acceso|no me deja entrar|no puedo entrar|no consigo entrar|no entra|me pide (el )?(usuario|la contrasena|codigo)|incorrect[oa]s?)\b/.test(n)) return { k: 'datos' };
+  if (/\b(cuando (me )?(caduca|vence|termina|acaba|se acaba|expira)|cuantos dias|cuanto me queda|cuanto tiempo me queda|hasta cuando|fecha de (caducidad|vencimiento)|me queda(n)? dias|caducado|se me ha caducado|ha caducado|vencid[oa])\b/.test(n)) return { k: 'estado' };
+  if (/\b(cuanto cuesta|cuanto vale|cuanto es|cuanto sale|precio|precios|tarifa|tarifas|planes|ofertas?|descuento)\b/.test(n)) return { k: 'precios' };
+  if (/\b(renovar|renuevo|renueva|renovacion|pagar|pago|pagarte|pagaros|bizum|paypal|tarjeta|transferencia|abonar|suscribirme|seguir otro mes|otro mes|un mes mas)\b/.test(n)) return { k: 'renovar' };
+  if (/\b(no (me |nos )?(va|funciona|carga|abre|arranca|se ve|se oye|tira|anda)|no va bien|va mal|va lento|lento|se (corta|para|queda|congela|traba|cuelga|pilla|sale|cierra)|cortes|cortando|congelad[oa]|pixelad[oa]|buffer|cargando|pantalla negra|sin sonido|sin imagen|no hay sonido|error|fallo|falla|problema|problemas|averia|caid[oa]|se ha caido|no tira|ruido|ruidos|raro|rara|limite|transmision|demasiadas pantallas|no se escucha|sin audio|desincronizad[oa]|va atrasad[oa])\b/.test(n)) return { k: 'problemas' };
+  if (/\b(instalar|instalo|descargar|descargo|app|aplicacion|fire ?stick|firestick|smart ?tv|android|iphone|ipad|tv ?box|como (lo|la|se) (pongo|pone|instalo|veo)|donde (lo|la|se) (veo|pongo|descargo))\b/.test(n)) return { k: 'guia' };
+  if (/\b(pantallas|dispositivos|aparatos|cuantas teles|cuantas tv|en cuantos|a la vez)\b/.test(n)) return { k: 'aparatos' };
+  if (/\b(calidad|4k|uhd|full ?hd|se ve borroso|borroso)\b/.test(n)) return { k: 'calidad' };
+  if (/\b(estrenos|novedades|que hay de nuevo|que hay nuevo|lo ultimo|nuevas pelis|pelis nuevas|series nuevas)\b/.test(n)) return { k: 'novedades' };
+  if (/\b(invitar|invito|recomendar|recomiendo|amigo|amiga|plan amigo|codigo de amigo)\b/.test(n)) return { k: 'invitar' };
+  { const m = /^(?:hola |buenas |oye |una pregunta )?(?:teneis|tienes|tienen|hay|esta|estan|tendreis|tendrias|existe)(?: la| el| los| las)?(?: peli| pelicula| serie)?\s+(.{2,60}?)\s*$/.exec(n); if (m && !/^(alguien|algun problema|problemas?|servicio|todo bien|bien)$/.test(m[1])) return { k: 'buscar', q: String(raw).replace(/^\s*(hola|buenas|oye|una pregunta)[,!. ]*/i, '').replace(/^(?:¿)?\s*(?:ten[eé]is|tienes|tienen|hay|est[aá]n?|tendr[eé]is|tendr[ií]as|existe)\s+(?:la |el |los |las )?(?:peli |pel[ií]cula |serie )?/i, '').replace(/[?¿!]+/g, '').trim() }; }
+  { const m = /^(?:podeis|puedes|podriais|podrias|me podeis|me puedes) (?:poner|subir|anadir|añadir|meter|traer)(?: la| el)?(?: peli| pelicula| serie)?\s+(.{2,60})$/.exec(n); if (m) return { k: 'pedir', q: String(raw).replace(/^.*?\b(?:poner|subir|a[nñ]adir|meter|traer)\s+(?:la |el )?(?:peli |pel[ií]cula |serie )?/i, '').replace(/[?¿!]+/g, '').trim() || m[1] }; }
+  if (w <= 6 && /^(muchas |mil )?(gracias|grax|thx|thanks|ty)\b|\b(gracias|muchas gracias|mil gracias|eres un crack|sois unos cracks|genial gracias)\b/.test(n)) return { k: 'gracias' };
+  if (w <= 4 && /^(ok|okey|okay|oki|vale|vale vale|de acuerdo|entendido|perfecto|genial|estupendo|guay|listo|hecho|bien|muy bien|todo bien|ya esta|ya funciona|ya va|solucionado|si|no)$/.test(n)) return { k: 'ok' };
+  if (w <= 6 && /\b(adios|hasta luego|hasta manana|hasta pronto|chao|chau|nos vemos|bye|buenas noches a ti)\b/.test(n)) return { k: 'adios' };
+  if (w <= 6 && /^(hola|holi|buenas|buenos dias|buenas tardes|buenas noches|hey|ey|hello|hi|saludos|que tal|como estas|como estais|wenas)\b/.test(n)) return { k: 'hola' };
+  if (/^(estado|servidor|funciona el servidor|va el servidor|hay algun problema|esta caido|todo bien por ahi)$/.test(n)) return { k: 'servidor' };
+  return { k: '', n, w };
+}
+/** Un saludo que separa el «hola» del resto: «Hola, no me va» → saluda y luego responde a «no me va» */
+function tkSplitHello(raw) {
+  const m = /^\s*(buenos d[ií]as|buenas tardes|buenas noches|hola+|holi|buenas+|hey|ey|wenas)\b[\s,.!¡]*(.*)$/i.exec(String(raw || ''));
+  return m && m[2] && m[2].trim().length >= 3 ? m[2].trim() : '';
+}
+/** ¿A quién le llega cuando un cliente quiere hablar con una persona? Igual que los avisos de fallos */
+function tkStaffChats(c) {
+  const o = db.users.find((u) => u.id === c.ownerId), rs = o && (o.role === 'reseller' || o.role === 'sub'), to = new Set();
+  if (rs) for (const ch of userChats(o)) to.add(ch);
+  if (!rs || !to.size) for (const u of db.users) if (!u.disabled && u.tgChat && (u.role === 'super' ? (u.secAlerts || {}).payments !== false : u.role === 'admin' && (u.secAlerts || {}).payments === true)) for (const ch of userChats(u)) to.add(ch);
+  return [...to];
+}
+/** Se lo pasamos al equipo. Respondiendo a este aviso en Telegram, le llega al cliente */
+async function tkToStaff(chat, list, text, from, opt = {}) {
+  const c = bestAcc(list); if (!c) return;
+  const o = db.users.find((u) => u.id === c.ownerId), rs = o && (o.role === 'reseller' || o.role === 'sub');
+  const head = `💬 ${c.panelName} (@${c.embyName})${from && from.username ? ` · t.me/${from.username}` : ''} te escribe por el bot${tkNight() ? ' 🌙 (fuera de horario: le he dicho que le contestáis al abrir)' : ''}${rs ? `\n💼 Revendedor: ${o.name}` : ''}`;
+  const body = opt.media ? `${head}\n\n${opt.media}` : `${head}:\n\n«${String(text).slice(0, 1500)}»`;
+  const tail = '\n\n↩️ Responde a este mensaje (mantenlo pulsado › Responder) y se lo mando yo.';
+  let sent = 0;
+  for (const ch of tkStaffChats(c)) {
+    try {
+      const r = await tg('sendMessage', { chat_id: ch, text: body + tail, disable_web_page_preview: true });
+      if (r && r.message_id) { tkRelay.set(`${ch}:${r.message_id}`, { to: chat, cid: c.id, at: Date.now() }); sent++; }
+      if (opt.mid) { const f = await tg('forwardMessage', { chat_id: ch, from_chat_id: chat, message_id: opt.mid }).catch(() => null); if (f && f.message_id) tkRelay.set(`${ch}:${f.message_id}`, { to: chat, cid: c.id, at: Date.now() }); }
+    } catch (e) { /* ese Telegram no está disponible */ }
+  }
+  if (tkRelay.size > 800) for (const k of [...tkRelay.keys()].slice(0, tkRelay.size - 800)) tkRelay.delete(k);
+  tkHuman.set(chat, { at: Date.now(), cid: c.id });
+  await lock(async () => { addLog('aviso', c, `Quiere hablar con una persona (bot): «${String(text || opt.media || '').slice(0, 200)}»`, null); saveDb(); }).catch(() => {});
+  return sent;
+}
+/** El equipo responde al aviso: se lo mandamos al cliente */
+async function tkRelayBack(msg) {
+  const rp = msg.reply_to_message; if (!rp) return false;
+  const r = tkRelay.get(`${msg.chat.id}:${rp.message_id}`); if (!r) return false;
+  const u = db.users.find((x) => !x.disabled && isStaff(x) && userChats(x).includes(msg.chat.id)); if (!u) return false;
+  const text = String(msg.text || '').trim(); if (!text) return false;
+  const c = db.clients.find((x) => x.id === r.cid);
+  try {
+    await tg('sendMessage', { chat_id: r.to, parse_mode: 'HTML', text: `💬 <b>Te contesta el equipo:</b>\n\n${hEsc(text)}` });
+    tkHuman.set(r.to, { at: Date.now(), cid: r.cid });
+    tg('sendMessage', { chat_id: msg.chat.id, text: `✅ Enviado a ${c ? c.panelName : 'el cliente'}. Si te contesta, te llega aquí.`, reply_to_message_id: msg.message_id }).catch(() => {});
+    if (c) lock(async () => { addLog('aviso', c, `${u.name} le ha contestado por el bot: «${text.slice(0, 200)}»`, u); saveDb(); }).catch(() => {});
+  } catch (e) { tg('sendMessage', { chat_id: msg.chat.id, text: `⚠️ No se lo he podido mandar: ${e.message}` }).catch(() => {}); }
+  return true;
+}
+/** Lo que no ha entendido (lo ves en el panel para saber qué preguntan) */
+function tkHuh(text, c) {
+  const st = db.botStats || (db.botStats = { days: {}, miss: {} }), a = st.huh || (st.huh = []);
+  a.unshift({ t: String(text).slice(0, 120), at: new Date().toISOString(), name: c ? c.panelName : '' }); st.huh = a.slice(0, 40);
+}
+/** El cliente ha escrito algo con sus palabras */
+async function botTalk(chat, list, text, msg) {
+  const c = bestAcc(list), name = tkFirst(list), mid = msg && msg.message_id, from = (msg && msg.from) || {};
+  // está hablando con el equipo: se lo pasamos sin más (y un 👍 para que sepa que llegó)
+  const hw = tkHuman.get(chat);
+  if (hw && Date.now() - hw.at < 30 * 60000) {
+    if (hw.ask) { tkHuman.delete(chat); await tkToStaff(chat, list, text, from); botStat('talkHuman', c); return tkDone(chat, name); }
+    await tkToStaff(chat, list, text, from); tkReact(chat, mid, '👍'); return;
+  }
+  const alive = botAlive(list), rest = tkSplitHello(text), it = tkIntent(rest || text);
+  // si empieza por «hola» y luego dice algo más, primero saluda
+  if (rest && it.k && !['hola', 'gracias', 'ok', 'adios'].includes(it.k)) await tkSay(chat, `${tkHello(text)}${name ? ', ' + name : ''}! 😊`);
+  botStat(it.k ? 'talk' : 'talkMiss', c);
+  const intro = (t) => tkSay(chat, t);
+  switch (it.k) {
+    case 'hola': {
+      const f = db.faults.find((x) => x.chat === chat && x.status === 'pending' && Date.now() - Date.parse(x.at) < 3 * 86400000);
+      const down = outDownFor(chat, list);
+      const lines = [`${tkHello(text)}${name ? ', ' + name : ''}! 😊 ${tkPick(['¿En qué te puedo ayudar?', '¿Qué tal todo? Dime en qué te ayudo.', '¿Qué necesitas? Aquí estoy.'])}`];
+      if (down) lines.push('', '🔴 Por cierto: ahora mismo tu servidor tiene un problema. No es cosa tuya, ya lo estamos arreglando y te aviso aquí en cuanto vuelva.');
+      else if (f) lines.push('', `🛠️ Lo que nos contaste («${f.text.slice(0, 60)}${f.text.length > 60 ? '…' : ''}») ya lo tiene el equipo. Te avisamos en cuanto esté.`);
+      { const r = tkNight(); if (r) lines.push('', `🌙 Ahora estamos cerrados (abrimos ${r.when} a las ${r.open}), pero yo funciono siempre: casi todo lo puedes hacer tú solo aquí.`); }
+      lines.push('', 'Puedes escribirme con tus palabras (por ejemplo «no me va», «cuándo caduca» o el nombre de una peli) o tocar un botón 👇');
+      return tkSay(chat, lines.join('\n'), tkKb(alive ? [[tkB('🔧 Algo no funciona', 'problemas'), tkB('💳 Renovar', 'renovar')], [tkB('📋 Mi cuenta', 'estado'), tkB('🏠 Menú', 'menu')]] : [[tkB('💳 Renovar', 'renovar')], [tkB('🏠 Menú', 'menu')]]));
+    }
+    case 'gracias':
+      tkReact(chat, mid, '❤');
+      return tkSay(chat, tkPick([`¡A ti${name ? ', ' + name : ''}! 😊 Aquí estoy para lo que necesites.`, '¡De nada! Que lo disfrutes 🍿', `¡Un placer${name ? ', ' + name : ''}! Si necesitas algo más, escríbeme 🙌`]));
+    case 'ok':
+      return tkReact(chat, mid, '👍');
+    case 'risa':
+      return tkReact(chat, mid, '😁');
+    case 'adios': {
+      const h = new Date().getHours();
+      return tkSay(chat, h >= 21 || h < 6 ? `¡Buenas noches${name ? ', ' + name : ''}! Que descanses 🌙` : tkPick([`¡Hasta luego${name ? ', ' + name : ''}! Que lo disfrutes 🍿`, '¡Hasta pronto! Aquí me tienes para lo que sea 👋']));
+    }
+    case 'baja':
+      await tkToStaff(chat, list, text, from); botStat('talkHuman', c);
+      { const r = tkNight(); return tkSay(chat, `Vaya${name ? ', ' + name : ''}, qué pena 😕 Se lo he pasado a una persona del equipo para que te ayude con eso. ${r ? `Ahora estamos cerrados 🌙: te escribimos ${r.when} a partir de las ${r.open}.` : 'Te escribimos por aquí mismo.'}\n\nSi es porque algo no te va bien, cuéntamelo: muchas veces tiene arreglo rápido 🙂`); }
+    case 'human':
+      if (rest || tkNorm(text).split(' ').length > 9) { await tkToStaff(chat, list, text, from); botStat('talkHuman', c); return tkDone(chat, name); }
+      tkHuman.set(chat, { at: Date.now(), cid: c.id, ask: true });
+      { const r = tkNight(); if (r) return tkSay(chat, `${tkClosedTxt(r)}\n\n✍️ Si aun así quieres dejarnos un mensaje, escríbemelo y lo vemos ${r.when} a primera hora.`, tkSelfKb(), true); }
+      return tkSay(chat, `¡Claro${name ? ', ' + name : ''}! 🙂 Cuéntame en un mensaje qué necesitas y se lo paso ahora mismo a una persona del equipo.`);
+    case 'estado': {
+      const acc = list.filter((x) => !x.demo && x.status !== 'trash').sort((a, b) => String(a.expires).localeCompare(String(b.expires)));
+      const x = acc[0];
+      if (!x) return botReply(chat, 'estado', list);
+      const left = diffDays(x.expires, today()), dd = new Date(x.expires + 'T12:00:00'), DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'], MS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+      const when = `el ${DIAS[dd.getDay()]} ${dd.getDate()} de ${MS[dd.getMonth()]}`, who = acc.length > 1 ? ` (${x.panelName})` : '';
+      const auto = x.sub && x.sub.status === 'active' && !x.sub.cancelAt;
+      const t = left < 0 ? `Tu cuenta${who} caducó ${when} 😕 Si la renuevas, vuelve a funcionar al momento.` : left === 0 ? `Tu cuenta${who} vence hoy ⏰${auto ? ' Se renueva sola, no tienes que hacer nada ✅' : ' Si la renuevas ahora, no te quedas sin ver nada.'}`
+        : `Te ${left === 1 ? 'queda 1 día' : `quedan ${left} días`}${name ? ', ' + name : ''} 😊 Tu cuenta${who} vence ${when}.${auto ? '\n🔁 Se renueva sola: no tienes que hacer nada.' : left <= 7 ? '\nSi quieres, puedes renovarla ya y no pierdes ningún día 👇' : ''}`;
+      const pay = !auto && cpEligible(x) && cpScreens(x, cpCtx(x)).length && siteBase() ? [[{ text: '💳 Renovar', url: cpLink(x) }]] : [];
+      return tkSay(chat, t, tkKb([...pay, [tkB('📋 Ver mi cuenta', 'estado'), tkB('🏠 Menú', 'menu')]]));
+    }
+    case 'problemas':
+      if (outDownFor(chat, list)) return tkSay(chat, `😕 Tienes razón${name ? ', ' + name : ''}: ahora mismo tu servidor tiene un problema. No es cosa tuya ni de tu aparato.\n\nYa lo estamos arreglando y te escribo aquí en cuanto vuelva ✅`);
+      await intro(tkPick([`Vaya, siento que te pase eso${name ? ', ' + name : ''} 😕 Vamos a arreglarlo.`, 'Uy, vamos a mirarlo ahora mismo 🛠️', `Tranquilo${name ? ', ' + name : ''}, esto suele tener arreglo rápido 😉`]));
+      return botReply(chat, 'problemas', list);
+    case 'datos': await intro(tkPick(['Claro, aquí tienes tus datos para entrar 👇', 'Sin problema, te los paso 👇'])); return botReply(chat, 'datos', list);
+    case 'renovar': await intro(tkPick(['¡Claro! Renovar es muy fácil 👇', '¡Genial! Te lo pongo fácil 👇'])); return botReply(chat, 'renovar', list);
+    case 'precios': await intro('Te paso los precios 👇'); return botReply(chat, 'precios', list);
+    case 'guia': await intro('Te explico cómo ponerlo, paso a paso 👇'); return botReply(chat, 'guia', list);
+    case 'aparatos': await intro('Mira, aquí ves tus pantallas 👇'); return botReply(chat, 'aparatos', list);
+    case 'calidad': return botReply(chat, 'calidad', list);
+    case 'novedades': await intro('¡Mira lo último que ha llegado! 🍿'); return botReply(chat, 'novedades', list);
+    case 'invitar': return botReply(chat, 'invitar', list);
+    case 'servidor': return botReply(chat, 'servidor', list);
+    case 'buscar': if (alive && it.q && it.q.length >= 2) { tgTyping(chat); return botSearch(chat, list, it.q); } return botReply(chat, 'buscar', list);
+    case 'pedir': if (alive && it.q) return botRequest(chat, list, it.q); return botReply(chat, 'menu', list);
+    default: {
+      tkLast.set(chat, String(text).slice(0, 60)); if (tkLast.size > 3000) tkLast.clear();
+      await lock(async () => { tkHuh(text, c); saveDb(); }).catch(() => {});
+      const q = String(text).trim(), titleLike = alive && q.length >= 2 && q.length <= 40 && (it.w || 9) <= 6 && !/[?¿]/.test(q);
+      const rows = [];
+      if (titleLike) rows.push([{ text: `🔎 Buscar «${q.slice(0, 28)}»`, callback_data: 'tk:s' }]);
+      const nr = tkNight();
+      rows.push([tkB('🔧 Algo no funciona', 'problemas'), tkB('💳 Renovar', 'renovar')], [tkB('📋 Mi cuenta', 'estado'), tkB('🔑 Mis datos', 'datos')], [{ text: nr ? `📝 Dejar mensaje para ${nr.when}` : '💬 Que lo lea una persona', callback_data: 'tk:h' }], [tkB('🏠 Menú', 'menu')]);
+      return tkSay(chat, tkPick(['Mmm, no estoy seguro de haberte entendido 🤔 ¿Es sobre alguna de estas cosas?', 'Perdona, no te he pillado del todo 🙈 ¿Me dices sobre qué es?', 'Creo que no te he entendido bien 😅 ¿Es alguna de estas?']) + (titleLike ? '\n\nSi es una peli o serie, toca «Buscar».' : '') + (nr ? `\n\n🌙 Ahora estamos cerrados: si lo dejas para una persona, lo vemos ${nr.when} a partir de las ${nr.open}.` : ''), tkKb(rows));
+    }
+  }
+}
+/** Audios, notas de vídeo, stickers y gifs */
+async function botTalkMedia(chat, list, msg) {
+  const name = tkFirst(list), hw = tkHuman.get(chat);
+  if (hw && Date.now() - hw.at < 30 * 60000 && (msg.voice || msg.audio || msg.video_note || msg.video || msg.document || msg.photo)) {
+    await tkToStaff(chat, list, '', msg.from, { media: msg.voice || msg.audio ? '🎤 Te ha mandado un audio (justo debajo).' : msg.photo ? '📸 Te ha mandado una foto (justo debajo).' : '📎 Te ha mandado un archivo (justo debajo).', mid: msg.message_id });
+    return tkReact(chat, msg.message_id, '👍');
+  }
+  if (msg.photo) tkAudio.set(chat, msg.message_id);
+  if (msg.photo) return tkSay(chat, `📸 ¡Gracias por la foto${name ? ', ' + name : ''}! ¿Me cuentas qué pasa? Escríbemelo o toca una opción 👇`, tkKb([[tkB('🔧 Algo no funciona', 'problemas')], [{ text: '💬 Que la vea una persona', callback_data: 'tk:f' }], [tkB('🏠 Menú', 'menu')]]));
+  if (msg.voice || msg.audio || msg.video_note) tkAudio.set(chat, msg.message_id);
+  if (msg.voice || msg.audio || msg.video_note) return tkSay(chat, tkPick([`🙈 Perdona${name ? ', ' + name : ''}, todavía no puedo escuchar audios. ¿Me lo escribes en un mensaje? Así te ayudo enseguida 🙂`, '🎧 ¡Uy! Los audios no los puedo escuchar 😅 Escríbemelo en un mensaje y te ayudo al momento.']),
+    tkKb([[{ text: tkNight() ? `📝 Dejarlo para ${tkNight().when}` : '💬 Que lo escuche una persona', callback_data: 'tk:a' }], [tkB('🏠 Menú', 'menu')]]));
+  if (msg.sticker || msg.animation) return tkReact(chat, msg.message_id, tkPick(['😁', '❤', '🔥']));
+  return null;
+}
 const hEsc = (x) => String(x == null ? '' : x).replace(/[&<>]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[ch]));
 const PROBS = [
   // v355: «No carga» y «Se corta o va lento» van juntos, con preguntas y botones (ver probCortes)
@@ -5290,6 +5504,16 @@ async function botCallback(cq) {
   if (data === 'bx:go') return buyExtraAsk(chat); // v373: otra cuenta
   if (data === 'bx:skip') return buyExtra(chat, cq.from || {}, '');
   if (data === 'hw:go') { if (botTooFast(chat)) return; return howtoSend(chat); } // v372
+  if (/^tk:[shaf]$/.test(data)) { // v404: «Buscar», «Que lo lea / escuche / vea una persona»
+    const mine = db.clients.filter((c) => c.tgChat === chat); if (!mine.length || botTooFast(chat)) return;
+    const k = data[3], name = tkFirst(mine), fr = cq.from || {};
+    if (k === 's') { const q = tkLast.get(chat); return q ? botSearch(chat, mine, q) : botReply(chat, 'buscar', mine); }
+
+    if (k === 'a' || k === 'f') { const mid = tkAudio.get(chat); if (!mid) return; tkAudio.delete(chat); await tkToStaff(chat, mine, '', fr, { media: k === 'a' ? '🎤 Te ha mandado un audio (justo debajo).' : '📸 Te ha mandado una foto (justo debajo).', mid }); botStat('talkHuman', bestAcc(mine)); return tkDone(chat, name); }
+    const t = tkLast.get(chat); tkLast.delete(chat);
+    if (!t) { tkHuman.set(chat, { at: Date.now(), cid: bestAcc(mine).id, ask: true }); const r = tkNight(); return r ? tkSay(chat, `${tkClosedTxt(r)}\n\n✍️ Si aun así quieres dejarnos un mensaje, escríbemelo y lo vemos ${r.when} a primera hora.`, tkSelfKb(), true) : tkSay(chat, '¡Claro! 🙂 Cuéntame en un mensaje qué necesitas y se lo paso a una persona del equipo.'); }
+    await tkToStaff(chat, mine, t, fr); botStat('talkHuman', bestAcc(mine)); return tkDone(chat, name);
+  }
   if (data === 'by:duda') { const ct = botContact(); const c = db.clients.find((x) => x.buyPend && x.buyChat === chat); if (c) notifyStaff('payments', `💬 ${c.panelName} empezó a comprar desde el bot y tiene una duda. Escríbele${c.telegram ? ' a ' + c.telegram : ''} 🙂`); return tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: `💬 ¡Claro! Escríbenos y te ${bizHours() && bizHours().out ? 'contestamos en cuanto abramos' : 'contestamos enseguida'}:\n${hEsc(ct || '')}\n\nYa les he avisado de que vas a escribir 😊${nightLine() ? '\n\n' + nightLine() : ''}` }); } // v359 · v367: de noche, aviso de horario
   if (data === 'bf:ok') return tg('sendMessage', { chat_id: chat, text: '🎉 ¡Genial! Nos alegra mucho.\n\nQue lo disfrutes 🍿 Si algún día necesitas algo, toca «Ayuda y soporte técnico» en el menú.', reply_markup: { inline_keyboard: [[{ text: '🍿 Ver lo último que ha llegado', callback_data: 'bm:novedades' }], [{ text: '🎁 Invita a un amigo', callback_data: 'bm:invitar' }]] } }); // v359
   if (data === 'dv:list' || SD_DEV.some((x) => data === 'dv:' + x[0])) { // v300: pasos de la demo según el aparato (v309: sin pisar «Mis aparatos»)
@@ -8357,7 +8581,7 @@ route('GET', '/api/grow', SUPER, () => {
   return { cfg: g, conv: convStats(), bot: !!db.settings.notices.telegram.token, winback: { d7: sent('w7'), d30: sent('w30'), back, want, expired }, survey: { dist, total: votes.length, asked, low, avg: votes.length ? votes.reduce((n, c) => n + c.survey.n, 0) / votes.length : 0 },
     df: { f1: db.clients.filter((c) => (c.dfSent || []).includes('f1')).length, f3: db.clients.filter((c) => (c.dfSent || []).includes('f3')).length, back: db.clients.filter((c) => (c.dfSent || []).length && !c.demo).length },
     bye: BYE.map(([k, t]) => [t, db.clients.filter((c) => c.leftWhy && c.leftWhy.k === k).length]), byeList: db.clients.filter((c) => c.leftWhy).sort((a, b) => b.leftWhy.at.localeCompare(a.leftWhy.at)).slice(0, 20).map((c) => ({ id: c.id, name: c.panelName, emby: c.embyName, why: (BYE.find((x) => x[0] === c.leftWhy.k) || [])[1] || '', at: c.leftWhy.at, how: c.leftWhy.how, whatsapp: c.whatsapp || '', telegram: c.telegram || '' })),
-    tgLinked, rooms, sleepy, live: live.length, outage: growChat(), ep: botStatSum(['ep'], 30).ep, wrapN: botStatSum(['wrap'], 30).wrap, reviews: db.reviews.slice(0, 60).map((r) => ({ id: r.id, name: r.name, text: r.text, at: r.at, status: r.status })), areqN: botStatSum(['areq'], 30).areq || 0, areqPend: db.requests.filter((r) => r.status === 'pending').length, slN: botStatSum(['sleepy'], 30).sleepy || 0, slBack: botStatSum(['slback'], 30).slback || 0, watching: Object.keys(watchLoad()).length,
+    tgLinked, rooms, sleepy, talkOk: !LIC_CLIENT, talk: { ...botStatSum(['talk', 'talkMiss', 'talkHuman'], 30), huh: ((db.botStats || {}).huh || []).slice(0, 12) }, live: live.length, outage: growChat(), ep: botStatSum(['ep'], 30).ep, wrapN: botStatSum(['wrap'], 30).wrap, reviews: db.reviews.slice(0, 60).map((r) => ({ id: r.id, name: r.name, text: r.text, at: r.at, status: r.status })), areqN: botStatSum(['areq'], 30).areq || 0, areqPend: db.requests.filter((r) => r.status === 'pending').length, slN: botStatSum(['sleepy'], 30).sleepy || 0, slBack: botStatSum(['slback'], 30).slback || 0, watching: Object.keys(watchLoad()).length,
     biz: { conn: g.biz.conn ? { on: g.biz.conn.on, can: g.biz.conn.can, at: g.biz.conn.at, name: g.biz.conn.name } : null, conns: Object.values(bizConns()).map((v) => ({ name: v.name, on: v.on, can: v.can, at: v.at })), pending: g.biz.pending ? { name: g.biz.pending.name, username: g.biz.pending.username, at: g.biz.pending.at } : null, diag: g.biz.diag || '', lastMsg: g.biz.lastMsg || '', n: botStatSum(['biz'], 30).biz || 0, chats: Object.keys(bizSt()).length, wants: Object.values(bizSt()).filter((x) => x.wants && Date.now() - Date.parse(x.wants) < 30 * 86400000).length, fix: botStatSum(['bizfix'], 30).bizfix || 0, rsRead: botStatSum(['bizrs'], 30).bizrs || 0, rsWant: Object.values(bizSt()).filter((x) => x.rs && Date.now() - Date.parse(x.rs) < 30 * 86400000).length, pnRead: botStatSum(['bizpn'], 30).bizpn || 0, pnWant: Object.values(bizSt()).filter((x) => x.pn && Date.now() - Date.parse(x.pn.at) < 30 * 86400000).length, smRead: botStatSum(['bizsm'], 30).bizsm || 0, smWant: Object.values(bizSt()).filter((x) => x.sm && Date.now() - Date.parse(x.sm.at) < 30 * 86400000).length,
       ...(() => { const st = bizSt(), from = (c) => c && c.tgChat != null && st[String(c.tgChat)] && st[String(c.tgChat)].first; // v331: lo que te ha traído el asistente
         const demos = db.clients.filter((c) => c.selfDemo && from(c) && Date.parse(c.createdAt || 0) >= from(c)).length;
@@ -8378,6 +8602,7 @@ route('PUT', '/api/grow', SUPER, ({ me, body }) => lock(async () => {
   if (b.upsell) g.upsell.on = !!b.upsell.on; // v370
   if (b.anniv) { g.anniv.on = !!b.anniv.on; if ([0, 1, 2, 3, 5, 7].includes(Number(b.anniv.days))) g.anniv.days = Number(b.anniv.days); }
   if (b.autoReq) g.autoReq.on = !!b.autoReq.on; // v357
+  if (b.talk && !LIC_CLIENT) g.talk.on = !!b.talk.on; // v404 (solo tu panel)
   if (b.sleepy) { g.sleepy.on = !!b.sleepy.on; if ([5, 7, 10, 14].includes(Number(b.sleepy.days))) g.sleepy.days = Number(b.sleepy.days); }
   if (b.wrap) { g.wrap.on = !!b.wrap.on; if ([3, 5, 7].includes(Number(b.wrap.days))) g.wrap.days = Number(b.wrap.days); }
   addLog('ajustes', null, 'Ajustes de «Crecer» cambiados', me);

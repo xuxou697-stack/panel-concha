@@ -3641,6 +3641,7 @@ function render() {
   $('#who').innerHTML = `<b>${esc(d.me.name)}</b><br>${ROLE[d.me.role]}, ${!pays() ? 'créditos ilimitados' : plural(d.me.credits, 'crédito', 'créditos')}`;
   applyBrand(d.settings.brand); applyLook(d.settings.look); applyTheme();
   if (d.salesEmail !== undefined) SALES = d.salesEmail || '';
+  if (d.mainPanel !== undefined) MAIN_PANEL = !!d.mainPanel; /* v404 */
   { const ss = $('#sideSales'); if (ss) ss.innerHTML = ''; } // v288: fuera del menú; está en Mi cuenta › Perfil (y en la pantalla de entrada)
   clearInterval(S.liveTimer);
   const fn = { hoy: vHoy, resumen: vResumen, crecer: () => vCrecer('crecer'), botauto: () => vCrecer('bot'), invita: vInvita, autodemo: vAutoDemo, botstats: vBotStats, canales: vCanales, misnov: vMisNov, bot: vBot, botcfg: vBotCfg, cuentas: vCuentas, calendario: vCalendario, papelera: vPapelera, directo: vDirecto, equipo: vEquipo, creditos: vCreditos, movimientos: vMovimientos, ajustes: vAjustes, nuevo: vNuevo, cobros: vCobros, avisos: vAvisos, auditoria: vAuditoria, servidores: vServidores,
@@ -5774,7 +5775,7 @@ function vCrecer(mode = 'crecer') {
   // v278: «Crecer» (para ti: resumen semanal, plazas, quién no ve) y «Mensajes automáticos» del Bot (para tus clientes)
   const isBot = mode === 'bot', TT = isBot ? 'Mensajes automáticos' : 'Crecer';
   const sub = isBot ? 'Mensajes que el bot manda solo a tus clientes para no perderlos. Enciende los que quieras.' : 'Lo que te ayuda a ver cómo va el negocio y a tener sitio para clientes nuevos.';
-  const show = (k) => (isBot ? ['biz', 'winback', 'demoFollow', 'bye', 'epAlert', 'wrap', 'survey', 'outage', 'autoReq', 'sleepy', 'reviews', 'upsell', 'anniv'] : ['weekly']).includes(k);
+  const show = (k) => (isBot ? ['biz', 'talk', 'winback', 'demoFollow', 'bye', 'epAlert', 'wrap', 'survey', 'outage', 'autoReq', 'sleepy', 'reviews', 'upsell', 'anniv'] : ['weekly']).includes(k);
   const g = S.grow;
   if (!g || (g.at && Date.now() - g.at > 20000)) { loadGrow(); return head(TT, sub) + '<div class="panel"><div class="empty loading">Cargando…</div></div>'; }
   if (g.busy) return head(TT, sub) + '<div class="panel"><div class="empty loading">Cargando…</div></div>';
@@ -5815,7 +5816,7 @@ function vCrecer(mode = 'crecer') {
       ${sw('smOn', bz.smOn !== false, 'Botón «🛠️ Montaje de servidores»')}
       <label class="f">Lo que ve al tocarlo <span class="muted">(debajo se añaden solos los precios y los botones: cuántos servidores, quién pone el servidor y «Lo quiero»)</span><textarea name="sm" rows="8" maxlength="3000">${esc(bz.sm || '')}</textarea></label>
       <div class="row2"><label class="f">Montaje (€ por servidor, una vez)<input name="smSetup" type="number" min="1" step="1" value="${bz.smSetup ?? 60}"></label><label class="f">Mantenimiento (€ al mes)<input name="smMaint" type="number" min="0" step="1" value="${bz.smMaint ?? 30}"></label></div>
-      <label class="f">Horario de atención <span class="muted">(fuera de él, el saludo dice cuándo contestas)</span><select name="hours">${options([['', 'Siempre (sin horario)'], ['9-21', '9:00 a 21:00'], ['10-22', '10:00 a 22:00 (recomendado)'], ['10-23', '10:00 a 23:00'], ['9-23', '9:00 a 23:00'], ['11-23', '11:00 a 23:00']], bz.hours ?? '10-22')}</select></label>
+      <label class="f">Horario de atención <span class="muted">(fuera de él, el saludo dice cuándo contestas; el bot también lo usa)</span><select name="hours">${options([['', 'Siempre (sin horario)'], ['9-21', '9:00 a 21:00'], ['10-22', '10:00 a 22:00 (recomendado)'], ['10-23', '10:00 a 23:00'], ['9-23', '9:00 a 23:00'], ['11-23', '11:00 a 23:00']], bz.hours ?? '10-22')}</select></label>
       <label class="f">Cuando escribas tú en un chat, el asistente se calla ahí<select name="quiet">${options([[1, '1 hora'], [3, '3 horas (recomendado)'], [6, '6 horas'], [12, '12 horas'], [24, '1 día']], bz.quiet || 3)}</select></label>
       <div class="gr-prev"><small>Así le llega:</small><pre>👋 ¡Hola Laura! Gracias por escribir a ${esc(BRAND.name)} 🎬
 
@@ -5876,6 +5877,15 @@ Ayer terminó tu prueba en ${esc(BRAND.name)}. Tu usuario sigue guardado, con to
       ${(g.reviews || []).length ? (g.reviews || []).map((r) => `<div class="ap-h" style="align-items:flex-start;gap:10px"><div style="flex:1"><b>«${esc(r.text)}»</b><br><small class="muted">— ${esc(r.name)} · ${fmtTs(r.at, true)} · ${r.status === 'ok' ? '✅ publicada' : r.status === 'no' ? '🚫 no publicada' : '⏳ esperando tu respuesta'}</small></div><div style="display:flex;gap:6px">${r.status !== 'ok' ? `<button type="button" class="btn sm primary" data-act="rv-set" data-id="${r.id}" data-st="ok">✅ Publicar</button>` : `<button type="button" class="btn sm ghost" data-act="rv-set" data-id="${r.id}" data-st="no">Quitar</button>`}<button type="button" class="btn sm ghost" data-act="rv-set" data-id="${r.id}" data-st="delete" title="Borrar">🗑️</button></div></div>`).join('') : '<p class="muted small">Todavía no hay opiniones. Llegarán cuando los clientes contesten la encuesta (se activa en «Encuesta de satisfacción»).</p>'}
       <p class="gr-note">ℹ️ Solo se publican las que tú apruebes. Nunca se inventan ni se cambian.</p>
       ${save('reviews')}`)}
+    ${!g.talkOk ? '' : (() => { const tk = g.talk || {}, on = (c.talk || {}).on !== false, tot = (tk.talk || 0) + (tk.talkMiss || 0); return card('talk', 'c1', '🧠', 'El bot entiende lo que le escriben', '<span class="aud c">👥 Para tus clientes</span> Si un cliente escribe con sus palabras («no me va», «cuándo caduca», «gracias», «¿tenéis Dune?»), el bot lo entiende y contesta como una persona: saluda según la hora, contesta los audios y, si no lo entiende, ofrece pasárselo a una persona del equipo.', on, `
+      ${sw('on', on, 'Entender lo que escriben los clientes')}
+      <div class="gr-prev two"><div><small>Así contesta:</small><pre>👤 hola, no me va la tele\n\n🤖 ¡Buenas tardes, Laura! 😊\n🤖 Vaya, siento que te pase eso, Laura 😕 Vamos a arreglarlo.\n     [🔧 botones para arreglarlo]\n\n👤 cuándo me caduca?\n🤖 Te quedan 12 días, Laura 😊 Tu cuenta vence el jueves 11 de diciembre.\n\n👤 gracias!!\n🤖 ¡A ti, Laura! 😊 Aquí estoy para lo que necesites.</pre></div>
+        <div><small>Cuando quiere hablar con vosotros:</small><pre>👤 quiero hablar con una persona\n🤖 ¡Claro, Laura! 🙂 Cuéntame qué necesitas y se lo paso al equipo.\n\n📲 A ti te llega por Telegram. Mantienes pulsado el aviso › Responder, escribes, y a ella le llega:\n\n🤖 💬 Te contesta el equipo:\n     Ya está arreglado, prueba ahora 🙂</pre></div></div>
+      <div class="gr-kpis"><div class="ok"><b>${tk.talk || 0}</b><span>mensajes entendidos en 30 días</span></div><div><b>${tk.talkMiss || 0}</b><span>no entendidos${tot ? ` (${Math.round(((tk.talk || 0) / tot) * 100)}% entendidos)` : ''}</span></div><div><b>${tk.talkHuman || 0}</b><span>pasados a una persona</span></div></div>
+      ${(tk.huh || []).length ? `<details class="gr-list"><summary><b>🤔 Lo último que no ha entendido</b> <small class="muted">(así sabes qué preguntan)</small></summary>${tk.huh.map((x) => `<div class="gr-li"><div><b>«${esc(x.t)}»</b><small>${esc(x.name || '')} · ${fmtTs(x.at, true)}</small></div></div>`).join('')}</details>` : ''}
+      <p class="gr-note">🌙 <b>Por la noche:</b> ${(() => { const h = /^(\d{1,2})-(\d{1,2})$/.exec((c.biz || {}).hours || ''); return h ? `de <b>${h[2]}:00 a ${h[1]}:00</b> el bot les dice que estáis cerrados, que hagan solos lo que puedan (renovar, sus datos, arreglar problemas) y que si quieren una persona, les contestáis al abrir. El horario lo cambias en la tarjeta de <b>tu Telegram</b> › <b>Horario de atención</b>.` : 'no tienes horario puesto, así que el bot nunca dice que estáis cerrados. Ponlo en la tarjeta de <b>tu Telegram</b> › <b>Horario de atención</b>.'; })()}</p>
+      <p class="gr-note">ℹ️ No usa inteligencia artificial de pago: no cuesta nada y los mensajes no salen a ninguna empresa de fuera. Los botones y las órdenes (/renovar, /ayuda…) siguen igual. Cuando un cliente está hablando con vosotros, el bot se calla 30 minutos y os pasa lo que escriba.</p>
+      ${save('talk')}`); })()}
     ${card('autoReq', 'c4', '🍿', 'Peticiones que se contestan solas', '<span class="aud c">👥 Le llega a quien pidió algo</span> Cuando un cliente pide una película o serie con /pedir, el panel mira cada rato si ya ha llegado al servidor. En cuanto está, le avisa con la carátula y la petición se marca como hecha. Si ya la teníais cuando la pide, se lo dice al momento.', (c.autoReq || {}).on !== false, `
       ${sw('on', (c.autoReq || {}).on !== false, 'Avisar solo cuando llegue lo que piden')}
       <div class="gr-prev"><small>Así le llega (con la carátula):</small><pre>🎉 ¡Buenas noticias, Laura!\n\nYa tienes disponible lo que nos pediste el 3 de noviembre:\n🎬 Dune: Parte dos (2024)\n\n📲 Ábrela en la app y búscala con la lupa 🔍\n¡Que la disfrutes! 🍿</pre><div class="gr-prev-b">🙋 Pedir otra</div><div class="gr-prev-b">🏠 Menú</div></div>
@@ -8642,7 +8652,9 @@ document.addEventListener('submit', async (e) => {
 });
 
 /* ---------- Novedades: lo que ha ido cambiando en el panel (lo más nuevo arriba) ---------- */
+let MAIN_PANEL = true; /* v404: false en los paneles alquilados */
 const NEWS = [
+  { v: 404, d: '2026-11-29', own: ['🧠 El bot entiende lo que le escriben los clientes: «no me va», «cuándo caduca», «cuánto cuesta», «¿tenéis Dune?», «gracias»… y contesta como una persona (saluda según la hora y por su nombre, con «escribiendo…»)', '🌙 Fuera de horario (por defecto de 22:00 a 10:00) el bot les dice que estáis cerrados: que hagan solos lo que puedan o que les contestáis al abrir', '🎤 Si mandan un audio, el bot les pide que lo escriban (o se lo pasa a una persona); a los stickers les pone una reacción', '💬 «Que lo lea una persona»: si no lo entiende o piden hablar con vosotros, os llega por Telegram. Respondes a ese aviso y al cliente le llega tu respuesta', '🤔 En Bot › Para tus clientes ves lo que no ha entendido, para saber qué preguntan'], items: ['🛠️ Arreglado: al guardar algunas tarjetas del bot (peticiones, opiniones, más tiempo, aniversario, ayuda a los que no ven) se cambiaba la encuesta en su lugar'] },
   { v: 403, d: '2026-11-28', items: ['🏠 Resumen: la tarjeta «Cobros de cada socio» ya no sale arriba; ahora está en Socios › Saldos (con el botón de pausar el Stripe del socio)'] },
   { v: 402, d: '2026-11-27', items: ['⚠️ Socio con Stripe: si su Stripe da error, ahora os avisa a los dos desde el PRIMER pago (con el error de Stripe), y el aviso del pago dice «en TU Stripe: el de … dio error»'] },
   { v: 401, d: '2026-11-27', items: ['💳 Mi Stripe: botón «🗑️ Quitar mi clave» por si el socio pega una clave equivocada'] },
@@ -8906,7 +8918,7 @@ const NEWS = [
 ];
 /* Novedades que ve cada uno: el superadministrador, todas; el resto del equipo, solo lo nuevo que le sirve
    (las que llevan «team»). Los arreglos y retoques no se les enseñan */
-const newsList = () => (isSuper() ? NEWS : NEWS.filter((n) => n.team).map((n) => ({ ...n, items: n.team })));
+const newsList = () => (isSuper() ? NEWS.map((n) => (n.own ? { ...n, items: MAIN_PANEL ? [...n.own, ...n.items] : n.items } : n)) : NEWS.filter((n) => n.team).map((n) => ({ ...n, items: n.team })));
 // La primera vez solo se marca como nueva la última versión
 const newsSeen = () => { let n = 0; try { n = +(localStorage.getItem('newsSeen') || 0); } catch (e) { /* nada */ } return n || ((newsList()[0] || NEWS[0]).v - 1); };
 function newsDots() { const L = newsList(); const on = !!L.length && L[0].v > newsSeen(); document.querySelectorAll('.newsdot').forEach((x) => { x.hidden = !on; }); }
@@ -11715,6 +11727,7 @@ document.addEventListener('click', (e) => {
       : k === 'weekly' ? { weekly: { on, day: +fd.get('day'), hour: +fd.get('hour') } }
       : k === 'outage' ? { outage: { on, bot: !!fd.get('bot'), chat: fd.get('chat') || '', delay: +fd.get('delay'), name: fd.get('name') === '1' } }
       : k === 'epAlert' ? { epAlert: { on } } : k === 'wrap' ? { wrap: { on, days: +fd.get('days') } }
+      : ['talk', 'autoReq', 'reviews', 'upsell'].includes(k) ? { [k]: { on } } : ['sleepy', 'anniv'].includes(k) ? { [k]: { on, days: +fd.get('days') } } /* v404: antes estas tarjetas se guardaban como la encuesta */
       : { survey: { on, days: +fd.get('days') } };
     if (k === 'outage' && on && !String(fd.get('chat') || '').trim()) { toast('Pega primero el enlace de tu grupo o canal.', true); return; }
     el.disabled = true;
