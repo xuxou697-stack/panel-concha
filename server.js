@@ -3245,7 +3245,14 @@ global.fetch = async (url, opt) => {
   } catch { /* sigue normal */ }
   return _fetch0(url, opt);
 };
+const tkBizAls = new (require('async_hooks').AsyncLocalStorage)(); // v404: cuando el bot listo contesta en TU Telegram (Business)
+const TK_BIZ_M = new Set(['sendMessage', 'sendPhoto', 'sendChatAction', 'editMessageText', 'editMessageReplyMarkup', 'editMessageCaption', 'sendDocument', 'sendVideo', 'sendAnimation', 'sendMediaGroup']);
 async function tg(method, body, token, ms = 15000) {
+  { const bz = !token && tkBizAls.getStore(); // v404: en tu Telegram, todo lo que va a ese cliente sale por tu conexión de Business
+    if (bz && body && String(body.chat_id) === String(bz.chat)) {
+      if (method === 'setMessageReaction' || method === 'forwardMessage') return null;
+      if (TK_BIZ_M.has(method) && !body.business_connection_id) { body = { ...body, business_connection_id: bz.bc }; delete body.message_effect_id; }
+    } }
   const tk = token || db.settings.notices.telegram.token;
   let res;
   try { res = await fetch(`${TG_API}/bot${tk}/${method}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}), signal: AbortSignal.timeout(ms) }); }
@@ -3305,7 +3312,7 @@ async function telegramPoll() {
         let welcomeBtn = null;
         // Órdenes para los clientes: /suscripcion, /renovar, /app, /calidad, /ayuda (y /start sin código si ya está enlazado)
         const cmd = ((/^\/([a-z_]+)(?:@\w+)?$/i.exec(text) || [])[1] || '').toLowerCase();
-        const mine = db.clients.filter((c) => c.tgChat === chat);
+        const mine = db.clients.filter((c) => tkIsMine(c, chat));
         if (cmd && cmd !== 'stop' && BOT_CMD[cmd] && (cmd !== 'start' || mine.length)) {
           if (botTooFast(chat)) continue;
           reqWait.delete(chat); searchWait.delete(chat); probWait.delete(chat);
@@ -4469,12 +4476,13 @@ async function botWelcome(chat, c, kb) {
   let sent = false;
   if (png) { try { await tgPhoto(chat, png, cap, kb, true, 'image/png', TG_PARTY); sent = true; } catch { try { await tgPhoto(chat, png, cap, kb, true); sent = true; } catch (e) { console.error('Bot (bienvenida):', e.message); } } }
   if (!sent) await tg('sendMessage', { ...plain, message_effect_id: TG_PARTY }).catch(() => tg('sendMessage', plain)).catch(() => {});
-  const list = db.clients.filter((x) => x.tgChat === chat);
+  const list = db.clients.filter((x) => tkIsMine(x, chat));
   return list.length ? (botAlive(list) ? botMenu(chat, list) : botExpired(chat, list)) : null;
 }
 /** Manda una foto (bytes) por Telegram */
 async function tgPhoto(chat, buf, caption, kb, html, type = 'image/png', effect) {
   const cfg = db.settings.notices.telegram, form = new FormData();
+  const bz = tkBizAls.getStore(); if (bz && String(bz.chat) === String(chat)) { form.append('business_connection_id', bz.bc); effect = undefined; } // v404
   form.append('chat_id', String(chat));
   if (caption) form.append('caption', caption.slice(0, 1024));
   if (html) form.append('parse_mode', 'HTML');
@@ -4508,7 +4516,7 @@ async function tgAnim(chat, k, caption, kb, effect) {
 }
 /** v372: el vídeo «¿Cómo funciona?»: a quien no es cliente, con la prueba gratis debajo; a un cliente, con el menú */
 async function howtoSend(chat) {
-  const mine = db.clients.filter((c) => c.tgChat === chat && c.status === 'active'), nm = hEsc(botName());
+  const mine = db.clients.filter((c) => tkIsMine(c, chat) && c.status === 'active'), nm = hEsc(botName());
   if (!animOn('howto')) return tg('sendMessage', { chat_id: chat, text: `🎥 Muy pronto tendremos aquí el vídeo. Mientras, escríbenos y te lo explicamos encantados${botContact() ? ':\n' + botContact() : '.'}` });
   tg('sendChatAction', { chat_id: chat, action: 'upload_video' }).catch(() => {});
   const cli = mine.length && !mine.every((c) => c.demo);
@@ -4730,7 +4738,8 @@ async function probReport(chat, list, text, k, dev, photo) {
   const t = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 400) || (photo ? '(solo ha mandado una foto)' : '');
   if (t.length < 3) return tg('sendMessage', { chat_id: chat, text: 'Cuéntamelo con un poco más de detalle, por favor 🙂' });
   probWait.delete(chat);
-  const c = bestAcc(list), s = db.servers.find((x) => x.id === c.serverId);
+  const fs0 = tkOn() ? tkFaultSrv.get(chat) : null, fsrv = fs0 && Date.now() - fs0.at < 30 * 60000 ? db.servers.find((x) => x.id === fs0.sid) : null; tkFaultSrv.delete(chat); // v404: el servidor que eligió
+  const c = (fsrv && list.find((x) => x.serverId === fsrv.id)) || bestAcc(list), s = fsrv || db.servers.find((x) => x.id === c.serverId);
   const f = { id: crypto.randomBytes(5).toString('hex'), clientId: c.id, name: c.panelName, emby: c.embyName, ownerId: c.ownerId, server: s ? s.name : '', k, dev: dev || '', text: t, photos: photo ? [photo] : [], chat, at: new Date().toISOString(), status: 'pending' };
   await lock(async () => { db.faults.unshift(f); db.faults = db.faults.slice(0, 500); addLog('aviso', c, `Avisa de un fallo por el bot (${(FAULT_WHAT[k] || '').slice(3)}): «${t}»`, null); saveDb(); });
   faultNotify(f); if (photo) faultNotify(f, photo);
@@ -4757,6 +4766,78 @@ async function faultFix(f, actor) {
 }
 const botRate = new Map();
 function botTooFast(chat) { const t = Date.now(), l = botRate.get(chat) || 0; botRate.set(chat, t); if (botRate.size > 5000) botRate.clear(); return t - l < 1200; }
+/* ---------- v404: tarjetas bonitas del bot que habla como una persona ---------- */
+const TK_FX = { party: '5046509860389126442', heart: '5159385139981059251', like: '5107584321108051014', fire: '5104841245755180586' }; // efectos animados de Telegram
+const TKC = { sky: [56, 189, 248], violet: [139, 92, 246], pink: [236, 72, 153], green: [34, 197, 94], amber: [250, 204, 21], red: [239, 68, 68], blue: [37, 99, 235], teal: [20, 184, 166], night: [11, 16, 32] };
+/** dibuja un ✓ dentro de un círculo */
+function tkCheck(cv, cx, cy, r, col) { cv.circle(cx, cy, r, col, 1); const k = r / 30; cv.line(cx - 12 * k, cy + 1 * k, cx - 3 * k, cy + 10 * k, 6 * k, [255, 255, 255]); cv.line(cx - 3 * k, cy + 10 * k, cx + 14 * k, cy - 10 * k, 6 * k, [255, 255, 255]); }
+/** chip redondeado con un punto de color */
+function tkChip(cv, x, y, w, label, col) { cv.rect(x, y, w, 64, (xx) => cardMix(cardMix(col, TKC.night, 0.55), cardMix(col, TKC.night, 0.78), Math.min(1, (xx - x) / w)), 0.75, 32); cv.circle(x + 34, y + 32, 10, col, 1); cv.text(cv.fit(cardTxt(label), 'b28', w - 70), x + 56, y + 16, 'b28', [255, 255, 255], 0.95); }
+/** días que le quedan a una cuenta (o -1 si caducó) */
+const tkLeft = (c) => (c.demo ? Math.ceil((Date.parse(c.expiresAt) - Date.now()) / 86400000) : diffDays(c.expires, today()));
+/** «¡Buenas tardes, Laura!» con su cuenta y lo que puede hacer */
+function tkHelloCard(greet, name, c, night) {
+  const W = 1000, H = 660;
+  const { cv, white, soft } = cardBase(W, H, night ? TKC.blue : TKC.violet, night ? 'Abierto las 24 horas' : 'Te atendemos al momento', night ? 'NOCHE' : 'EN LÍNEA', night ? TKC.amber : TKC.green);
+  cv.glow(W * 0.7, 330, 420, TKC.sky, 0.14); cv.glow(60, 360, 300, TKC.pink, 0.16);
+  if (night) { cv.circle(W - 110, 210, 46, TKC.amber, 0.95); cv.circle(W - 88, 196, 42, cardMix(TKC.blue, TKC.night, 0.62), 1); }
+  cv.text(cv.fit(cardTxt(`${greet}${name ? ', ' + name : ''}!`), 'b40', W - 260), 60, 158, 'b40', white);
+  cv.text(cv.fit(cardTxt(night ? 'El equipo descansa, pero yo te ayudo ahora mismo con todo' : 'Cuéntame lo que necesites con tus palabras'), 'r22', W - 220), 62, 212, 'r22', cardMix(night ? TKC.amber : TKC.sky, white, 0.45), 1);
+  if (c) {
+    const left = tkLeft(c), ok = left >= 0 && c.status !== 'trash', col = !ok ? TKC.red : left <= 5 ? TKC.amber : TKC.green, y = 264;
+    cv.rect(60, y, W - 120, 200, (x) => cardMix(cardMix(col, TKC.night, 0.5), cardMix(TKC.violet, TKC.night, 0.55), Math.min(1, (x - 60) / (W - 120))), 0.62, 30);
+    cv.rect(60, y + 30, 8, 140, col, 1, 4);
+    cv.text('Tu cuenta', 96, y + 24, 'r22', soft, 0.9); cv.text(cv.fit(cardTxt(c.embyName), 'b28', 460), 96, y + 54, 'b28', white);
+    if (ok) {
+      const end = cv.text(String(Math.max(0, left)), 96, y + 92, 'b96', cardMix(col, white, 0.25));
+      cv.text(left === 1 ? 'día' : 'días', end + 14, y + 128, 'b40', white, 0.95);
+      const dd = c.demo ? new Date(c.expiresAt) : new Date(c.expires + 'T12:00:00');
+      cv.text(cardTxt('Activa hasta el ' + dd.toLocaleDateString('es-ES', { day: 'numeric', month: 'long' })), W - 96, y + 24, 'r22', soft, 0.9, 'right');
+      const bx = W - 96 - 300, by = y + 140, ratio = Math.max(0.04, Math.min(1, left / 30));
+      cv.rect(bx, by, 300, 14, white, 0.12, 7); cv.rect(bx, by, 300 * ratio, 14, col, 1, 7);
+    } else { cv.text('Caducada', 96, y + 100, 'b40', cardMix(TKC.red, white, 0.35)); cv.text(cardTxt('Renuévala y vuelve al momento, con todo como lo dejaste'), 96, y + 152, 'r22', soft, 0.95); }
+  }
+  const chips = [['Renovar', TKC.green], ['Arreglar', TKC.sky], ['Pantallas', TKC.violet], ['Pelis', TKC.pink]], gap = 16, bw = (W - 120 - gap * 3) / 4;
+  chips.forEach(([t, col], i) => tkChip(cv, 60 + i * (bw + gap), 492, bw, t, col));
+  cv.text(cardTxt('Escríbeme con tus palabras o toca un botón'), W / 2, H - 70, 'r22', soft, 0.75, 'center');
+  return cv.png();
+}
+/** «¡Cuenta arreglada!» con la lista de lo revisado */
+function tkFixCard(name, fixed) {
+  const W = 1000, H = 660;
+  const { cv, white, soft } = cardBase(W, H, TKC.green, 'Revisión automática', fixed ? 'ARREGLADA' : 'TODO BIEN', TKC.green);
+  cv.glow(170, 280, 240, TKC.green, 0.35); cv.glow(W - 120, H - 60, 380, TKC.sky, 0.18);
+  cv.circle(170, 280, 90, TKC.green, 0.18); tkCheck(cv, 170, 280, 70, TKC.green);
+  cv.text(cv.fit(cardTxt(fixed ? `¡Arreglada${name ? ', ' + name : ''}!` : `¡Todo perfecto${name ? ', ' + name : ''}!`), 'b40', W - 340), 300, 212, 'b40', white);
+  cv.text(cv.fit(cardTxt(fixed ? `Había ${fixed === 1 ? 'una cosa mal' : fixed + ' cosas mal'} y ya está todo bien` : 'He revisado tu cuenta y está todo en orden'), 'r22', W - 340), 302, 270, 'r22', cardMix(TKC.green, white, 0.5), 1);
+  cv.text(cardTxt('Revisado en el servidor ahora mismo'), 302, 310, 'r22', soft, 0.8);
+  const items = ['Usuario y contraseña', 'Tus películas y series', 'Pantallas a la vez', 'Cuenta activa'], gap = 18, bw = (W - 120 - gap) / 2;
+  items.forEach((t, i) => { const x = 60 + (i % 2) * (bw + gap), y = 404 + Math.floor(i / 2) * 92; cv.rect(x, y, bw, 76, (xx) => cardMix(cardMix(TKC.green, TKC.night, 0.6), cardMix(TKC.teal, TKC.night, 0.78), Math.min(1, (xx - x) / bw)), 0.7, 24); tkCheck(cv, x + 38, y + 38, 18, TKC.green); cv.text(cv.fit(cardTxt(t), 'b28', bw - 80), x + 68, y + 22, 'b28', white, 0.95); });
+  cv.text(cardTxt('Cierra la app del todo, ábrela otra vez y a disfrutar'), W / 2, H - 58, 'r22', soft, 0.8, 'center');
+  return cv.png();
+}
+/** De noche: «El equipo descansa, yo te ayudo» con todo lo que puede hacer el bot */
+function tkNightCard(name, open) {
+  const W = 1000, H = 640;
+  const { cv, white, soft } = cardBase(W, H, TKC.blue, 'Abierto las 24 horas', 'NOCHE', TKC.amber);
+  cv.glow(W - 140, 210, 300, TKC.amber, 0.18); cv.glow(100, H - 40, 380, TKC.violet, 0.3);
+  cv.circle(W - 130, 220, 62, TKC.amber, 0.95); cv.circle(W - 100, 200, 58, cardMix(TKC.blue, TKC.night, 0.6), 1);
+  cv.circle(W - 250, 170, 4, white, 0.8); cv.circle(W - 210, 290, 3, white, 0.6); cv.circle(W - 300, 250, 3, white, 0.7);
+  cv.text(cv.fit(cardTxt(`Yo te ayudo${name ? ', ' + name : ''}`), 'b40', W - 340), 60, 158, 'b40', white);
+  cv.text(cv.fit(cardTxt(`El equipo descansa hasta las ${open}, pero yo no`), 'r22', W - 340), 62, 212, 'r22', cardMix(TKC.amber, white, 0.45), 1);
+  const items = [['Renovar al momento', TKC.green], ['Arreglar tu cuenta', TKC.sky], ['Cerrar pantallas', TKC.violet], ['Tus datos', TKC.teal], ['Buscar pelis', TKC.pink], ['Pedir estrenos', TKC.amber]];
+  const gap = 18, bw = (W - 120 - gap) / 2;
+  items.forEach(([t, col], i) => tkChip(cv, 60 + (i % 2) * (bw + gap), 290 + Math.floor(i / 2) * 84, bw, t, col));
+  cv.text(cardTxt('Cuéntame qué te pasa con tus palabras'), W / 2, H - 66, 'r22', soft, 0.8, 'center');
+  return cv.png();
+}
+/** Manda una tarjeta con su texto; si la imagen falla, manda solo el texto */
+async function tkCard(chat, make, caption, kb, effect) {
+  tg('sendChatAction', { chat_id: chat, action: 'upload_photo' }).catch(() => {});
+  let png = null; try { png = make(); } catch (e) { console.error('Tarjeta del bot:', e.message); }
+  if (png) { try { await tgPhoto(chat, png, caption, kb, true, 'image/png', effect); return; } catch { try { await tgPhoto(chat, png, caption, kb, true); return; } catch (e) { /* sin imagen */ } } }
+  return tg('sendMessage', { chat_id: chat, text: caption, parse_mode: 'HTML', disable_web_page_preview: true, ...(kb ? { reply_markup: kb } : {}) });
+}
 /* ---------- v404: el bot entiende lo que le escriben y contesta como una persona ----------
    Sin inteligencia artificial de pago: reconoce frases normales («no me va», «cuándo caduca», «gracias»…),
    saluda según la hora, contesta audios y stickers, y si no lo entiende ofrece pasarlo a una persona.
@@ -4772,14 +4853,165 @@ const tkWait = (ms) => new Promise((r) => setTimeout(r, ms));
 const tkFirst = (list) => { const c = bestAcc(list) || {}; const n = String((list.find((x) => !x.buyExtraOf && x.status !== 'trash') || c).panelName || '').trim().split(/\s+/)[0]; return /^[\p{L}]{2,20}$/u.test(n) ? n.charAt(0).toUpperCase() + n.slice(1) : ''; };
 const tkHello = (said) => { const m = /\b(buenos d[ií]as|buenas tardes|buenas noches)\b/i.exec(String(said || '')); if (m) return '¡' + m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase(); const h = new Date().getHours(); return h >= 6 && h < 14 ? '¡Buenos días' : h >= 14 && h < 21 ? '¡Buenas tardes' : '¡Buenas noches'; };
 /** escribe como una persona: primero «escribiendo…» y un momento de espera según lo largo que sea */
-async function tkSay(chat, text, kb, html) {
+async function tkSay(chat, text, kb, html, effect) {
   tgTyping(chat); await tkWait(Math.min(1600, 450 + String(text).length * 6));
-  return tg('sendMessage', { chat_id: chat, text, disable_web_page_preview: true, ...(html ? { parse_mode: 'HTML' } : {}), ...(kb ? { reply_markup: kb } : {}) });
+  const body = { chat_id: chat, text, disable_web_page_preview: true, ...(html ? { parse_mode: 'HTML' } : {}), ...(kb ? { reply_markup: kb } : {}) };
+  return effect ? tg('sendMessage', { ...body, message_effect_id: effect }).catch(() => tg('sendMessage', body)) : tg('sendMessage', body);
 }
 /** v404: fuera de horario (por defecto de 22:00 a 10:00) no hay nadie: lo decimos claro */
 const tkNight = () => { const r = bizHours(); return r && r.out ? r : null; };
-const tkSelfKb = () => tkKb([[tkB('💳 Renovar', 'renovar'), tkB('🔧 Algo no funciona', 'problemas')], [tkB('🔑 Mis datos', 'datos'), tkB('📋 Mi cuenta', 'estado')], [tkB('🏠 Menú', 'menu')]]);
-const tkClosedTxt = (r) => `🌙 <b>Ahora estamos cerrados.</b> Abrimos ${r.when} a las <b>${r.open}</b>.\n\nPor la noche no hay nadie del equipo, pero <b>el bot funciona siempre</b>: puedes renovar, ver tus datos y arreglar los problemas tú solo con los botones 👇`;
+const tkSelfKb = () => tkKb([[tkB('💳 Renovar', 'renovar', 'success'), tkB('🔧 Algo no funciona', 'problemas', 'primary')], [{ text: '🛠️ Arreglar mi cuenta', callback_data: 'tk:x', style: 'primary' }, tkB('🔑 Mis datos', 'datos')], [tkB('📺 Mis pantallas', 'aparatos'), tkB('📋 Mi cuenta', 'estado')], [tkB('🏠 Menú', 'menu')]]);
+/** v404: de dónde cuenta una renovación. Si estaba en sus 24 h de cortesía, cuenta como si no las hubiera tenido */
+function renewBase(c, t) {
+  const g = c.nightGrace;
+  if (g && g.until === c.expires && !c.demo) { delete c.nightGrace; return diffDays(g.prev, t) >= 0 ? g.prev : t; }
+  return !c.demo && diffDays(c.expires, t) >= 0 ? c.expires : t;
+}
+const TK_GRACE = false;
+/** v404 (de noche): 24 h de cortesía para quien ya ha pagado alguna vez y quiere pagar mañana (Bizum…). Una vez cada 30 días */
+function tkGraceOk(c) {
+  if (!TK_GRACE) return false; // v404: quitada a petición del dueño: de noche se paga con tarjeta, al momento
+  if (!c || c.demo || !['active', 'expired'].includes(c.status) || c.off || c.buyPend) return false;
+  if (((db.settings.grow || {}).talk || {}).grace === false || !tkNight()) return false;
+  const left = diffDays(c.expires, today()); if (left > 0 || left < -7) return false;
+  if (c.nightGraceAt && Date.now() - Date.parse(c.nightGraceAt) < 30 * 86400000) return false;
+  return refPaidOnce(c);
+}
+const tkGraceAcc = (list) => list.filter((x) => tkGraceOk(x)).sort((a, b) => String(b.expires).localeCompare(String(a.expires)))[0] || null;
+async function tkGrace(chat, list) {
+  const name = tkFirst(list); let c = null, err = '';
+  await lock(async () => {
+    c = tkGraceAcc(list.map((x) => db.clients.find((y) => y.id === x.id)).filter(Boolean)); if (!c) return;
+    const t = today(), until = addDays(t, 1);
+    c.nightGrace = { prev: c.expires, until, at: new Date().toISOString() }; c.nightGraceAt = c.nightGrace.at;
+    c.expires = until; if (c.status === 'expired') c.status = 'active';
+    try { await applyState(c); } catch (e) { err = e.message; }
+    addLog('aviso', c, `🌙 24 h de cortesía pedidas por la noche desde el bot (vencía el ${c.nightGrace.prev}; ahora hasta el ${until})${err ? ' · Emby: ' + err : ''}`, null);
+    saveDb();
+  });
+  if (!c) return tkSay(chat, `Lo siento${name ? ', ' + name : ''} 😕 Ahora mismo no puedo darte más tiempo (solo se puede una vez al mes). Puedes renovar al momento con tarjeta 👇`, tkKb([[tkB('💳 Renovar', 'renovar')], [tkB('🏠 Menú', 'menu')]]));
+  notifyStaff('payments', `🌙 ${c.panelName} (@${c.embyName}) ha pedido por la noche las 24 h de cortesía en el bot: vencía el ${c.nightGrace.prev.split('-').reverse().join('/')}, ahora hasta el ${c.expires.split('-').reverse().join('/')}. Mañana tiene que pagar.`, { owner: c.ownerId });
+  return tkSay(chat, `✅ ¡Listo${name ? ', ' + name : ''}! Te he dado <b>24 horas de cortesía</b> 🌙 Tu cuenta ya funciona otra vez${err ? ' (si tarda un poco en ir, cierra la app y ábrela)' : ''}.\n\nMañana, cuando te venga bien, renuévala y listo. Si la renuevas, <b>no pierdes ningún día</b> 😉`, tkKb([[tkB('💳 Renovar ya', 'renovar')], [tkB('🏠 Menú', 'menu')]]), true);
+}
+/** Revisa y resetea en el servidor las cuentas del cliente (usuario, contraseña, contenido, pantallas, bloqueos) */
+async function tkRepairRun(accs) {
+  let fixed = 0, expired = 0, bad = 0, down = 0;
+  for (const c of accs) {
+    const left = c.demo ? (Date.now() < Date.parse(c.expiresAt) ? 1 : -1) : diffDays(c.expires, today());
+    if (left < 0 || c.off) { expired++; continue; }
+    try {
+      await lock(async () => {
+        const r = await repairClient(null, c);
+        const s = serverOf(c);
+        if (c.password && c.embyId && s.kind !== 'plex' && !r.recreated) { try { await setEmbyPassword(s, c.embyId, c.password, false); } catch (e) { /* la deja como estaba */ } }
+        fixed += r.report.filter((x) => !x.ok && !x.warn).length + (r.recreated ? 1 : 0);
+        saveDb();
+      });
+    } catch (e) { if (e.embyStatus === 0 || /ECONN|timeout|responde/i.test(e.message)) down++; else bad++; }
+  }
+  return { fixed, expired, bad, down };
+}
+const tkFixAccs = (list) => list.map((x) => db.clients.find((y) => y.id === x.id)).filter((x) => x && x.status !== 'trash' && !x.buyPend && serverOf(x) && serverOf(x).kind !== 'iptv');
+/** v404: «no me va», «se corta»…: antes de nada reparo y reseteo su cuenta yo solo.
+   Devuelve 'stop' si ya le he contestado (servidor caído, caducada o arreglada) o 'go' para seguir con los pasos */
+async function tkAutoFix(chat, list, next = 'pb:cortes') {
+  const accs = tkFixAccs(list), name = tkFirst(list);
+  if (!tkOn() || !accs.length || (tkFixAt.has(chat) && Date.now() - tkFixAt.get(chat) < 10 * 60000)) return 'go';
+  tkFixAt.set(chat, Date.now());
+  await tkSay(chat, `🔧 <b>Tu cuenta va a ser reparada${name ? ', ' + name : ''}</b>\n\nLa estoy revisando y reseteando en el servidor ahora mismo… ⏳ <b>Espera 1 minuto</b> y ahora te digo 🙏`, null, true);
+  tgTyping(chat);
+  const { fixed, expired, bad, down } = await tkRepairRun(accs);
+  botStat('talkFix', bestAcc(list));
+  if (down) { await tkSay(chat, `😕 El servidor no me contesta ahora mismo, así que <b>no es cosa tuya ni de tu aparato</b>. El equipo ya está avisado y te escribo aquí en cuanto vuelva ✅`, tkKb([[tkB('📡 Ver cómo está el servidor', 'servidor')], [tkB('🏠 Menú', 'menu')]]), true); return 'stop'; }
+  if (expired && expired === accs.length) { await tkSay(chat, `He mirado tu cuenta${name ? ', ' + name : ''}: está bien, pero <b>ha caducado</b> ⏰ Por eso no te deja ver nada.\n\nSi la renuevas, funciona otra vez <b>al momento</b> 👇`, tkKb([[tkB('💳 Renovar', 'renovar', 'success')], [tkB('🏠 Menú', 'menu')]]), true); return 'stop'; }
+  if (fixed && !bad) {
+    await tkCard(chat, () => tkFixCard(name, fixed), `✅ <b>¡Tu cuenta ya está reparada${name ? ', ' + name : ''}!</b> Había ${fixed === 1 ? 'una cosa mal' : `${fixed} cosas mal`} y ya está todo bien 🙌\n\n⏳ <b>Espera 1 minuto y prueba otra vez:</b>\n<blockquote>1️⃣ Cierra la app del todo\n2️⃣ Ábrela otra vez\n3️⃣ Pon lo que estabas viendo 🍿</blockquote>\n¿Ya te va bien?`, tkKb([[{ text: '✅ ¡Ya funciona!', callback_data: 'pb:ok', style: 'success' }, { text: '😕 Sigue igual', callback_data: next }], [tkB('🏠 Menú', 'menu')]]), TK_FX.party);
+    return 'stop';
+  }
+  if (bad) return 'go';
+  await tkCard(chat, () => tkFixCard(name, 0), `✅ <b>Tu cuenta ya está revisada y reseteada${name ? ', ' + name : ''}</b> 🙂 En el servidor está todo perfecto.\n\n⏳ <b>Espera 1 minuto y prueba otra vez:</b>\n<blockquote>1️⃣ Cierra la app del todo\n2️⃣ Ábrela otra vez\n3️⃣ Pon lo que estabas viendo 🍿</blockquote>\nSi sigue igual, toca «Sigue igual» y miramos tu aparato juntos 👇`, tkKb([[{ text: '✅ ¡Ya funciona!', callback_data: 'pb:ok', style: 'success' }, { text: '😕 Sigue igual', callback_data: next }], [tkB('🏠 Menú', 'menu')]]));
+  return 'stop';
+}
+/* ---------- v404: el bot listo también en TU Telegram (Business), solo con clientes del panel ---------- */
+const tkBizOn = () => tkOn() && (bizCfg() || {}).talk !== false;
+const tkTgUser = (v) => String(v || '').trim().toLowerCase().replace(/^https?:\/\/t\.me\//, '').replace(/^@/, '').replace(/[^a-z0-9_]/g, '');
+/** ¿Quién es? Los que tienen el bot enlazado con este Telegram, o los que tienen apuntado este @usuario en su ficha */
+function tkBizClients(chat, from) {
+  const linked = db.clients.filter((c) => c.tgChat != null && String(c.tgChat) === String(chat) && c.status !== 'trash' && !c.buyPend);
+  if (linked.length) return { list: linked, linked: true };
+  const u = tkTgUser(from && from.username);
+  if (u.length < 4) return { list: [], linked: false };
+  return { list: db.clients.filter((c) => c.status !== 'trash' && !c.buyPend && c.telegram && tkTgUser(c.telegram) === u), linked: false };
+}
+const tkBizRun = (bc, chat, list, fn) => tkBizAls.run({ bc, chat: String(chat), ids: new Set(list.map((c) => c.id)) }, fn);
+/** en el bot: ¿esta cuenta es de este chat? (en tu Telegram vale también por su @usuario) */
+const tkIsMine = (x, chat) => x.tgChat === chat || (() => { const z = tkBizAls.getStore(); return !!z && String(z.chat) === String(chat) && z.ids.has(x.id); })();
+const tkInBiz = () => !!tkBizAls.getStore();
+/** De día, en tu Telegram, solo contesta lo que sabe resolver; lo demás te lo deja a ti */
+const TK_BIZ_DAY = new Set(['estado', 'datos', 'renovar', 'precios', 'guia', 'aparatos', 'calidad', 'novedades', 'buscar', 'pedir', 'pedirsrv', 'reporte', 'fix', 'problemas', 'grace', 'otra', 'servidor']);
+/* ---------- v404: peticiones y fallos: «¿para qué servidor?» ---------- */
+const tkReqSrvMap = new Map(); // chat -> { sid, at }: servidor elegido para pedir
+const tkPendTitle = new Map(); // chat -> título que pidió antes de decir el servidor
+const tkFaultSrv = new Map(); // chat -> { sid, at }: servidor del fallo que va a contar
+/** Servidores con peticiones cerradas (la nube en mantenimiento). Por defecto, los que se llaman 145 y 236 */
+function tkReqOff(srv) {
+  const v = ((db.settings.grow || {}).talk || {}).reqOff;
+  return Array.isArray(v) ? v.includes(srv.id) : /(^|\D)(145|236)(\D|$)/.test(String(srv.name || ''));
+}
+/** Servidores que se le ofrecen: los que tienen clientes (los suyos primero, con ⭐) */
+function tkSrvList(list) {
+  const mineIds = new Set(list.map((c) => c.serverId));
+  return db.servers.filter((x) => mineIds.has(x.id) || db.clients.some((c) => c.serverId === x.id && c.status === 'active'))
+    .sort((a, b) => (mineIds.has(b.id) ? 1 : 0) - (mineIds.has(a.id) ? 1 : 0) || String(a.name).localeCompare(String(b.name))).slice(0, 10);
+}
+const tkSrvRows = (srvs, list, pre) => { const mineIds = new Set(list.map((c) => c.serverId)), rows = []; srvs.forEach((x, i) => { if (i % 2 === 0) rows.push([]); rows[rows.length - 1].push({ text: `${mineIds.has(x.id) ? '⭐ ' : '🖥️ '}${String(x.name).slice(0, 28)}`, callback_data: pre + x.id }); }); return rows; };
+/** «¿Para qué servidor es tu petición?» */
+async function tkAskReqSrv(chat, list) {
+  const srvs = tkSrvList(list); const name = tkFirst(list);
+  if (srvs.length <= 1) { if (srvs[0]) return tkPickReqSrv(chat, list, srvs[0].id); reqWait.set(chat, Date.now()); return tkSay(chat, '🙋 ¿Qué película o serie te gustaría ver? Escríbeme el título 🍿'); }
+  const pend = tkPendTitle.get(chat);
+  return tkSay(chat, `🙋 <b>¡Claro${name ? ', ' + name : ''}!</b>${pend ? ` Apunto «${hEsc(pend.t)}».` : ''}\n\n🖥️ <b>Paso 1:</b> ¿para qué servidor es?\n<i>⭐ = el tuyo</i>`, tkKb([...tkSrvRows(srvs, list, 'tq:'), [tkB('🏠 Menú', 'menu')]]), true);
+}
+async function tkPickReqSrv(chat, list, sid) {
+  const srv = db.servers.find((x) => x.id === sid), name = tkFirst(list); if (!srv) return;
+  if (tkReqOff(srv)) {
+    tkPendTitle.delete(chat); tkReqSrvMap.delete(chat);
+    return tkSay(chat, `😕 <b>Lo siento${name ? ', ' + name : ''}: ahora mismo no es posible pedir contenido nuevo para «${hEsc(srv.name)}».</b>\n\n<blockquote>☁️ La nube de ese servidor está en mantenimiento y durante un tiempo no se puede añadir nada nuevo.</blockquote>\nEn cuanto se pueda, te aviso por aquí 🙏 Mientras, puedes buscar lo que ya hay: escríbeme el título y te digo si está 🔎`, tkKb([[tkB('🍿 Ver las novedades', 'novedades'), tkB('🔎 Buscar', 'buscar')], [tkB('🏠 Menú', 'menu')]]), true);
+  }
+  tkReqSrvMap.set(chat, { sid, at: Date.now() });
+  const pend = tkPendTitle.get(chat);
+  if (pend && Date.now() - pend.at < 15 * 60000) { tkPendTitle.delete(chat); return botRequest(chat, list, pend.t); }
+  reqWait.set(chat, Date.now());
+  return tkSay(chat, `👍 Perfecto: <b>${hEsc(srv.name)}</b>\n\n✍️ <b>Paso 2:</b> ¿qué película o serie te gustaría ver? Escríbeme el título (y el año, si lo sabes) 🍿`, null, true);
+}
+/** Fallos: «¿en qué servidor te pasa?» antes de contarlo */
+async function tkAskFaultSrv(chat, list, k0, dev) {
+  const srvs = tkSrvList(list), name = tkFirst(list);
+  if (srvs.length <= 1) return false;
+  return tkSay(chat, `🛠️ <b>Vamos a avisar del fallo${name ? ', ' + name : ''}</b>\n\n🖥️ <b>Paso 1:</b> ¿en qué servidor te pasa?\n<i>⭐ = el tuyo</i>`, tkKb([...tkSrvRows(srvs, list, `tf:${k0 === 'otro' ? 'o' : 's'}:${dev || '-'}:`), [tkB('🏠 Menú', 'menu')]]), true);
+}
+/** v404: «Arreglar mi cuenta»: revisa en el servidor su usuario, bibliotecas, pantallas y contraseña, y lo deja todo bien él solo */
+const tkFixAt = new Map();
+async function tkFix(chat, list) {
+  const name = tkFirst(list);
+  const accs = tkFixAccs(list);
+  if (!accs.length) return botReply(chat, 'problemas', list);
+  if (tkFixAt.has(chat) && Date.now() - tkFixAt.get(chat) < 10 * 60000) return tkSay(chat, `Acabo de revisar tu cuenta hace un momento${name ? ', ' + name : ''} 🙂 Si sigue sin ir, toca «Sigue igual» y te ayudo de otra forma.`, tkKb([[{ text: '😕 Sigue igual', callback_data: 'pb:sigue' }], [tkB('🏠 Menú', 'menu')]]));
+  tkFixAt.set(chat, Date.now());
+  await tkSay(chat, `🔧 <b>Tu cuenta va a ser reparada${name ? ', ' + name : ''}</b>\n\nLa estoy revisando y reseteando en el servidor ahora mismo… ⏳ <b>Espera 1 minuto</b> y ahora te digo 🙏`, null, true);
+  tgTyping(chat);
+  const { fixed, expired, bad, down } = await tkRepairRun(accs);
+  const kb = [[{ text: '✅ ¡Ya funciona!', callback_data: 'pb:ok', style: 'success' }, { text: '😕 Sigue igual', callback_data: 'pb:sigue' }], [tkB('🔑 Ver mis datos', 'datos'), tkB('🏠 Menú', 'menu')]];
+  if (down) return tkSay(chat, `😕 El servidor no me contesta ahora mismo, así que no es cosa tuya ni de tu aparato. Ya está avisado el equipo${tkNight() ? ' y mañana a primera hora lo miran' : ''}.`, tkKb([[tkB('📡 Ver cómo está el servidor', 'servidor')], [tkB('🏠 Menú', 'menu')]]));
+  if (expired && expired === accs.length) {
+    const g = tkGraceAcc(list);
+    return tkSay(chat, `He mirado tu cuenta${name ? ', ' + name : ''}: está bien, pero <b>ha caducado</b> ⏰ Por eso no te deja ver nada.\n\nSi la renuevas, funciona otra vez al momento 👇`, tkKb([[tkB('💳 Renovar', 'renovar')], ...(g ? [[{ text: '🌙 Pagar mañana (24 h de cortesía)', callback_data: 'tk:g' }]] : []), [tkB('🏠 Menú', 'menu')]]), true);
+  }
+  if (bad) return tkSay(chat, `He intentado arreglar tu cuenta, pero hay algo que tiene que mirar una persona 🙏 Ya lo tiene apuntado el equipo.`, tkKb([[{ text: '💬 Que lo mire una persona', callback_data: 'tk:h' }], [tkB('🏠 Menú', 'menu')]]));
+  const cap = fixed ? `✅ <b>¡Tu cuenta ya está reparada${name ? ', ' + name : ''}!</b> Había ${fixed === 1 ? 'una cosa mal' : `${fixed} cosas mal`} y ya está todo bien 🙌\n\n⏳ <b>Espera 1 minuto y prueba otra vez:</b>\n<blockquote>1️⃣ Cierra la app del todo\n2️⃣ Ábrela otra vez\n3️⃣ ¡A disfrutar! 🍿</blockquote>\n¿Ya te va?` : `✅ <b>Tu cuenta ya está revisada y reseteada${name ? ', ' + name : ''}</b> 🙂 Tu usuario y tu contraseña están bien.\n\n⏳ <b>Espera 1 minuto y prueba otra vez:</b>\n<blockquote>1️⃣ Cierra la app del todo\n2️⃣ Ábrela y entra con tus datos (los tienes en «🔑 Ver mis datos»)\n3️⃣ ¡A disfrutar! 🍿</blockquote>\n¿Ya te va?`;
+  return tkCard(chat, () => tkFixCard(name, fixed), cap, tkKb(kb), fixed ? TK_FX.party : undefined);
+}
+const tkClosedTxt = (r) => `🌙 <b>El equipo descansa hasta ${r.when} a las ${r.open}</b>, pero <b>yo te ayudo ahora mismo con todo</b> 💪\n\nPuedo renovar tu cuenta, arreglarla si no te deja entrar, cerrar pantallas, darte tus datos, buscarte pelis… Cuéntame qué te pasa con tus palabras o toca un botón 👇`;
 /** «Ya se lo he pasado al equipo»: de día o de noche */
 function tkDone(chat, name, pre = '') {
   const r = tkNight();
@@ -4788,7 +5020,7 @@ function tkDone(chat, name, pre = '') {
 }
 const tkReact = (chat, mid, emoji) => (mid ? tg('setMessageReaction', { chat_id: chat, message_id: mid, reaction: [{ type: 'emoji', emoji }] }).catch(() => {}) : null);
 const tkKb = (rows) => ({ inline_keyboard: rows });
-const tkB = (t, k) => ({ text: t, callback_data: 'bm:' + k });
+const tkB = (t, k, style) => ({ text: t, callback_data: 'bm:' + k, ...(style ? { style } : {}) }); // style: success (verde) / primary (azul) / danger (rojo)
 /** Qué quiere decir: devuelve { k, q } (q = título si pregunta por una peli) */
 function tkIntent(raw) {
   const n = tkNorm(raw), w = n.split(' ').filter(Boolean).length;
@@ -4796,11 +5028,16 @@ function tkIntent(raw) {
   if (/^((ja|je|ji|jo|ha|he)+j?|xd+|lol|jaj+a*|jej+e*)( (ja|je|xd)+)*$/.test(n)) return { k: 'risa' };
   if (/\b(hablar|habla|hablo) con (alguien|una persona|una persona real|un humano|vosotros|usted|el equipo|soporte|el jefe|el encargado|el administrador)\b|\b(persona real|un humano|un agente|operador|atencion al cliente|me atienda alguien|que me llamen|llamame|quiero hablar)\b/.test(n)) return { k: 'human' };
   if (/\b(darme de baja|dar de baja|me doy de baja|cancelar|anular|no quiero seguir|no voy a renovar|no renuevo|dejarlo)\b/.test(n)) return { k: 'baja' };
+  if (/\b(no me deja entrar|no puedo entrar|no consigo entrar|no entra|contrasena (es )?incorrecta|usuario (es )?incorrecto|(usuario|contrasena|datos) (no valid[oa]s?|incorrect[oa]s?|no (me )?(funciona|vale|sirve)n?)|mi cuenta no (funciona|va)|no (me )?funciona (mi|la) cuenta|arregla(r|me)? (mi |la )?cuenta|reparar|me ha echado|me ha sacado|cerrado (la )?sesion)\b/.test(n)) return { k: 'fix' };
+  if (/\b(pago manana|pagar manana|manana (te |os )?(pago|hago (el |un )?bizum|lo pago|pagare|transfiero)|(te |os )?(hago|mando) (el |un )?bizum manana|pago el lunes|cuando cobre|te pago manana|os pago manana|lo pago manana|no puedo pagar (ahora|hoy)|ahora no puedo pagar|bizum manana|mas tiempo|un dia mas|prorroga|cortesia)\b/.test(n)) return { k: 'grace' };
   if (/\b(contrasena|contrasenia|clave|password|pass|usuario|mis datos|datos de acceso|no me deja entrar|no puedo entrar|no consigo entrar|no entra|me pide (el )?(usuario|la contrasena|codigo)|incorrect[oa]s?)\b/.test(n)) return { k: 'datos' };
   if (/\b(cuando (me )?(caduca|vence|termina|acaba|se acaba|expira)|cuantos dias|cuanto me queda|cuanto tiempo me queda|hasta cuando|fecha de (caducidad|vencimiento)|me queda(n)? dias|caducado|se me ha caducado|ha caducado|vencid[oa])\b/.test(n)) return { k: 'estado' };
+  if (/\b(reportar|reporto|reporte|avisar de (un )?(error|fallo)|aviso de (un )?(error|fallo)|quiero avisar|hay un error|tengo un error|un fallo en|error en (el )?servidor)\b/.test(n)) return { k: 'reporte' };
+  if (/\b(pedir (una |un )?(peli|pelicula|serie|contenido|algo)|hacer (un )?pedido|una peticion|quiero pedir|pedido de|podeis subir|podeis anadir|podeis poner|contenido nuevo)\b/.test(n) && !/\b(poner|subir|anadir|meter|traer) (la |el )?(peli |pelicula |serie )?[a-z0-9]{3,}/.test(n.replace(/\b(algo|contenido|una peli|una serie|una pelicula)\b/g, ''))) return { k: 'pedirsrv' };
+  if (/\b(otra cuenta|segunda cuenta|una cuenta (nueva )?para|cuenta (nueva )?para (mi|un|una|el|la)|crear(le)? (una )?cuenta|hacer(le)? (una )?cuenta|abrir(le)? (una )?cuenta|dar de alta a|darle de alta|quiere (una )?cuenta|tambien quiere|quiere apuntarse|para mi (hermano|hermana|madre|padre|amigo|amiga|hijo|hija|primo|prima|novia|novio|mujer|marido|tio|tia|abuelo|abuela|cunado|cunada|suegro|suegra|vecino|vecina|familia|familiar|pareja|compi|companero|companera))\b/.test(n)) return { k: 'otra' };
   if (/\b(cuanto cuesta|cuanto vale|cuanto es|cuanto sale|precio|precios|tarifa|tarifas|planes|ofertas?|descuento)\b/.test(n)) return { k: 'precios' };
   if (/\b(renovar|renuevo|renueva|renovacion|pagar|pago|pagarte|pagaros|bizum|paypal|tarjeta|transferencia|abonar|suscribirme|seguir otro mes|otro mes|un mes mas)\b/.test(n)) return { k: 'renovar' };
-  if (/\b(no (me |nos )?(va|funciona|carga|abre|arranca|se ve|se oye|tira|anda)|no va bien|va mal|va lento|lento|se (corta|para|queda|congela|traba|cuelga|pilla|sale|cierra)|cortes|cortando|congelad[oa]|pixelad[oa]|buffer|cargando|pantalla negra|sin sonido|sin imagen|no hay sonido|error|fallo|falla|problema|problemas|averia|caid[oa]|se ha caido|no tira|ruido|ruidos|raro|rara|limite|transmision|demasiadas pantallas|no se escucha|sin audio|desincronizad[oa]|va atrasad[oa])\b/.test(n)) return { k: 'problemas' };
+  if (/\b(no (me |nos )?(va|funciona|carga|abre|arranca|se ve|se oye|tira|anda)|no va bien|va mal|va lento|lento|se (me |nos |te |le )?(corta|para|queda|congela|traba|cuelga|pilla|sale|cierra|va)|cortes|cortando|congelad[oa]|pixelad[oa]|buffer|cargando|pantalla negra|sin sonido|sin imagen|no hay sonido|error|fallo|falla|problema|problemas|averia|caid[oa]|se ha caido|no tira|ruido|ruidos|raro|rara|limite|transmision|demasiadas pantallas|no se escucha|sin audio|desincronizad[oa]|va atrasad[oa])\b/.test(n)) return { k: 'problemas' };
   if (/\b(instalar|instalo|descargar|descargo|app|aplicacion|fire ?stick|firestick|smart ?tv|android|iphone|ipad|tv ?box|como (lo|la|se) (pongo|pone|instalo|veo)|donde (lo|la|se) (veo|pongo|descargo))\b/.test(n)) return { k: 'guia' };
   if (/\b(pantallas|dispositivos|aparatos|cuantas teles|cuantas tv|en cuantos|a la vez)\b/.test(n)) return { k: 'aparatos' };
   if (/\b(calidad|4k|uhd|full ?hd|se ve borroso|borroso)\b/.test(n)) return { k: 'calidad' };
@@ -4873,7 +5110,17 @@ async function botTalk(chat, list, text, msg) {
   // está hablando con el equipo: se lo pasamos sin más (y un 👍 para que sepa que llegó)
   const hw = tkHuman.get(chat);
   if (hw && Date.now() - hw.at < 30 * 60000) {
-    if (hw.ask) { tkHuman.delete(chat); await tkToStaff(chat, list, text, from); botStat('talkHuman', c); return tkDone(chat, name); }
+    if (hw.ask) {
+      tkHuman.delete(chat);
+      const it0 = tkIntent(text);
+      if (tkNight() && ['fix', 'grace', 'estado', 'precios', 'renovar', 'problemas', 'datos', 'guia', 'aparatos', 'calidad', 'buscar', 'pedir'].includes(it0.k)) { // v404: de noche, primero intento arreglarlo yo
+        await tkSay(chat, `Vale${name ? ', ' + name : ''}, esto te lo puedo resolver yo ahora mismo 💪`);
+        await botTalk(chat, list, text, msg);
+        tkLast.set(chat, String(text).slice(0, 60));
+        return tkSay(chat, `Si con esto no se arregla, déjamelo apuntado y ${tkNight().when} a las ${tkNight().open} lo ve una persona 🙂`, tkKb([[{ text: `📝 Dejarlo para ${tkNight().when}`, callback_data: 'tk:h' }]]));
+      }
+      await tkToStaff(chat, list, text, from); botStat('talkHuman', c); return tkDone(chat, name);
+    }
     await tkToStaff(chat, list, text, from); tkReact(chat, mid, '👍'); return;
   }
   const alive = botAlive(list), rest = tkSplitHello(text), it = tkIntent(rest || text);
@@ -4884,17 +5131,19 @@ async function botTalk(chat, list, text, msg) {
   switch (it.k) {
     case 'hola': {
       const f = db.faults.find((x) => x.chat === chat && x.status === 'pending' && Date.now() - Date.parse(x.at) < 3 * 86400000);
-      const down = outDownFor(chat, list);
-      const lines = [`${tkHello(text)}${name ? ', ' + name : ''}! 😊 ${tkPick(['¿En qué te puedo ayudar?', '¿Qué tal todo? Dime en qué te ayudo.', '¿Qué necesitas? Aquí estoy.'])}`];
-      if (down) lines.push('', '🔴 Por cierto: ahora mismo tu servidor tiene un problema. No es cosa tuya, ya lo estamos arreglando y te aviso aquí en cuanto vuelva.');
-      else if (f) lines.push('', `🛠️ Lo que nos contaste («${f.text.slice(0, 60)}${f.text.length > 60 ? '…' : ''}») ya lo tiene el equipo. Te avisamos en cuanto esté.`);
-      { const r = tkNight(); if (r) lines.push('', `🌙 Ahora estamos cerrados (abrimos ${r.when} a las ${r.open}), pero yo funciono siempre: casi todo lo puedes hacer tú solo aquí.`); }
-      lines.push('', 'Puedes escribirme con tus palabras (por ejemplo «no me va», «cuándo caduca» o el nombre de una peli) o tocar un botón 👇');
-      return tkSay(chat, lines.join('\n'), tkKb(alive ? [[tkB('🔧 Algo no funciona', 'problemas'), tkB('💳 Renovar', 'renovar')], [tkB('📋 Mi cuenta', 'estado'), tkB('🏠 Menú', 'menu')]] : [[tkB('💳 Renovar', 'renovar')], [tkB('🏠 Menú', 'menu')]]));
+      const down = outDownFor(chat, list), r = tkNight(), greet = tkHello(text);
+      const lines = [`<b>${greet}${name ? ', ' + name : ''}!</b> 😊 ${tkPick(['¿En qué te puedo ayudar?', '¿Qué tal todo? Dime en qué te ayudo.', '¡Qué alegría verte por aquí! ¿Qué necesitas?'])}`];
+      if (down) lines.push('', '🔴 <b>Por cierto:</b> ahora mismo tu servidor tiene un problema. No es cosa tuya: ya lo estamos arreglando y te aviso aquí en cuanto vuelva 💪');
+      else if (f) lines.push('', `🛠️ Lo que nos contaste <i>«${hEsc(f.text.slice(0, 60))}${f.text.length > 60 ? '…' : ''}»</i> ya lo tiene el equipo. Te aviso en cuanto esté ✅`);
+      if (r) lines.push('', `🌙 El equipo descansa hasta ${r.when} a las <b>${r.open}</b>, pero <b>yo te ayudo ahora mismo con todo</b> 💪`);
+      lines.push('', '<blockquote>💬 Escríbeme con tus palabras: «no me va», «cuándo caduca», «quiero renovar» o el nombre de una peli 🍿</blockquote>');
+      const kb = tkKb(alive ? [[tkB('💳 Renovar', 'renovar', 'success'), tkB('🔧 Algo no funciona', 'problemas', 'primary')], [{ text: '🛠️ Arreglar mi cuenta', callback_data: 'tk:x' }, tkB('📺 Pantallas', 'aparatos')], [tkB('📋 Mi cuenta', 'estado'), tkB('🏠 Menú', 'menu')]] : [[tkB('💳 Renovar', 'renovar', 'success')], [tkB('🏠 Menú', 'menu')]]);
+      const acc = list.filter((x) => x.status !== 'trash' && !x.buyPend).sort((a, b) => String(a.expires).localeCompare(String(b.expires)))[0] || c;
+      return tkCard(chat, () => tkHelloCard(greet, name, acc, !!r), lines.join('\n'), kb);
     }
     case 'gracias':
       tkReact(chat, mid, '❤');
-      return tkSay(chat, tkPick([`¡A ti${name ? ', ' + name : ''}! 😊 Aquí estoy para lo que necesites.`, '¡De nada! Que lo disfrutes 🍿', `¡Un placer${name ? ', ' + name : ''}! Si necesitas algo más, escríbeme 🙌`]));
+      return tkSay(chat, tkPick([`¡A ti${name ? ', ' + name : ''}! 😊 Aquí estoy para lo que necesites.`, '¡De nada! Que lo disfrutes 🍿', `¡Un placer${name ? ', ' + name : ''}! Si necesitas algo más, escríbeme 🙌`]), null, false, TK_FX.heart);
     case 'ok':
       return tkReact(chat, mid, '👍');
     case 'risa':
@@ -4904,13 +5153,27 @@ async function botTalk(chat, list, text, msg) {
       return tkSay(chat, h >= 21 || h < 6 ? `¡Buenas noches${name ? ', ' + name : ''}! Que descanses 🌙` : tkPick([`¡Hasta luego${name ? ', ' + name : ''}! Que lo disfrutes 🍿`, '¡Hasta pronto! Aquí me tienes para lo que sea 👋']));
     }
     case 'baja':
+      if (tkInBiz()) { const r = tkNight(); return tkSay(chat, `Vaya${name ? ', ' + name : ''}, qué pena 😕 Te he leído y ${r ? `te contesto ${r.when} a partir de las ${r.open}` : 'te contesto en un ratito'}.\n\nSi es porque algo no te va bien, cuéntamelo: muchas veces tiene arreglo rápido 🙂`); }
       await tkToStaff(chat, list, text, from); botStat('talkHuman', c);
       { const r = tkNight(); return tkSay(chat, `Vaya${name ? ', ' + name : ''}, qué pena 😕 Se lo he pasado a una persona del equipo para que te ayude con eso. ${r ? `Ahora estamos cerrados 🌙: te escribimos ${r.when} a partir de las ${r.open}.` : 'Te escribimos por aquí mismo.'}\n\nSi es porque algo no te va bien, cuéntamelo: muchas veces tiene arreglo rápido 🙂`); }
     case 'human':
+      if (tkInBiz()) { const r = tkNight(); if (r) return tkCard(chat, () => tkNightCard(name, r.open), `${tkClosedTxt(r)}\n\n📝 Tu mensaje ya lo tengo: <b>${r.when} a partir de las ${r.open}</b> te contesto personalmente 🙂`, tkSelfKb()); return; }
       if (rest || tkNorm(text).split(' ').length > 9) { await tkToStaff(chat, list, text, from); botStat('talkHuman', c); return tkDone(chat, name); }
       tkHuman.set(chat, { at: Date.now(), cid: c.id, ask: true });
-      { const r = tkNight(); if (r) return tkSay(chat, `${tkClosedTxt(r)}\n\n✍️ Si aun así quieres dejarnos un mensaje, escríbemelo y lo vemos ${r.when} a primera hora.`, tkSelfKb(), true); }
+      { const r = tkNight(); if (r) return tkCard(chat, () => tkNightCard(name, r.open), `${tkClosedTxt(r)}\n\n✍️ Si aun así quieres dejarnos un mensaje, escríbemelo y lo vemos ${r.when} a primera hora.`, tkSelfKb()); }
       return tkSay(chat, `¡Claro${name ? ', ' + name : ''}! 🙂 Cuéntame en un mensaje qué necesitas y se lo paso ahora mismo a una persona del equipo.`);
+    case 'fix': return tkFix(chat, list);
+    case 'pedirsrv': if (!alive) return botReply(chat, 'pedir', list); tkPendTitle.delete(chat); tkReqSrvMap.delete(chat); return tkAskReqSrv(chat, list);
+    case 'reporte': { if (!alive) return botReply(chat, 'problemas', list); const r = await tkAskFaultSrv(chat, list, 'otro', ''); if (r === false) { probWait.set(chat, { k: 'otro', dev: '', at: Date.now() }); return tkSay(chat, `🛠️ <b>Cuéntame qué te pasa${name ? ', ' + name : ''}</b> y lo apunto para el equipo. Si puedes, mándame también una foto del error 📸`, null, true); } return r; }
+    case 'otra': if (alive && tkInBiz()) { const bot = db.settings.notices.telegram.bot; return tkSay(chat, `🎉 ¡Qué bien${name ? ', ' + name : ''}! La cuenta nueva se crea desde <b>tu bot personal</b>, paso a paso y en un minuto 👇`, bot ? tkKb([[{ text: '🤖 Abrir mi bot y crearla', url: `https://t.me/${bot}?start=${tgCode(bestAcc(list))}`, style: 'success' }]]) : null, true); }
+    case 'otra2': if (alive) return buyExtraAsk(chat); await intro(`Para crear otra cuenta, primero tiene que estar activa la tuya${name ? ', ' + name : ''} 🙂 Renuévala y te ayudo al momento 👇`); return botReply(chat, 'renovar', list);
+    case 'grace': {
+      const x = list.filter((y) => !y.demo && y.status !== 'trash' && cpEligible(y) && cpScreens(y, cpCtx(y)).length).sort((a, b) => String(a.expires).localeCompare(String(b.expires)))[0];
+      const link = x && siteBase() ? [[{ text: '💳 Pagar ahora con tarjeta', url: cpLink(x), style: 'success' }]] : [];
+      await tkSay(chat, `¡Sin problema${name ? ', ' + name : ''}! 😊 No hace falta esperar${tkNight() ? ' a mañana' : ''}: puedes pagar <b>ahora mismo con tarjeta</b> en un minuto y tu cuenta se activa sola al momento ✅\n\nEs un pago seguro (Stripe). Te lo dejo aquí 👇`, link.length ? tkKb(link) : null, true);
+      if (!link.length) return botReply(chat, 'renovar', list);
+      return;
+    }
     case 'estado': {
       const acc = list.filter((x) => !x.demo && x.status !== 'trash').sort((a, b) => String(a.expires).localeCompare(String(b.expires)));
       const x = acc[0];
@@ -4918,17 +5181,23 @@ async function botTalk(chat, list, text, msg) {
       const left = diffDays(x.expires, today()), dd = new Date(x.expires + 'T12:00:00'), DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'], MS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
       const when = `el ${DIAS[dd.getDay()]} ${dd.getDate()} de ${MS[dd.getMonth()]}`, who = acc.length > 1 ? ` (${x.panelName})` : '';
       const auto = x.sub && x.sub.status === 'active' && !x.sub.cancelAt;
-      const t = left < 0 ? `Tu cuenta${who} caducó ${when} 😕 Si la renuevas, vuelve a funcionar al momento.` : left === 0 ? `Tu cuenta${who} vence hoy ⏰${auto ? ' Se renueva sola, no tienes que hacer nada ✅' : ' Si la renuevas ahora, no te quedas sin ver nada.'}`
-        : `Te ${left === 1 ? 'queda 1 día' : `quedan ${left} días`}${name ? ', ' + name : ''} 😊 Tu cuenta${who} vence ${when}.${auto ? '\n🔁 Se renueva sola: no tienes que hacer nada.' : left <= 7 ? '\nSi quieres, puedes renovarla ya y no pierdes ningún día 👇' : ''}`;
-      const pay = !auto && cpEligible(x) && cpScreens(x, cpCtx(x)).length && siteBase() ? [[{ text: '💳 Renovar', url: cpLink(x) }]] : [];
-      return tkSay(chat, t, tkKb([...pay, [tkB('📋 Ver mi cuenta', 'estado'), tkB('🏠 Menú', 'menu')]]));
+      const whoH = hEsc(who);
+      const t = left < 0 ? `😕 <b>Tu cuenta${whoH} caducó ${when}</b>\n\n<blockquote>Si la renuevas, vuelve a funcionar <b>al momento</b>, con todo como lo dejaste ✨</blockquote>` : left === 0 ? `⏰ <b>Tu cuenta${whoH} vence hoy</b>\n\n<blockquote>${auto ? '🔁 Se renueva sola: no tienes que hacer nada ✅' : 'Si la renuevas ahora, no te quedas ni un minuto sin ver nada 🍿'}</blockquote>`
+        : `😊 <b>Te ${left === 1 ? 'queda 1 día' : `quedan ${left} días`}${name ? ', ' + name : ''}</b>\n\n<blockquote>📅 Tu cuenta${whoH} vence <b>${when}</b>${auto ? '\n🔁 Se renueva sola: no tienes que hacer nada' : ''}</blockquote>${!auto && left <= 7 ? '\nSi quieres, renuévala ya: <b>no pierdes ningún día</b> 👇' : ''}`;
+      const pay = !auto && cpEligible(x) && cpScreens(x, cpCtx(x)).length && siteBase() ? [[{ text: left <= 7 ? '💳 Renovar ahora' : '💳 Renovar', url: cpLink(x), style: 'success' }]] : [];
+      if (left <= 0 && tkGraceOk(x)) pay.push([{ text: '🌙 Pagar mañana (24 h de cortesía)', callback_data: 'tk:g' }]);
+      return tkCard(chat, () => tkHelloCard(left < 0 ? 'Tu cuenta' : '¡Hola', name, x, false), t, tkKb([...pay, [tkB('📋 Ver mi cuenta', 'estado'), tkB('🏠 Menú', 'menu')]]));
     }
     case 'problemas':
       if (outDownFor(chat, list)) return tkSay(chat, `😕 Tienes razón${name ? ', ' + name : ''}: ahora mismo tu servidor tiene un problema. No es cosa tuya ni de tu aparato.\n\nYa lo estamos arreglando y te escribo aquí en cuanto vuelva ✅`);
-      await intro(tkPick([`Vaya, siento que te pase eso${name ? ', ' + name : ''} 😕 Vamos a arreglarlo.`, 'Uy, vamos a mirarlo ahora mismo 🛠️', `Tranquilo${name ? ', ' + name : ''}, esto suele tener arreglo rápido 😉`]));
+      await intro(tkPick([`Vaya, siento que te pase eso${name ? ', ' + name : ''} 😕 Vamos a arreglarlo.`, 'Uy, vamos a mirarlo ahora mismo 🛠️', `No te preocupes${name ? ', ' + name : ''}, esto suele tener arreglo rápido 😉`]));
+      if (alive && !/\b(limite|transmision|demasiadas pantallas)\b/.test(tkNorm(text)) && await tkAutoFix(chat, list) === 'stop') return; // v404: reparo y reseteo su cuenta yo solo
+      { const nn = tkNorm(text); // v404: directo al problema concreto
+        if (alive && /\b(limite|transmision|demasiadas pantallas)\b/.test(nn)) return botReply(chat, 'aparatos', list);
+        if (alive && /\b(corta|cortes|cortando|lento|carga|cargando|buffer|congela|congelad[oa]|traba|para|pixelad[oa])\b/.test(nn)) { const pc = probCortes('cortes', bestAcc(list)); if (pc) return tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: pc.text, disable_web_page_preview: true, reply_markup: pc.kb }); } }
       return botReply(chat, 'problemas', list);
-    case 'datos': await intro(tkPick(['Claro, aquí tienes tus datos para entrar 👇', 'Sin problema, te los paso 👇'])); return botReply(chat, 'datos', list);
-    case 'renovar': await intro(tkPick(['¡Claro! Renovar es muy fácil 👇', '¡Genial! Te lo pongo fácil 👇'])); return botReply(chat, 'renovar', list);
+    case 'datos': if (!(tkInBiz() && !list.some((x) => String(x.tgChat) === String(chat)))) await intro(tkPick(['Claro, aquí tienes tus datos para entrar 👇', 'Sin problema, te los paso 👇'])); return botReply(chat, 'datos', list);
+    case 'renovar': await intro(tkPick(['¡Claro! Renovar es muy fácil 👇', '¡Genial! Te lo pongo fácil 👇'])); await botReply(chat, 'renovar', list); if (tkGraceAcc(list)) return tkSay(chat, '🌙 ¿Prefieres pagar mañana por Bizum? Te puedo dar 24 horas de cortesía para que no te quedes sin ver nada esta noche.', tkKb([[{ text: '🌙 Sí, pago mañana', callback_data: 'tk:g' }]])); return;
     case 'precios': await intro('Te paso los precios 👇'); return botReply(chat, 'precios', list);
     case 'guia': await intro('Te explico cómo ponerlo, paso a paso 👇'); return botReply(chat, 'guia', list);
     case 'aparatos': await intro('Mira, aquí ves tus pantallas 👇'); return botReply(chat, 'aparatos', list);
@@ -4939,6 +5208,7 @@ async function botTalk(chat, list, text, msg) {
     case 'buscar': if (alive && it.q && it.q.length >= 2) { tgTyping(chat); return botSearch(chat, list, it.q); } return botReply(chat, 'buscar', list);
     case 'pedir': if (alive && it.q) return botRequest(chat, list, it.q); return botReply(chat, 'menu', list);
     default: {
+      if (tkInBiz()) { const r = tkNight(); if (!r) return; await lock(async () => { tkHuh(text, c); saveDb(); }).catch(() => {}); return tkSay(chat, `🌙 Te he leído${name ? ', ' + name : ''} 🙂 Ahora el equipo descansa y <b>${r.when} a partir de las ${r.open}</b> te contesto personalmente.\n\nMientras, si es algo de esto, te lo resuelvo yo ahora mismo 👇`, tkSelfKb(), true); }
       tkLast.set(chat, String(text).slice(0, 60)); if (tkLast.size > 3000) tkLast.clear();
       await lock(async () => { tkHuh(text, c); saveDb(); }).catch(() => {});
       const q = String(text).trim(), titleLike = alive && q.length >= 2 && q.length <= 40 && (it.w || 9) <= 6 && !/[?¿]/.test(q);
@@ -5187,7 +5457,7 @@ setInterval(() => { if (!licLocked()) lock(async () => refEndTick()).catch((e) =
 const refFreeBusy = new Set();
 async function refFree(chat, from) {
   const uid = String((from && from.id) || chat), code = refPendGet(uid), rc = refNow(), r = code && db.clients.find((x) => x.refCode === code);
-  const used = (db.settings.refFreeUsed || {})[uid], mine = db.clients.filter((c) => c.tgChat === chat && c.status !== 'trash');
+  const used = (db.settings.refFreeUsed || {})[uid], mine = db.clients.filter((c) => tkIsMine(c, chat) && c.status !== 'trash');
   const sorry = (t) => tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: t, reply_markup: { inline_keyboard: [...(buyOk() ? [[{ text: '🛒 Comprar mi cuenta', callback_data: 'by:go' }]] : []), ...(sdCfg().on ? [[{ text: '🎁 Probar gratis', callback_data: 'sd:go' }]] : [])] } });
   if (mine.length) return botReply(chat, 'menu', mine);
   if (!r || !refAuto(r) || !refCanInvite(r) || !rc.on || !(rc.newDays > 0)) return sorry('😕 Esta invitación ya no está activa. Aun así puedes probar o darte de alta 👇');
@@ -5320,8 +5590,13 @@ async function botReply(chat, kind, list) {
   if (kind === 'pedir') {
     const today0 = today(), n = db.requests.filter((r) => accs.some((c) => c.id === r.clientId) && r.at.slice(0, 10) === today0).length;
     if (n >= 5) return send('🙋 Hoy ya nos has pedido 5 títulos. ¡Mañana puedes pedir más! 😊');
+    if (tkOn() && tkSrvList(accs).length > 1) { tkPendTitle.delete(chat); tkReqSrvMap.delete(chat); return tkAskReqSrv(chat, accs); } // v404: ¿para qué servidor?
     reqWait.set(chat, Date.now());
     return send('🙋 ¿Qué película o serie te gustaría ver?\n\nEscríbeme el título (y el año, si lo sabes). Te aviso por aquí cuando esté disponible. 🍿');
+  }
+  if (kind === 'datos' && tkInBiz() && !accs.some((x) => String(x.tgChat) === String(chat))) { // v404: en tu Telegram, sin bot enlazado, las contraseñas no salen solas
+    const r = tkNight();
+    return send(`🔒 <b>Por seguridad</b>, tu usuario y tu contraseña te los paso yo personalmente${r ? ` (${r.when} a partir de las ${r.open})` : ' en un ratito'} 🙂\n\nSi los quieres tener siempre a mano, pídeme tu <b>bot personal</b> y los verás ahí cuando quieras.`, null, true);
   }
   if (kind === 'datos') {
     const parts = accs.map((c) => { const s = db.servers.find((x) => x.id === c.serverId) || {};
@@ -5457,30 +5732,35 @@ async function sleepyTick() {
 async function botRequest(chat, list, text) {
   const title = String(text).replace(/\s+/g, ' ').trim().slice(0, 120);
   if (title.length < 2) return tg('sendMessage', { chat_id: chat, text: 'Escríbeme el título, por favor 🙂 (o /pedir para empezar de nuevo)' });
-  const c = list[0];
+  // v404 (tu panel): primero, ¿para qué servidor? (en algunos no se puede pedir)
+  const rs = tkOn() ? tkReqSrvMap.get(chat) : null, rsrv = rs && Date.now() - rs.at < 15 * 60000 ? db.servers.find((x) => x.id === rs.sid) : null;
+  if (tkOn() && tkSrvList(list).length > 1 && !rsrv) { tkPendTitle.set(chat, { t: title, at: Date.now() }); return tkAskReqSrv(chat, list); }
+  if (rsrv && tkReqOff(rsrv)) return tkPickReqSrv(chat, list, rsrv.id);
+  const c = (rsrv && list.find((x) => x.serverId === rsrv.id)) || list[0];
   if (c && c.status === 'active' && c.embyId && !cliTv(c)) { // v357: ¿ya lo tenemos? Se lo decimos al momento
     let hit = null; try { hit = await rqFind(c, title); } catch { /* seguimos */ }
-    if (hit) return rqTell(c, { at: new Date().toISOString(), now: true }, hit).catch(() => {});
+    if (hit) return rqTell(tkInBiz() && String(c.tgChat) !== String(chat) ? { ...c, tgChat: chat } : c, { at: new Date().toISOString(), now: true }, hit).catch(() => {}); // v404: en tu Telegram, a ese chat
   }
   await lock(async () => {
-    db.requests.unshift({ id: crypto.randomBytes(5).toString('hex'), clientId: c.id, name: c.panelName, emby: c.embyName, ownerId: c.ownerId, title, at: new Date().toISOString(), status: 'pending' });
+    db.requests.unshift({ id: crypto.randomBytes(5).toString('hex'), clientId: c.id, name: c.panelName, emby: c.embyName, ownerId: c.ownerId, title, at: new Date().toISOString(), status: 'pending', ...(rsrv ? { server: rsrv.name, serverId: rsrv.id } : {}) });
     db.requests = db.requests.slice(0, 1000);
     addLog('aviso', c, `Ha pedido por el bot: «${title}»`, null);
     saveDb();
   });
-  const o = db.users.find((u) => u.id === c.ownerId), msg = `🙋 Petición de ${c.panelName} (@${c.embyName}):\n«${title}»\n\nLa tienes en el panel, en Clientes › Peticiones y fallos.\n🤖 Si llega al servidor, el bot le avisa solo.`;
+  const o = db.users.find((u) => u.id === c.ownerId), msg = `🙋 Petición de ${c.panelName} (@${c.embyName})${rsrv ? ` para 🖥️ ${rsrv.name}` : ''}:\n«${title}»\n\nLa tienes en el panel, en Clientes › Peticiones y fallos.\n🤖 Si llega al servidor, el bot le avisa solo.`;
   if (o && (o.role === 'reseller' || o.role === 'sub')) notifyUser(o, msg); else notifyStaff('payments', msg);
+  if (tkOn()) return tkSay(chat, `✅ <b>¡Recibido${tkFirst(list) ? ', ' + tkFirst(list) : ''}!</b>\n\n<blockquote>🎬 «${hEsc(title)}»${rsrv ? `\n🖥️ Para ${hEsc(rsrv.name)}` : ''}</blockquote>\nTu pedido <b>será valorado lo más rápido posible</b> 🙌 Te aviso por aquí en cuanto esté disponible 🍿`, tkKb([[tkB('🙋 Pedir otra', 'pedir'), tkB('🏠 Menú', 'menu')]]), true);
   return tg('sendMessage', { chat_id: chat, text: `✅ ¡Apuntado! Hemos recibido tu petición:\n«${title}»\n\nTe avisaré por aquí cuando esté disponible. 🍿` });
 }
 async function botCallback(cq) {
   const chat = cq.message && cq.message.chat && cq.message.chat.id, data = String(cq.data || '');
   await tg('answerCallbackQuery', { callback_query_id: cq.id }).catch(() => {});
   if (!chat) return;
-  if (cq.message.business_connection_id || data.startsWith('bz:')) { bizSeq(cq.message.chat.id, () => bizCallback(cq)); return; } // v324: botones del asistente de tu chat privado
+  if (!cq.tkBiz && (cq.message.business_connection_id || data.startsWith('bz:'))) { bizSeq(cq.message.chat.id, () => bizCallback(cq)); return; } // v324: botones del asistente de tu chat privado
   // v279: con la cuenta caducada o en pausa, el bot solo deja renovar o pagar
-  if (/^(dv|gd|ga|pb|pt|nv|nd|ni|na):/.test(data)) { const mine0 = db.clients.filter((c) => c.tgChat === chat); if (mine0.length && !botAlive(mine0)) { searchWait.delete(chat); return botExpired(chat, mine0); } }
+  if (/^(dv|gd|ga|pb|pt|nv|nd|ni|na):/.test(data)) { const mine0 = db.clients.filter((c) => tkIsMine(c, chat)); if (mine0.length && !botAlive(mine0)) { searchWait.delete(chat); return botExpired(chat, mine0); } }
   if (/^nd:\d{4}-\d{2}-\d{2}(:\d{1,3})?$/.test(data)) { // v287/v289: novedades, cambiar de día o de página (se cambia el mismo mensaje)
-    const mine = db.clients.filter((c) => c.tgChat === chat); if (!mine.length) return;
+    const mine = db.clients.filter((c) => tkIsMine(c, chat)); if (!mine.length) return;
     const [, d, pg] = data.split(':');
     return botNews(chat, bestAcc(mine), d, cq.message && cq.message.message_id, Number(pg) || 0);
   }
@@ -5504,20 +5784,29 @@ async function botCallback(cq) {
   if (data === 'bx:go') return buyExtraAsk(chat); // v373: otra cuenta
   if (data === 'bx:skip') return buyExtra(chat, cq.from || {}, '');
   if (data === 'hw:go') { if (botTooFast(chat)) return; return howtoSend(chat); } // v372
-  if (/^tk:[shaf]$/.test(data)) { // v404: «Buscar», «Que lo lea / escuche / vea una persona»
-    const mine = db.clients.filter((c) => c.tgChat === chat); if (!mine.length || botTooFast(chat)) return;
+  if (/^tq:\d+$/.test(data)) { const mine = db.clients.filter((c) => tkIsMine(c, chat)); if (!mine.length || botTooFast(chat)) return; return tkPickReqSrv(chat, mine, Number(data.slice(3))); } // v404
+  if (/^tf:[os]:[a-z-]{1,8}:\d+$/.test(data)) { // v404: servidor del fallo elegido: ahora, ¿qué te pasa?
+    const mine = db.clients.filter((c) => tkIsMine(c, chat)); if (!mine.length) return;
+    const [, ko, dv, sid] = data.split(':'), srv = db.servers.find((x) => x.id === Number(sid)); if (!srv) return;
+    tkFaultSrv.set(chat, { sid: srv.id, at: Date.now() });
+    return botCallback({ ...cq, id: cq.id + 'x', data: `pb:${ko === 'o' ? 'otro' : 'sigue'}${dv !== '-' ? ':' + dv : ''}` });
+  }
+  if (/^tk:[shafgx]$/.test(data)) { // v404: «Buscar», «Que lo lea / escuche / vea una persona»
+    const mine = db.clients.filter((c) => tkIsMine(c, chat)); if (!mine.length || botTooFast(chat)) return;
     const k = data[3], name = tkFirst(mine), fr = cq.from || {};
+    if (k === 'x') return tkOn() ? tkFix(chat, mine) : botReply(chat, 'problemas', mine);
+    if (k === 'g') return tkOn() ? tkGrace(chat, mine) : botReply(chat, 'renovar', mine);
     if (k === 's') { const q = tkLast.get(chat); return q ? botSearch(chat, mine, q) : botReply(chat, 'buscar', mine); }
 
     if (k === 'a' || k === 'f') { const mid = tkAudio.get(chat); if (!mid) return; tkAudio.delete(chat); await tkToStaff(chat, mine, '', fr, { media: k === 'a' ? '🎤 Te ha mandado un audio (justo debajo).' : '📸 Te ha mandado una foto (justo debajo).', mid }); botStat('talkHuman', bestAcc(mine)); return tkDone(chat, name); }
     const t = tkLast.get(chat); tkLast.delete(chat);
-    if (!t) { tkHuman.set(chat, { at: Date.now(), cid: bestAcc(mine).id, ask: true }); const r = tkNight(); return r ? tkSay(chat, `${tkClosedTxt(r)}\n\n✍️ Si aun así quieres dejarnos un mensaje, escríbemelo y lo vemos ${r.when} a primera hora.`, tkSelfKb(), true) : tkSay(chat, '¡Claro! 🙂 Cuéntame en un mensaje qué necesitas y se lo paso a una persona del equipo.'); }
+    if (!t) { tkHuman.set(chat, { at: Date.now(), cid: bestAcc(mine).id, ask: true }); const r = tkNight(); return r ? tkCard(chat, () => tkNightCard(name, r.open), `${tkClosedTxt(r)}\n\n✍️ Si aun así quieres dejarnos un mensaje, escríbemelo y lo vemos ${r.when} a primera hora.`, tkSelfKb()) : tkSay(chat, '¡Claro! 🙂 Cuéntame en un mensaje qué necesitas y se lo paso a una persona del equipo.'); }
     await tkToStaff(chat, mine, t, fr); botStat('talkHuman', bestAcc(mine)); return tkDone(chat, name);
   }
   if (data === 'by:duda') { const ct = botContact(); const c = db.clients.find((x) => x.buyPend && x.buyChat === chat); if (c) notifyStaff('payments', `💬 ${c.panelName} empezó a comprar desde el bot y tiene una duda. Escríbele${c.telegram ? ' a ' + c.telegram : ''} 🙂`); return tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: `💬 ¡Claro! Escríbenos y te ${bizHours() && bizHours().out ? 'contestamos en cuanto abramos' : 'contestamos enseguida'}:\n${hEsc(ct || '')}\n\nYa les he avisado de que vas a escribir 😊${nightLine() ? '\n\n' + nightLine() : ''}` }); } // v359 · v367: de noche, aviso de horario
   if (data === 'bf:ok') return tg('sendMessage', { chat_id: chat, text: '🎉 ¡Genial! Nos alegra mucho.\n\nQue lo disfrutes 🍿 Si algún día necesitas algo, toca «Ayuda y soporte técnico» en el menú.', reply_markup: { inline_keyboard: [[{ text: '🍿 Ver lo último que ha llegado', callback_data: 'bm:novedades' }], [{ text: '🎁 Invita a un amigo', callback_data: 'bm:invitar' }]] } }); // v359
   if (data === 'dv:list' || SD_DEV.some((x) => data === 'dv:' + x[0])) { // v300: pasos de la demo según el aparato (v309: sin pisar «Mis aparatos»)
-    const c = db.clients.filter((x) => x.tgChat === chat && x.status === 'active' && !x.off).sort((a, b) => (b.demo ? 1 : 0) - (a.demo ? 1 : 0))[0]; if (!c) return;
+    const c = db.clients.filter((x) => tkIsMine(x, chat) && x.status === 'active' && !x.off).sort((a, b) => (b.demo ? 1 : 0) - (a.demo ? 1 : 0))[0]; if (!c) return;
     const k = data.slice(3);
     if (k === 'list') return tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: `📺 <b>¿En qué dispositivo quieres disfrutar de ${hEsc(botName())}?</b>\n\nElige el tuyo y te explico los pasos 👇`, reply_markup: sdDevKb(c) });
     if (!SD_DEV.some((x) => x[0] === k)) return;
@@ -5525,22 +5814,22 @@ async function botCallback(cq) {
     return tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', disable_web_page_preview: true, text: sdDevText(k, c), reply_markup: sdDevKb(c, true) });
   }
   if (data === 'nx') return;
-  if (data === 'nt') { const mine = db.clients.filter((c) => c.tgChat === chat); if (!mine.length || botTooFast(chat)) return; if (!botAlive(mine)) return botExpired(chat, mine); return botNewsTop(chat, bestAcc(mine)); } // v291
+  if (data === 'nt') { const mine = db.clients.filter((c) => tkIsMine(c, chat)); if (!mine.length || botTooFast(chat)) return; if (!botAlive(mine)) return botExpired(chat, mine); return botNewsTop(chat, bestAcc(mine)); } // v291
   if (data.startsWith('em:')) { // v291: no avisar más de una serie
-    const key = data.slice(3), mine = db.clients.filter((c) => c.tgChat === chat); if (!mine.length) return;
+    const key = data.slice(3), mine = db.clients.filter((c) => tkIsMine(c, chat)); if (!mine.length) return;
     await lock(async () => { for (const c of mine) c.epMute = [...new Set([...(c.epMute || []), key])].slice(-100); saveDb(); });
     return tg('sendMessage', { chat_id: chat, text: '🔕 Hecho: no te avisaré más de esa serie.\n\nDe las demás que veas, sí. 😉', reply_markup: { inline_keyboard: [[{ text: '🏠 Menú', callback_data: 'bm:menu' }]] } }).catch(() => {});
   }
   if (/^ni:[0-9a-f]{8}$/.test(data)) { if (botTooFast(chat)) return; return botNewsItem(chat, data.slice(3)); } // v289: ficha de un título
   if (/^na:[0-9a-f]{8}$/.test(data)) { if (botTooFast(chat)) return; return botNewsAlbum(chat, data.slice(3)); } // v289: carátulas del día
   if (/^pr:([1-4]|all)$/.test(data)) { // v282/v299: tabla completa de precios (también para quien todavía no es cliente)
-    const mine = db.clients.filter((c) => c.tgChat === chat);
+    const mine = db.clients.filter((c) => tkIsMine(c, chat));
     const r = pricesMsg(bestAcc(mine) || { id: 0, ownerId: (ownerUser() || {}).id, screens: 1, demo: true }, 0, chat); if (!r) return; // v383: el mismo mensaje de tarifas
     return tg('editMessageText', { chat_id: chat, message_id: cq.message.message_id, text: r.text, parse_mode: 'HTML', disable_web_page_preview: true, reply_markup: r.kb })
       .catch(() => tg('sendMessage', { chat_id: chat, text: r.text, parse_mode: 'HTML', disable_web_page_preview: true, reply_markup: r.kb }).catch(() => {}));
   }
   if (data.startsWith('bm:')) { // botones del menú del cliente
-    const k = data.slice(3), mine = db.clients.filter((c) => c.tgChat === chat);
+    const k = data.slice(3), mine = db.clients.filter((c) => tkIsMine(c, chat));
     if (!['menu', 'estado', 'renovar', 'buscar', 'servidor', 'problemas', 'guia', 'datos', 'aparatos', 'precios', 'invitar', 'ayuda', 'novedades', 'regalo', 'calidad', 'app', 'pedir'].includes(k) || !mine.length || botTooFast(chat)) return; // v351: + calidad y app (botones de Ayuda)
     if (k !== 'buscar') searchWait.delete(chat);
     if (k !== 'pedir') reqWait.delete(chat);
@@ -5660,8 +5949,8 @@ Si hay que cambiarlo: Panel › Socios › ✏️` : `✅ ${e.name} marcado como
     return tg('sendMessage', { chat_id: chat, text: msg }).catch(() => {});
   }
   if (data === 'px:re') { // v384: el cliente pide que le reenvíen la invitación de Plex (como mucho cada 6 h)
-    const c = db.clients.find((x) => x.tgChat === chat && pxPendingOf(x));
-    if (!c) return db.clients.some((x) => x.tgChat === chat && cliPx(x)) ? tg('sendMessage', { chat_id: chat, text: '✅ Tu invitación de Plex ya está aceptada. ¡Ya puedes verlo en la app de Plex! 🍿' }).catch(() => {}) : botReply(chat, 'menu', db.clients.filter((x) => x.tgChat === chat));
+    const c = db.clients.find((x) => tkIsMine(x, chat) && pxPendingOf(x));
+    if (!c) return db.clients.some((x) => tkIsMine(x, chat) && cliPx(x)) ? tg('sendMessage', { chat_id: chat, text: '✅ Tu invitación de Plex ya está aceptada. ¡Ya puedes verlo en la app de Plex! 🍿' }).catch(() => {}) : botReply(chat, 'menu', db.clients.filter((x) => tkIsMine(x, chat)));
     if (c.pxResAt && Date.now() - Date.parse(c.pxResAt) < 6 * 3600000) return tg('sendMessage', { chat_id: chat, text: '📩 Te la acabamos de mandar hace poco. Mira bien en tu correo, también en Spam. Si no está, escríbenos 🙂' }).catch(() => {});
     try {
       const to = await lock(async () => { const t = await pxResend(c); addLog('aviso', c, `📩 Invitación de Plex reenviada (la pidió desde el bot) a ${t}`, null); saveDb(); return t; });
@@ -5672,24 +5961,24 @@ Abre el email de Plex y pulsa <b>«Aceptar»</b>. Mira también en Spam 😉` })
     } catch (e) { console.error('Plex (reenviar desde el bot):', e.message); notifyStaff('servers', `⚠️ Plex: ${c.panelName} ha pedido reenviar su invitación y no se ha podido: ${e.message}`); return tg('sendMessage', { chat_id: chat, text: `😕 No he podido reenviarla ahora. Ya hemos avisado y te la mandamos enseguida.${botContact() ? '\n\n' + botContact() : ''}` }).catch(() => {}); }
   }
   if (data.startsWith('gd:') || data === 'pb:pantallas') {
-    let k = data === 'pb:pantallas' ? 'main' : data.slice(3); const c = db.clients.find((x) => x.tgChat === chat);
+    let k = data === 'pb:pantallas' ? 'main' : data.slice(3); const c = db.clients.find((x) => tkIsMine(x, chat));
     if (/^px/.test(k) && !(c && cliPx(c))) k = 'where'; // v387: guía de Plex a quien no es de Plex: la suya
     if (!['main', 'moon', 'dl', 'jf', 'pxinv', 'pxapp', 'pxlink', 'tvapp', 'login', 'where'].includes(k)) return;
     const gkb = guideKb(k, c), kb6 = data === 'pb:pantallas' ? { inline_keyboard: [[{ text: '📺 Ver y cerrar mis aparatos', callback_data: 'bm:aparatos' }], ...gkb.inline_keyboard, [{ text: '⬅️ Otro problema', callback_data: 'pb:menu' }, { text: '🏠 Menú', callback_data: 'bm:menu' }]] } : gkb; // v356
     return tg('sendMessage', { chat_id: chat, text: guideText(k, c), disable_web_page_preview: true, reply_markup: kb6 });
   }
   if (data.startsWith('ga:')) { // guía de una app de IPTV
-    const c = db.clients.find((x) => x.tgChat === chat && cliTv(x)), t = iptvAppGuide(data.slice(3), c, null); if (!t) return;
+    const c = db.clients.find((x) => tkIsMine(x, chat) && cliTv(x)), t = iptvAppGuide(data.slice(3), c, null); if (!t) return;
     return tg('sendMessage', { chat_id: chat, text: t, disable_web_page_preview: true, reply_markup: { inline_keyboard: [[{ text: '📥 Otra app', callback_data: 'gd:tvapp' }, { text: '🏠 Menú', callback_data: 'bm:menu' }]] } });
   }
   if (data.startsWith('pt:')) { // problemas de IPTV
     const p = PROBS_TV.find(([k]) => k === data.slice(3)); if (!p) return;
-    const c0 = db.clients.find((x) => x.tgChat === chat && cliTv(x));
+    const c0 = db.clients.find((x) => tkIsMine(x, chat) && cliTv(x));
     const body = p[0] === 'otro' ? `Cuéntanos qué te pasa y te ayudamos:${botContact() ? '\n\n' + botContact() : '\n\nEscribe a tu proveedor.'}` : p[0] === 'conex' ? `Tu plan permite ${c0 && c0.screens ? c0.screens : 'varias'} ${c0 && c0.screens === 1 ? 'conexión' : 'conexiones'} a la vez.\n\n1. Cierra la app en los aparatos que no estés usando (no basta con salir: ciérrala del todo).\n2. Espera 1 minuto y vuelve a entrar.\n3. Escribe /aparatos para ver lo que está conectado ahora.\n4. Si necesitas más conexiones, escribe /renovar y elige más pantallas.` : p[2];
     return tg('sendMessage', { chat_id: chat, text: `${p[1]}\n\n${body}`, disable_web_page_preview: true, reply_markup: { inline_keyboard: [[{ text: '🏠 Menú', callback_data: 'bm:menu' }]] } });
   }
   if (data === 'sl:ok') { // v357: «Todo bien, no he tenido tiempo»
-    const c = db.clients.find((x) => x.tgChat === chat); if (c) botStat('slback', c);
+    const c = db.clients.find((x) => tkIsMine(x, chat)); if (c) botStat('slback', c);
     return tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: '😊 <b>¡Perfecto!</b> Aquí estamos cuando quieras.\n\nPor si te apetece algo, mira lo último que ha llegado 👇', reply_markup: { inline_keyboard: [[{ text: '🍿 Ver las novedades', callback_data: 'bm:novedades' }], [{ text: '🔎 Buscar una película o serie', callback_data: 'bm:buscar' }]] } });
   }
   if (data.startsWith('fx:')) { // v356: «Ya está arreglado» desde el aviso de Telegram
@@ -5703,15 +5992,17 @@ Abre el email de Plex y pulsa <b>«Aceptar»</b>. Mira también en Spam 😉` })
   }
   if (data.startsWith('pb:')) {
     let k = data.slice(3); if (k === 'carga') k = 'cortes'; // los botones viejos de «No carga» llevan al nuevo
-    const mine = db.clients.filter((x) => x.tgChat === chat), c = bestAcc(mine.length ? mine : [null]);
+    const mine = db.clients.filter((x) => tkIsMine(x, chat)), c = bestAcc(mine.length ? mine : [null]);
     const [k0, a1, a2] = k.split(':'), mid = cq.message && cq.message.message_id;
     const html = (text, kb) => tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text, disable_web_page_preview: true, reply_markup: kb });
     if (k0 !== 'uno' && k0 !== 'sigue' && k0 !== 'otro' && k0 !== 'ud') probWait.delete(chat);
     if (k === 'menu') return html('🛠️ <b>¿Qué te pasa?</b>\n\nToca una opción y te digo cómo arreglarlo 👇', probKb());
     if (k === 'ok') { probWait.delete(chat); return tg('sendMessage', { chat_id: chat, text: '🎉 ¡Genial! Nos alegra mucho.\n\nQue disfrutes 🍿', message_effect_id: '5046509860389126442', reply_markup: { inline_keyboard: [[{ text: '🏠 Menú', callback_data: 'bm:menu' }]] } }).catch(() => tg('sendMessage', { chat_id: chat, text: '🎉 ¡Genial! Que disfrutes 🍿' })); }
     if (!mine.length) return;
+    if ((k0 === 'sigue' || k0 === 'otro') && tkOn() && !(tkFaultSrv.get(chat) && Date.now() - tkFaultSrv.get(chat).at < 60000) && await tkAskFaultSrv(chat, mine, k0, PDEV[a1] ? a1 : '')) return; // v404: ¿en qué servidor?
     if (k0 === 'sigue' || k0 === 'otro') { const dev = PDEV[a1] ? a1 : ''; probWait.set(chat, { k: k0, dev, at: Date.now() }); searchWait.delete(chat); return html(probAsk(k0, dev), { inline_keyboard: [[{ text: '⬅️ Volver', callback_data: 'pb:menu' }]] }); }
     if (k0 === 'ud' && PDEV[a1]) { probWait.set(chat, { k: 'uno', dev: a1, at: Date.now() }); searchWait.delete(chat); return html(probAsk('uno', a1), { inline_keyboard: [[{ text: '⬅️ Volver', callback_data: 'pb:cortes' }]] }); }
+    if (['cortes', 'todo', 'caducada', 'clave'].includes(k) && botAlive(mine) && await tkAutoFix(chat, mine, k === 'cortes' || k === 'todo' ? 'pb:cortes' : 'pb:sigue') === 'stop') return; // v404: primero reparo y reseteo su cuenta yo solo
     if (k === 'todo') { // v356: primero miramos su cuenta y su servidor; luego, ¿dónde lo ve?
       const m = await tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: '🔍 Un momento, miro tu cuenta y tu servidor…' }).catch(() => null);
       const d = await probDiag(c), text = d.stop ? `${d.text}\n\nCuando vuelva, te funcionará sin hacer nada 🙂` : `${d.text}\n\n👍 Por nuestra parte está todo bien. Vamos a probar unos pasos rápidos.\n\n<b>¿Dónde lo estás viendo?</b> 👇`;
@@ -5725,12 +6016,12 @@ Abre el email de Plex y pulsa <b>«Aceptar»</b>. Mira también en Spam 😉` })
     const pc = probCortes(k, c);
     if (pc) return html(pc.text, pc.kb);
     const p = PROBS.find(([x]) => x === k); if (!p) return;
-    return html(`<b>${hEsc(p[1])}</b>\n\n${hEsc(p[2])}`, probBack());
+    return html(`<b>${hEsc(p[1])}</b>\n\n${hEsc(p[2])}`, probBack(tkOn() && ['clave', 'caducada'].includes(k) ? [[{ text: '🔧 Arréglamela tú ahora', callback_data: 'tk:x' }]] : undefined)); // v404
   }
   if (data.startsWith('dv:')) {
     const d = devKeys.get(data.slice(3));
     if (!d || d.chat !== chat) return tg('sendMessage', { chat_id: chat, text: 'Ese botón ha caducado. Escribe /aparatos para verlos de nuevo.' });
-    const c = db.clients.find((x) => x.id === d.clientId && x.tgChat === chat), s = c && db.servers.find((x) => x.id === c.serverId);
+    const c = db.clients.find((x) => x.id === d.clientId && tkIsMine(x, chat)), s = c && db.servers.find((x) => x.id === c.serverId);
     if (!c || !s) return;
     devKeys.delete(data.slice(3));
     try { await emby(s, 'DELETE', `/Devices?Id=${encodeURIComponent(d.deviceId)}`); }
@@ -6459,7 +6750,7 @@ route('POST', '/api/clients/:id/renew', '*', ({ me, params, body }) => lock(asyn
   ensureCredits(me, cost);
   const t = today();
   // Si aun no ha vencido se suma a su fecha; si ya vencio o era una demo, cuenta desde hoy
-  const base = !c.demo && diffDays(c.expires, t) >= 0 ? c.expires : t;
+  const base = renewBase(c, t); // v404: si tenía las 24 h de cortesía, no se regalan al renovar
   const before = { expires: c.expires, status: c.status, screens: c.screens, quality: c.quality, demo: c.demo, expiresAt: c.expiresAt, off: c.off, lastMonths: c.lastMonths };
   c.expires = addMonths(base, plan.months);
   c.screens = plan.screens; c.quality = plan.quality; c.lastMonths = plan.months; c.demo = false; delete c.expiresAt; delete c.off; delete c.offBy; // renovar la vuelve a activar
@@ -8581,7 +8872,7 @@ route('GET', '/api/grow', SUPER, () => {
   return { cfg: g, conv: convStats(), bot: !!db.settings.notices.telegram.token, winback: { d7: sent('w7'), d30: sent('w30'), back, want, expired }, survey: { dist, total: votes.length, asked, low, avg: votes.length ? votes.reduce((n, c) => n + c.survey.n, 0) / votes.length : 0 },
     df: { f1: db.clients.filter((c) => (c.dfSent || []).includes('f1')).length, f3: db.clients.filter((c) => (c.dfSent || []).includes('f3')).length, back: db.clients.filter((c) => (c.dfSent || []).length && !c.demo).length },
     bye: BYE.map(([k, t]) => [t, db.clients.filter((c) => c.leftWhy && c.leftWhy.k === k).length]), byeList: db.clients.filter((c) => c.leftWhy).sort((a, b) => b.leftWhy.at.localeCompare(a.leftWhy.at)).slice(0, 20).map((c) => ({ id: c.id, name: c.panelName, emby: c.embyName, why: (BYE.find((x) => x[0] === c.leftWhy.k) || [])[1] || '', at: c.leftWhy.at, how: c.leftWhy.how, whatsapp: c.whatsapp || '', telegram: c.telegram || '' })),
-    tgLinked, rooms, sleepy, talkOk: !LIC_CLIENT, talk: { ...botStatSum(['talk', 'talkMiss', 'talkHuman'], 30), huh: ((db.botStats || {}).huh || []).slice(0, 12) }, live: live.length, outage: growChat(), ep: botStatSum(['ep'], 30).ep, wrapN: botStatSum(['wrap'], 30).wrap, reviews: db.reviews.slice(0, 60).map((r) => ({ id: r.id, name: r.name, text: r.text, at: r.at, status: r.status })), areqN: botStatSum(['areq'], 30).areq || 0, areqPend: db.requests.filter((r) => r.status === 'pending').length, slN: botStatSum(['sleepy'], 30).sleepy || 0, slBack: botStatSum(['slback'], 30).slback || 0, watching: Object.keys(watchLoad()).length,
+    tgLinked, rooms, sleepy, talkOk: !LIC_CLIENT, talkSrv: LIC_CLIENT ? [] : db.servers.map((x) => ({ id: x.id, name: x.name, off: tkReqOff(x) })), talk: { ...botStatSum(['talk', 'talkMiss', 'talkHuman'], 30), huh: ((db.botStats || {}).huh || []).slice(0, 12) }, live: live.length, outage: growChat(), ep: botStatSum(['ep'], 30).ep, wrapN: botStatSum(['wrap'], 30).wrap, reviews: db.reviews.slice(0, 60).map((r) => ({ id: r.id, name: r.name, text: r.text, at: r.at, status: r.status })), areqN: botStatSum(['areq'], 30).areq || 0, areqPend: db.requests.filter((r) => r.status === 'pending').length, slN: botStatSum(['sleepy'], 30).sleepy || 0, slBack: botStatSum(['slback'], 30).slback || 0, watching: Object.keys(watchLoad()).length,
     biz: { conn: g.biz.conn ? { on: g.biz.conn.on, can: g.biz.conn.can, at: g.biz.conn.at, name: g.biz.conn.name } : null, conns: Object.values(bizConns()).map((v) => ({ name: v.name, on: v.on, can: v.can, at: v.at })), pending: g.biz.pending ? { name: g.biz.pending.name, username: g.biz.pending.username, at: g.biz.pending.at } : null, diag: g.biz.diag || '', lastMsg: g.biz.lastMsg || '', n: botStatSum(['biz'], 30).biz || 0, chats: Object.keys(bizSt()).length, wants: Object.values(bizSt()).filter((x) => x.wants && Date.now() - Date.parse(x.wants) < 30 * 86400000).length, fix: botStatSum(['bizfix'], 30).bizfix || 0, rsRead: botStatSum(['bizrs'], 30).bizrs || 0, rsWant: Object.values(bizSt()).filter((x) => x.rs && Date.now() - Date.parse(x.rs) < 30 * 86400000).length, pnRead: botStatSum(['bizpn'], 30).bizpn || 0, pnWant: Object.values(bizSt()).filter((x) => x.pn && Date.now() - Date.parse(x.pn.at) < 30 * 86400000).length, smRead: botStatSum(['bizsm'], 30).bizsm || 0, smWant: Object.values(bizSt()).filter((x) => x.sm && Date.now() - Date.parse(x.sm.at) < 30 * 86400000).length,
       ...(() => { const st = bizSt(), from = (c) => c && c.tgChat != null && st[String(c.tgChat)] && st[String(c.tgChat)].first; // v331: lo que te ha traído el asistente
         const demos = db.clients.filter((c) => c.selfDemo && from(c) && Date.parse(c.createdAt || 0) >= from(c)).length;
@@ -8597,12 +8888,13 @@ route('PUT', '/api/grow', SUPER, ({ me, body }) => lock(async () => {
   if (b.outage) { const o = b.outage; g.outage.on = !!o.on; if (o.bot !== undefined) g.outage.bot = !!o.bot; /* v394 */ if (typeof o.chat === 'string') g.outage.chat = o.chat.trim().slice(0, 200); g.outage.thread = Math.max(0, Math.min(1e9, Number(o.thread) || 0)); if ([1, 2, 3, 5, 10, 15].includes(Number(o.delay))) g.outage.delay = Number(o.delay); g.outage.name = o.name !== false; }
   if (b.survey) { const v = b.survey; const was = g.survey.on; g.survey.on = !!v.on; if ([7, 15, 30, 60].includes(Number(v.days))) g.survey.days = Number(v.days); if (g.survey.on && (!was || !g.survey.since)) g.survey.since = today(); }
   if (b.epAlert) g.epAlert.on = !!b.epAlert.on;
-  if (b.biz) { g.biz.on = !!b.biz.on; if (typeof b.biz.group === 'string') { const gl = b.biz.group.trim().slice(0, 200); if (gl && !/^https:\/\/t\.me\/[\w+\-/]+$/.test(gl)) throw new HttpError(400, 'El enlace del grupo tiene que empezar por https://t.me/'); g.biz.group = gl; } if ([1, 3, 6, 12, 24].includes(Number(b.biz.quiet))) g.biz.quiet = Number(b.biz.quiet); if (typeof b.biz.hours === 'string' && /^(|\d{1,2}-\d{1,2})$/.test(b.biz.hours)) g.biz.hours = b.biz.hours; if (b.biz.fix != null) g.biz.fix = !!b.biz.fix; if (b.biz.rsOn != null) g.biz.rsOn = !!b.biz.rsOn; if (typeof b.biz.rs === 'string') g.biz.rs = b.biz.rs.replace(/\r/g, '').trim().slice(0, 3800) || BIZ_RS_DEF; if (b.biz.pnOn != null) g.biz.pnOn = !!b.biz.pnOn; if (typeof b.biz.pn === 'string') g.biz.pn = b.biz.pn.replace(/\r/g, '').trim().slice(0, 3000) || BIZ_PN_DEF; if (Array.isArray(b.biz.pnPrices) && b.biz.pnPrices.length === 4 && b.biz.pnPrices.every((v) => Number(v) > 0 && Number(v) < 10000)) g.biz.pnPrices = b.biz.pnPrices.map((v) => Math.round(Number(v) * 100) / 100); if (typeof b.biz.pnDays === 'string' && b.biz.pnDays.trim()) g.biz.pnDays = b.biz.pnDays.trim().slice(0, 40); if (b.biz.smOn != null) g.biz.smOn = !!b.biz.smOn; if (typeof b.biz.sm === 'string') g.biz.sm = b.biz.sm.replace(/\r/g, '').trim().slice(0, 3000) || BIZ_SM_DEF; if (Number(b.biz.smSetup) > 0 && Number(b.biz.smSetup) < 10000) g.biz.smSetup = Number(b.biz.smSetup); if (Number(b.biz.smMaint) >= 0 && Number(b.biz.smMaint) < 10000 && b.biz.smMaint !== '') g.biz.smMaint = Number(b.biz.smMaint); } // v324 · v331 · v332
+  if (b.biz) { g.biz.on = !!b.biz.on; if (typeof b.biz.group === 'string') { const gl = b.biz.group.trim().slice(0, 200); if (gl && !/^https:\/\/t\.me\/[\w+\-/]+$/.test(gl)) throw new HttpError(400, 'El enlace del grupo tiene que empezar por https://t.me/'); g.biz.group = gl; } if ([1, 3, 6, 12, 24].includes(Number(b.biz.quiet))) g.biz.quiet = Number(b.biz.quiet); if (typeof b.biz.hours === 'string' && /^(|\d{1,2}-\d{1,2})$/.test(b.biz.hours)) g.biz.hours = b.biz.hours; if (b.biz.fix != null) g.biz.fix = !!b.biz.fix; if (b.biz.talk !== undefined && !LIC_CLIENT) g.biz.talk = !!b.biz.talk; /* v404 */ if (b.biz.rsOn != null) g.biz.rsOn = !!b.biz.rsOn; if (typeof b.biz.rs === 'string') g.biz.rs = b.biz.rs.replace(/\r/g, '').trim().slice(0, 3800) || BIZ_RS_DEF; if (b.biz.pnOn != null) g.biz.pnOn = !!b.biz.pnOn; if (typeof b.biz.pn === 'string') g.biz.pn = b.biz.pn.replace(/\r/g, '').trim().slice(0, 3000) || BIZ_PN_DEF; if (Array.isArray(b.biz.pnPrices) && b.biz.pnPrices.length === 4 && b.biz.pnPrices.every((v) => Number(v) > 0 && Number(v) < 10000)) g.biz.pnPrices = b.biz.pnPrices.map((v) => Math.round(Number(v) * 100) / 100); if (typeof b.biz.pnDays === 'string' && b.biz.pnDays.trim()) g.biz.pnDays = b.biz.pnDays.trim().slice(0, 40); if (b.biz.smOn != null) g.biz.smOn = !!b.biz.smOn; if (typeof b.biz.sm === 'string') g.biz.sm = b.biz.sm.replace(/\r/g, '').trim().slice(0, 3000) || BIZ_SM_DEF; if (Number(b.biz.smSetup) > 0 && Number(b.biz.smSetup) < 10000) g.biz.smSetup = Number(b.biz.smSetup); if (Number(b.biz.smMaint) >= 0 && Number(b.biz.smMaint) < 10000 && b.biz.smMaint !== '') g.biz.smMaint = Number(b.biz.smMaint); } // v324 · v331 · v332
   if (b.reviews) g.reviews.on = !!b.reviews.on; // v368
   if (b.upsell) g.upsell.on = !!b.upsell.on; // v370
   if (b.anniv) { g.anniv.on = !!b.anniv.on; if ([0, 1, 2, 3, 5, 7].includes(Number(b.anniv.days))) g.anniv.days = Number(b.anniv.days); }
   if (b.autoReq) g.autoReq.on = !!b.autoReq.on; // v357
-  if (b.talk && !LIC_CLIENT) g.talk.on = !!b.talk.on; // v404 (solo tu panel)
+  if (b.talk && !LIC_CLIENT && Array.isArray(b.talk.reqOff)) g.talk.reqOff = b.talk.reqOff.map(Number).filter((id) => db.servers.some((x) => x.id === id));
+  if (b.talk && !LIC_CLIENT) { g.talk.on = !!b.talk.on; if (b.talk.grace !== undefined) g.talk.grace = !!b.talk.grace; } // v404 (solo tu panel)
   if (b.sleepy) { g.sleepy.on = !!b.sleepy.on; if ([5, 7, 10, 14].includes(Number(b.sleepy.days))) g.sleepy.days = Number(b.sleepy.days); }
   if (b.wrap) { g.wrap.on = !!b.wrap.on; if ([3, 5, 7].includes(Number(b.wrap.days))) g.wrap.days = Number(b.wrap.days); }
   addLog('ajustes', null, 'Ajustes de «Crecer» cambiados', me);
@@ -8986,6 +9278,20 @@ function bizMsg(m, jobs, again) {
   const text = String(m.text || m.caption || '').trim();
   if (x.wait && x.wait.k === 'note' && x.wait.exp > now && (text || m.photo)) { jobs.push(() => { bizSeq(m.chat.id, () => bizNote(m.chat.id, m.from, text || '📸 (ha mandado una foto)')); }); return; } // v341: los detalles que nos da
   if (x.wait && x.wait.k === 'link' && x.wait.exp > now && text) { jobs.push(() => { bizSeq(m.chat.id, () => bizLinkTry(m.chat.id, m.from, text)); }); return; } // v330: nos da su usuario y contraseña
+  if (tkBizOn() && text && !text.startsWith('/') && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000)) { // v404: el bot listo, también aquí
+    const tb = tkBizClients(m.chat.id, m.from);
+    if (tb.list.length) {
+      const ch = m.chat.id, bc0 = cn.id, ll0 = tb.list, mm0 = m, run = (fn) => { x.menuAt = now; jobs.push(() => { bizSeq(ch, () => tkBizRun(bc0, ch, ll0, fn)); }); };
+      // lo que estaba esperando: el título que pide, lo que busca o qué le pasa
+      const rw = reqWait.get(ch); if (rw && now - rw < 15 * 60000) { reqWait.delete(ch); run(() => botRequest(ch, ll0, text)); return; }
+      const pw = probWait.get(ch); if (pw && now - pw.at < 30 * 60000) { run(() => probReport(ch, ll0, text, pw.k, pw.dev)); return; }
+      const sw = searchWait.get(ch); if (sw && now - sw < 15 * 60000 && botAlive(ll0)) { searchWait.set(ch, now); run(() => botSearch(ch, ll0, text)); return; }
+      const hw = tkHuman.get(ch); if (hw && hw.ask) tkHuman.delete(ch);
+      void mm0;
+      const it = tkIntent(tkSplitHello(text) || text);
+      if (tkNight() || TK_BIZ_DAY.has(it.k)) { x.menuAt = now; botStat('bizTalk'); const bc = cn.id, mm = m, ll = tb.list; jobs.push(() => { bizSeq(mm.chat.id, () => tkBizRun(bc, mm.chat.id, ll, () => botTalk(mm.chat.id, ll, text, mm))); }); return; }
+    }
+  }
   if (b.fix !== false && BIZ_FIX.test(text) && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000) && !(x.fixAt && now - x.fixAt < 2 * 3600000)) {
     x.fixAt = now; x.menuAt = now; botStat('bizfix'); jobs.push(() => { bizSeq(m.chat.id, () => bizFix(m.chat.id, m.from)); }); return; // v331
   }
@@ -9242,6 +9548,11 @@ async function bizCallback(cq) {
   if (m.business_connection_id && !bizConns()[m.business_connection_id]) return;
   if (m.business_connection_id) { const xx = bizSt()[String(chat)] || (bizSt()[String(chat)] = {}); xx.cid = m.business_connection_id; } // v336
   if (!bizCn(chat)) return;
+  if (!data.startsWith('bz:') && tkBizOn()) { // v404: botones del bot listo en tu Telegram
+    const tb = tkBizClients(chat, cq.from); if (!tb.list.length) return;
+    const bc = m.business_connection_id || (bizCn(chat) || {}).id; if (!bc) return;
+    return tkBizRun(bc, chat, tb.list, () => botCallback({ ...cq, tkBiz: true }));
+  }
   const back = [{ text: '⬅️ Volver al menú', callback_data: 'bz:menu' }], c = bizClient(chat), bot = db.settings.notices.telegram.bot;
   if (data === 'bz:nop') return;
   if (!data.startsWith('bz:pt:')) bizPicked(cq);
@@ -9358,7 +9669,7 @@ const chanUrl = () => { const v = sdCfg().chan; const u = v === undefined ? CHAN
 const chanTxt = () => chanUrl() ? ['', '📢 <b>Únete a nuestro canal de novedades</b>', 'Ahí avisamos de <b>las películas y series que van llegando</b>, los estrenos, las promociones y si hay algún aviso del servicio. ¡Para no perderte nada! 🍿'] : [];
 const chanRow = () => chanUrl() ? [[{ text: '📢 Unirme al canal de novedades', url: chanUrl() }]] : [];
 /** v362: invitación al canal en un mensaje aparte (al enlazar su Telegram) */
-const chanInvite = (chat) => { for (const x of db.clients) if (x.tgChat === chat) x.chanSeen = true; return chanInvite0(chat); }; // v377
+const chanInvite = (chat) => { for (const x of db.clients) if (tkIsMine(x, chat)) x.chanSeen = true; return chanInvite0(chat); }; // v377
 const chanInvite0 = (chat) => chanUrl() ? tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', disable_web_page_preview: true, text: chanTxt().slice(1).join('\n'), reply_markup: { inline_keyboard: chanRow() } }).catch(() => {}) : Promise.resolve();
 /** v362: renovación o alta hecha a mano desde el panel: se le avisa por Telegram (con el canal) */
 function renewTg(c, months, wasDemo) {
@@ -9381,7 +9692,7 @@ const buyBusy = new Set();
 async function buyStart(chat, from, extra) {
   if (!licFeat('bot') || !licFeat('pay')) return; // v380
   const uid = String((from && from.id) || chat);
-  const mine = db.clients.filter((c) => c.tgChat === chat);
+  const mine = db.clients.filter((c) => tkIsMine(c, chat));
   if (mine.length && !extra) return buyExtraAsk(chat); // v373: ya es cliente: ¿otra cuenta? (su menú tiene «Renovar»)
   if (extra) return buyExtra(chat, from, extra.name || '');
   if (!buyOk()) return tg('sendMessage', { chat_id: chat, text: `🛒 Para darte de alta, escríbenos y te la preparamos en un momento:${botContact() ? '\n' + botContact() : ''}`, reply_markup: { inline_keyboard: [[{ text: '💶 Ver precios', callback_data: 'sd:pr' }]] } });
@@ -9425,10 +9736,10 @@ const refMin = () => { const r = db.settings.referral || {}; const m = Number(r.
 const refMinTxt = () => { const m = refMin(); return m === 1 ? '' : m === 12 ? '1 año o más' : `${m} meses o más`; };
 /* v376: «👥 Mis cuentas»: ver cada cuenta, sus datos, renovarla, cambiarle el nombre o pasársela a su Telegram */
 const mcName = new Map(); // chat -> { id, at }: esperando el nombre nuevo
-const mcMine = (chat, id) => db.clients.find((c) => c.id === Number(id) && c.tgChat === chat && c.status !== 'trash' && !c.buyPend);
+const mcMine = (chat, id) => db.clients.find((c) => c.id === Number(id) && tkIsMine(c, chat) && c.status !== 'trash' && !c.buyPend);
 const mcFmt = (d) => String(d || '').split('-').reverse().join('/');
 async function mcList(chat, mid) {
-  const list = db.clients.filter((c) => c.tgChat === chat && c.status !== 'trash' && !c.buyPend).sort((a, b) => (a.buyExtraOf ? 1 : 0) - (b.buyExtraOf ? 1 : 0) || a.id - b.id);
+  const list = db.clients.filter((c) => tkIsMine(c, chat) && c.status !== 'trash' && !c.buyPend).sort((a, b) => (a.buyExtraOf ? 1 : 0) - (b.buyExtraOf ? 1 : 0) || a.id - b.id);
   const L = ['👥 <b>Mis cuentas</b>', ''];
   for (const c of list) { const d = diffDays(c.expires, today()); L.push(`${c.off ? '⏸️' : d < 0 ? '🔴' : d <= 5 ? '🟠' : '🟢'} <b>${hEsc(c.panelName)}</b> · ${c.demo ? 'prueba' : 'vence el ' + mcFmt(c.expires)}`); }
   L.push('', 'Toca una para ver sus datos, renovarla, cambiarle el nombre o pasársela a su Telegram 👇');
@@ -9465,24 +9776,31 @@ async function mcRename(chat, text) {
 const extraWait = new Map(); // chat -> momento en que le pedimos el nombre
 const extraOk = (base) => { if (!base || !siteBase()) return false; const f = { id: 0, ownerId: base.ownerId, serverId: base.serverId, screens: 1, demo: true }; const ctx = cpCtx(f); return !!(ctx && cpScreens(f, ctx).length); };
 async function buyExtraAsk(chat) {
-  const mine = db.clients.filter((c) => c.tgChat === chat && !c.demo), base = bestAcc(mine.length ? mine : [null]);
+  const mine = db.clients.filter((c) => tkIsMine(c, chat) && !c.demo), base = bestAcc(mine.length ? mine : [null]);
   if (!base) return;
   if (!extraOk(base)) return tg('sendMessage', { chat_id: chat, text: `➕ Para darte otra cuenta, escríbenos y te la preparamos en un momento:${botContact() ? '\n' + botContact() : ''}` });
   extraWait.set(chat, Date.now());
+  if (tkOn()) { // v404: paso a paso, como una persona
+    const nm = tkFirst(mine), rc = refNow(), gift = rc.on && rc.days > 0 ? `\n\n🎁 <b>Y un regalo para ti:</b> si la contratas por ${refMinTxt() || '1 mes o más'}, te sumamos <b>${durText(rc.days)}</b> en tu cuenta.` : '';
+    tgTyping(chat); await tkWait(700);
+    return tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', message_effect_id: TK_FX.party, text: `🎉 <b>¡Qué bien${nm ? ', ' + nm : ''}! Me encanta que quieras traer a alguien</b>\n\nTe ayudo a crear su cuenta <b>paso a paso</b>, es muy fácil:\n<blockquote>1️⃣ Me dices para quién es\n2️⃣ Te preparo su cuenta al momento\n3️⃣ Eliges los meses y pagas con tarjeta (seguro 🔒)\n4️⃣ Te llegan aquí su usuario y su contraseña, y te ayudo a ponerla en su tele 📺</blockquote>\nTendrá <b>su propio usuario y contraseña</b>, y tu cuenta sigue igual.${gift}\n\n✍️ <b>Paso 1 de 4:</b> ¿para quién es? Escríbeme su nombre (por ejemplo «Mi hermano Juan» o «Mamá»).`, reply_markup: { inline_keyboard: [[{ text: '⏭️ Prefiero no poner nombre', callback_data: 'bx:skip' }], [{ text: '⬅️ Volver', callback_data: 'bm:menu' }]] } })
+      .catch(() => tg('sendMessage', { chat_id: chat, text: '✍️ Paso 1 de 4: ¿para quién es la cuenta? Escríbeme su nombre.' }));
+  }
   return tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: `➕ <b>Otra cuenta para un familiar o amigo</b>\n\nTendrá <b>su propio usuario y contraseña</b>, y la manejas tú desde este mismo bot (avisos, renovar, datos…).${(() => { const rc = refNow(); return rc.on && rc.days > 0 ? `\n\n🎁 Si la contratas por <b>${refMinTxt() || '1 mes o más'}</b>, te regalamos <b>${durText(rc.days)}</b> en tu cuenta.` : ''; })()}\n\n✏️ <b>¿Para quién es?</b> Escríbeme su nombre (por ejemplo «Papá» o «Juan García»).`, reply_markup: { inline_keyboard: [[{ text: '⏭️ Saltar este paso', callback_data: 'bx:skip' }], [{ text: '⬅️ Volver', callback_data: 'bm:menu' }]] } });
 }
 async function buyExtra(chat, from, name) {
   extraWait.delete(chat);
-  const uid = String((from && from.id) || chat), mine = db.clients.filter((c) => c.tgChat === chat && !c.demo), base = bestAcc(mine.length ? mine : [null]);
+  const uid = String((from && from.id) || chat), mine = db.clients.filter((c) => tkIsMine(c, chat) && !c.demo), base = bestAcc(mine.length ? mine : [null]);
   if (!base || !extraOk(base)) return buyExtraAsk(chat);
-  const send = (c) => tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: `🛒 <b>¡Perfecto! Cuenta nueva para ${hEsc(c.panelName)}</b>\n\n1️⃣ Toca <b>«💳 Elegir plan y pagar»</b>\n2️⃣ Elige los meses y las pantallas\n3️⃣ Paga (es seguro 🔒)\n\n⚡ En cuanto pagues te llegan aquí <b>su usuario y su contraseña</b>. Tu cuenta sigue igual, no se toca.`, reply_markup: { inline_keyboard: [[{ text: '💳 Elegir plan y pagar', url: cpLink(c), style: 'primary' }], [{ text: '⬅️ Volver al menú', callback_data: 'bm:menu' }]] } })
+  const send = (c) => tkOn() ? tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: `✅ <b>Paso 2 de 4 hecho:</b> la cuenta de <b>${hEsc(c.panelName)}</b> ya está preparada 🙌\n\n💳 <b>Paso 3 de 4:</b> elige el plan y paga\n<blockquote>1️⃣ Toca el botón verde «💳 Elegir plan y pagar»\n2️⃣ Elige los meses y las pantallas (cuanto más tiempo, más ahorras 😉)\n3️⃣ Paga con tarjeta: es seguro 🔒</blockquote>\n⚡ <b>Paso 4 de 4:</b> en cuanto pagues, te llegan aquí <b>su usuario y su contraseña</b> y te ayudo a ponerla en su aparato.`, reply_markup: { inline_keyboard: [[{ text: '💳 Elegir plan y pagar', url: cpLink(c), style: 'success' }], [{ text: '⬅️ Volver al menú', callback_data: 'bm:menu' }]] } })
+    .catch(() => tg('sendMessage', { chat_id: chat, text: `🛒 Cuenta nueva para ${c.panelName}: elige plan y paga aquí 👉 ${cpLink(c)}` })) : tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: `🛒 <b>¡Perfecto! Cuenta nueva para ${hEsc(c.panelName)}</b>\n\n1️⃣ Toca <b>«💳 Elegir plan y pagar»</b>\n2️⃣ Elige los meses y las pantallas\n3️⃣ Paga (es seguro 🔒)\n\n⚡ En cuanto pagues te llegan aquí <b>su usuario y su contraseña</b>. Tu cuenta sigue igual, no se toca.`, reply_markup: { inline_keyboard: [[{ text: '💳 Elegir plan y pagar', url: cpLink(c), style: 'primary' }], [{ text: '⬅️ Volver al menú', callback_data: 'bm:menu' }]] } })
     .catch(() => tg('sendMessage', { chat_id: chat, text: `🛒 Cuenta nueva para ${c.panelName}: elige plan y paga aquí 👉 ${cpLink(c)}` }));
   const prev = db.clients.find((c) => c.buyPend && c.buyUser === uid && c.buyExtraOf);
   if (prev) { await lock(async () => { prev.buyChat = chat; prev.buyAt = new Date().toISOString(); if (name) prev.panelName = name; saveDb(); }); return send(prev); }
   if (buyCapHit()) return tg('sendMessage', { chat_id: chat, text: '😊 Ahora mismo hay muchas altas en marcha. Vuelve a probar en un ratito.' });
   if (buyBusy.has(uid)) return; buyBusy.add(uid);
   try {
-    await tg('sendMessage', { chat_id: chat, text: '⏳ Preparando la cuenta nueva… un momento 🍿' }).catch(() => {});
+    await tg('sendMessage', { chat_id: chat, text: tkOn() ? `⏳ ¡Apuntado${name ? ': ' + String(name).slice(0, 40) : ''}! Preparando su cuenta… un segundito 🍿` : '⏳ Preparando la cuenta nueva… un momento 🍿' }).catch(() => {});
     const s0 = db.servers.find((x) => x.id === base.serverId), s = s0 && !srvFull(s0) ? s0 : sdPick(); if (!s) throw new Error('No hay servidor con plazas');
     const cf = sdCfg(), A = 'abcdefghjkmnpqrstuvwxyz', N = '23456789', pick = (x, n) => Array.from({ length: n }, () => x[crypto.randomInt(x.length)]).join('');
     const password = pick(A, 4) + pick(N, 4), nm = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 60) || `${String(base.panelName || 'Cliente').split(/\s+/)[0]} (2.ª cuenta)`;
@@ -9509,6 +9827,11 @@ async function buyExtra(chat, from, name) {
 async function buyWelcome(c, o) {
   // v366: los datos ya van en el recibo: aquí solo la bienvenida y «¿en qué dispositivo…?» (sin repetir)
   const first = String(c.panelName || '').split(/\s+/)[0], nm = hEsc(botName());
+  if (c.buyExtraOf && tkOn()) { // v404: el último paso, con las gracias
+    const t4 = [`🎉 <b>¡Paso 4 de 4: la cuenta de ${hEsc(c.panelName)} ya está lista!</b>`, '', `<blockquote>✅ Activa hasta el <b>${hEsc(c.expires.split('-').reverse().join('/'))}</b>\n🔐 Su usuario y su contraseña están en el <b>recibo de arriba</b> (y en «🔑 Mis datos»)\n📤 Pásaselos a quien la vaya a usar</blockquote>`, '', '📺 <b>Para terminar:</b> ¿en qué aparato la va a ver? Elige y te explico cómo ponerla 👇', '', '❤️ <b>¡Muchísimas gracias por confiar en nosotros y por traernos a alguien!</b>'].join('\n');
+    const kb = { inline_keyboard: [...sdDevRows(), [{ text: '🏠 Menú', callback_data: 'bm:menu' }]] };
+    return tg('sendMessage', { chat_id: c.tgChat, parse_mode: 'HTML', disable_web_page_preview: true, text: t4, message_effect_id: TK_FX.party, reply_markup: kb }).catch(() => tg('sendMessage', { chat_id: c.tgChat, parse_mode: 'HTML', disable_web_page_preview: true, text: t4, reply_markup: kb }));
+  }
   const text = c.buyExtraOf ? [`🎉 <b>¡La cuenta de ${hEsc(c.panelName)} ya está lista!</b>`, `✅ Activa hasta el <b>${hEsc(c.expires.split('-').reverse().join('/'))}</b>. Tu cuenta sigue igual.`, '', '🔐 Su usuario y su contraseña están en el <b>recibo de arriba</b> (y en «🔑 Mis datos» del menú). Pásaselos a quien la vaya a usar.', '', '📤 Si tiene Telegram, en «👥 Mis cuentas» puedes <b>pasársela</b> y le llegarán a él sus avisos.', '', '📺 <b>¿En qué dispositivo la va a ver?</b>', 'Elige y te explico los pasos 👇'].join('\n') : [`📺 <b>¿En qué dispositivo quieres disfrutar de ${nm}${first && first !== 'Cliente' ? ', ' + hEsc(first) : ''}?</b>`, 'Elige el tuyo y te explico los pasos 👇'].join('\n'); // v377: sin repetir la bienvenida ni los datos (ya van en el recibo)
   return tg('sendMessage', { chat_id: c.tgChat, parse_mode: 'HTML', disable_web_page_preview: true, text, reply_markup: { inline_keyboard: [...sdDevRows(), [{ text: '🏠 Menú', callback_data: 'bm:menu' }]] } });
 }
@@ -9586,7 +9909,7 @@ async function sdCreate(chat, from, src = '') {
   if (!cf.on) return sdOffer(chat);
   if (sdBusy.has(uid)) return; sdBusy.add(uid);
   try {
-    const mine = db.clients.filter((c) => c.tgChat === chat);
+    const mine = db.clients.filter((c) => tkIsMine(c, chat));
     if (mine.length) return botReply(chat, 'menu', mine);
     if (db.selfDemoUsed[uid]) return buyOk() ? tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: '✋ Ya hiciste tu prueba gratis con este Telegram.\n\n¿Te gustó? 😊 <b>Hazte cliente en 1 minuto</b>: eliges plan, pagas y al momento te llegan tus datos ⚡', reply_markup: { inline_keyboard: [[{ text: '🛒 Comprar mi cuenta', callback_data: 'by:go' }], [{ text: '💶 Ver precios', callback_data: 'sd:pr' }]] } }) : tg('sendMessage', { chat_id: chat, text: `✋ Ya hiciste tu prueba gratis con este Telegram.\n\n¿Te gustó? 😊 Escríbenos y te activamos tu cuenta:${botContact() ? '\n' + botContact() : ''}`, reply_markup: { inline_keyboard: [[{ text: '💶 Ver precios', callback_data: 'sd:pr' }]] } });
     // v296: freno: demasiadas en una hora → se pausa sola y te avisa
@@ -10387,7 +10710,7 @@ async function cpPaid(o, via) {
   o.status = 'paid'; o.paidAt = new Date().toISOString();
   db.receiptSeq = (db.receiptSeq || 0) + 1; o.num = `${o.paidAt.slice(0, 4)}-${String(db.receiptSeq).padStart(4, '0')}`; // nº de recibo
   if (!c) { o.note = 'La cuenta ya no existe'; notifyStaff('payments', `⚠️ Pago de cliente recibido (${o.amount.toFixed(2)} ${o.currency}) pero la cuenta ya no existe. Pedido ${o.id}.`); return true; }
-  const t = today(), base = !c.demo && diffDays(c.expires, t) >= 0 ? c.expires : t, prev = c.expires;
+  const t = today(), base = renewBase(c, t), prev = c.expires; // v404
   o.wasDemo = !!c.demo;
   const wasBuy = !!c.buyPend; // v358: comprada desde el bot sin prueba
   if (wasBuy) { o.newBuy = true; c.tgChat = c.buyChat; c.tgAt = new Date().toISOString(); c.tgUser = c.buyUser; c.selfBuy = true; delete c.buyPend; delete c.buyChat; delete c.buyUser; delete c.buyAt; }
@@ -13054,7 +13377,7 @@ route('POST', '/api/bot/announce', SUPER, ({ me }) => {
   addLog('aviso', null, `Tarjeta nueva del bot enviada a ${chats.length} ${chats.length === 1 ? 'cliente' : 'clientes'}`, me);
   (async () => {
     for (const chat of chats) {
-      const list = db.clients.filter((c) => c.tgChat === chat && c.status !== 'trash');
+      const list = db.clients.filter((c) => tkIsMine(c, chat) && c.status !== 'trash');
       if (list.length) {
         const c = bestAcc(list), n = String(c.panelName || '').split(/\s+/)[0];
         const cap = `🆕 ¡Hola${n ? ', ' + n : ''}! Hemos renovado tu asistente de ${botName()} ✨\n\nAquí tienes tu tarjeta con los días que te quedan y un menú nuevo con botones:\n📋 Tu cuenta · 💳 Renovar en 1 minuto · 🔎 Buscar pelis y series · 🛠️ Ayuda\n\nToca un botón para probarlo 👇`;
