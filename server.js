@@ -4275,14 +4275,14 @@ function bizHelloCard(name, c, out, open) {
   cv.text(cv.fit(nm ? `¡Hola, ${nm}!` : '¡Hola!', 'b40', W - 180 - pw), 60, 158, 'b40', white);
   cv.text(cv.fit(cardTxt(out ? `Ahora estamos fuera: te contestamos a partir de las ${open}` : `Gracias por escribir a ${botName()}`), 'r22', W - 120), 62, 212, 'r22', cardMix(out ? amber : sky, white, 0.45), 1);
   if (c) {
-    const left = Math.ceil((Date.parse(c.expiresAt) - Date.now()) / 86400000), ok = c.status === 'active' && left > 0, col = !ok ? red : left <= 5 ? amber : green;
+    const left = c.demo ? Math.ceil((Date.parse(c.expiresAt) - Date.now()) / 86400000) : diffDays(c.expires, today()), ok = c.status === 'active' && !c.off && (c.demo ? left > 0 : left >= 0), col = !ok ? red : left <= 5 ? amber : green; // v404: las cuentas normales usan su fecha (expires), no la de las pruebas
     const y = 270; cv.rect(60, y, W - 120, 210, (x) => cardMix(cardMix(col, [11, 16, 32], 0.45), cardMix(violet, [11, 16, 32], 0.5), Math.min(1, (x - 60) / (W - 120))), 0.6, 28);
     cv.rect(60, y + 30, 8, 150, col, 1, 4);
     cv.text('Tu cuenta', 96, y + 26, 'r22', soft, 0.9); cv.text(cv.fit(cardTxt(c.embyName), 'b28', 520), 96, y + 58, 'b28', white);
     if (ok) {
       const end = cv.text(String(left), 96, y + 96, 'b96', cardMix(col, white, 0.25));
       cv.text(left === 1 ? 'día' : 'días', end + 14, y + 132, 'b40', white, 0.95);
-      cv.text(cardTxt('Activa hasta el ' + new Date(c.expiresAt).toLocaleDateString('es-ES', { day: 'numeric', month: 'long' })), W - 96, y + 26, 'r22', soft, 0.9, 'right');
+      cv.text(cardTxt((left === 0 && !c.demo ? 'Vence hoy, ' : 'Activa hasta el ') + new Date(c.demo ? c.expiresAt : c.expires + 'T12:00:00').toLocaleDateString('es-ES', { day: 'numeric', month: 'long' })), W - 96, y + 26, 'r22', soft, 0.9, 'right');
       const bx = W - 96 - 300, by = y + 150, ratio = Math.max(0.04, Math.min(1, left / 30));
       cv.rect(bx, by, 300, 14, white, 0.12, 7); cv.rect(bx, by, 300 * ratio, 14, col, 1, 7);
     } else {
@@ -9309,6 +9309,10 @@ function bizMsg(m, jobs, again) {
   botStat('biz');
   jobs.push(() => { bizSeq(m.chat.id, () => bizMenu(m.chat.id, m.from)); });
 }
+/** v404: días que le quedan a una cuenta. Las pruebas usan la hora exacta (expiresAt); las normales, su fecha (expires) */
+const bizLeft = (c) => (c.demo || !c.expires ? Math.ceil((Date.parse(c.expiresAt) - Date.now()) / 86400000) : diffDays(c.expires, today()));
+const bizOkAcc = (c) => c.status === 'active' && !c.off && (c.demo || !c.expires ? bizLeft(c) > 0 : bizLeft(c) >= 0);
+const bizEnd = (c) => new Date(c.demo || !c.expires ? c.expiresAt : c.expires + 'T12:00:00');
 const bizClient = (chat) => { const mine = db.clients.filter((c) => c.tgChat != null && String(c.tgChat) === String(chat) && c.status !== 'trash'); return mine.length ? bestAcc(mine) : null; };
 /** v328: como una persona: «escribiendo…» un momento (según lo largo del texto) y un mensaje nuevo en la conversación */
 const bizWait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -9353,8 +9357,8 @@ async function bizMenu(chat, from, again) {
   const first = from && from.first_name ? ' ' + hEsc(String(from.first_name).split(/\s+/)[0].slice(0, 20)) : (c && c.panelName ? ' ' + hEsc(String(c.panelName).split(/\s+/)[0]) : '');
   const L = again ? [`😊 <b>¿Te ayudo con algo más${first ? ',' + first : ''}?</b>`] : [`<b>¡Hola${first}!</b> Gracias por escribir a <b>${hEsc(nm)}</b> 🎬`, '', `<b>${hEsc(nm)}</b> te contesta en cuanto pueda 🙂`];
   if (c) {
-    const left = Math.ceil((Date.parse(c.expiresAt) - Date.now()) / 86400000), when = new Date(c.expiresAt).toLocaleDateString('es-ES', { day: 'numeric', month: 'long' });
-    L.push('', `📺 <b>Tu cuenta</b> · <code>${hEsc(c.embyName)}</code>`, c.status === 'active' && left > 0 ? `${left <= 5 ? '⏳' : '✅'} Activa hasta el <b>${when}</b> · ${left === 1 ? 'queda 1 día' : `quedan ${left} días`}` : '❌ <b>Caducada</b> · renuévala y vuelve al momento');
+    const left = bizLeft(c), when = bizEnd(c).toLocaleDateString('es-ES', { day: 'numeric', month: 'long' });
+    L.push('', `📺 <b>Tu cuenta</b> · <code>${hEsc(c.embyName)}</code>`, bizOkAcc(c) ? `${left <= 5 ? '⏳' : '✅'} Activa hasta el <b>${when}</b> · ${left === 1 ? 'queda 1 día' : `quedan ${left} días`}` : '❌ <b>Caducada</b> · renuévala y vuelve al momento');
   }
   L.push('', again ? 'Toca lo que necesites 👇' : 'Mientras tanto, toca lo que necesites 👇');
   const pay = c && cpEligible(c) && cpScreens(c, cpCtx(c)).length && siteBase();
@@ -9382,8 +9386,8 @@ async function bizFix(chat, from) {
   const c = bizClient(chat), bot = db.settings.notices.telegram.bot, first = from && from.first_name ? ' ' + hEsc(String(from.first_name).split(/\s+/)[0]) : '';
   const yo = [{ text: '💬 Sigue sin ir: escríbeme tú', callback_data: 'bz:yo' }], menu = [{ text: '⬅️ Ver el menú', callback_data: 'bz:menu' }];
   if (c) {
-    const left = Math.ceil((Date.parse(c.expiresAt) - Date.now()) / 86400000), s = db.servers.find((x) => x.id === c.serverId), h = s && health.get(s.id);
-    if (!(c.status === 'active' && left > 0)) {
+    const left = bizLeft(c), s = db.servers.find((x) => x.id === c.serverId), h = s && health.get(s.id);
+    if (!bizOkAcc(c)) {
       const pay = cpEligible(c) && cpScreens(c, cpCtx(c)).length && siteBase();
       return bizSend(chat, `🔎 <b>Ya lo he mirado${first ? ',' + first : ''}:</b>\n\nTu cuenta <code>${hEsc(c.embyName)}</code> está <b>caducada</b> ❌, por eso no puedes ver nada.\n\n🔄 Renuévala y <b>vuelve al momento</b>, con todo como lo dejaste.`, { inline_keyboard: [...(pay ? [[{ text: '🔄 Renovar mi cuenta', url: cpLink(c) }]] : []), [{ text: '💶 Ver precios', callback_data: 'bz:pr' }], yo] });
     }
@@ -9481,7 +9485,7 @@ const BIZ_TRI_KB = () => ({ inline_keyboard: Object.keys(BIZ_TRI).map((t) => [{ 
 const bizTriLbl = (list, v) => { const it = (typeof list === 'function' ? list() : list || []).find(([k]) => k === v); return it ? it[1] : ''; };
 /** v342: al terminar de preguntar, intentamos resolverlo solos; solo te avisamos cuando de verdad te necesita */
 function bizTriWho(chat, from) { const c = bizClient(chat), f = from || {}; let acc = '🆕 No es cliente todavía';
-  if (c) { const left = Math.ceil((Date.parse(c.expiresAt) - Date.now()) / 86400000); acc = `📺 Cliente <code>${hEsc(c.embyName)}</code> · ${c.status === 'active' && left > 0 ? `activa, quedan ${left} días` : '<b>caducada</b>'} · ${c.screens || 1} pantalla${(c.screens || 1) > 1 ? 's' : ''}`; }
+  if (c) { const left = bizLeft(c); acc = `📺 Cliente <code>${hEsc(c.embyName)}</code> · ${bizOkAcc(c) ? `activa, quedan ${left} días` : '<b>caducada</b>'} · ${c.screens || 1} pantalla${(c.screens || 1) > 1 ? 's' : ''}`; }
   return { c, f, name: [f.first_name, f.last_name].filter(Boolean).join(' ') || 'Alguien', user: f.username ? ' (@' + f.username + ')' : '', acc }; }
 function bizTriParts(x) { const t = x && x.tri; if (!t || !BIZ_TRI[t.t]) return []; const T = BIZ_TRI[t.t]; return [T.l, t.a ? bizTriLbl(T.a, t.a) : '', t.b ? bizTriLbl(T.b, t.b) : '', t.extra || ''].filter(Boolean); }
 /** te avisa con todo lo que sabemos (una sola vez por petición) */
@@ -9514,8 +9518,8 @@ async function bizTri(chat, cq, data) {
   const c = bizClient(chat), bot = db.settings.notices.telegram.bot, ok = [{ text: '✅ ¡Solucionado, gracias!', callback_data: 'bz:ok' }], help = (l) => [{ text: l, callback_data: 'bz:tn' }];
   const pay = c && cpEligible(c) && cpScreens(c, cpCtx(c)).length && siteBase(), demo = !c && bot && sdCfg().on ? [{ text: `🎁 Probar gratis ${sdHoursText(sdCfg().hours)} antes`, url: `https://t.me/${bot}?start=demo_chat` }] : null;
   if (t === 'fix') {
-    if (c) { const left = Math.ceil((Date.parse(c.expiresAt) - Date.now()) / 86400000), sv = db.servers.find((y) => y.id === c.serverId), h = sv && health.get(sv.id);
-      if (!(c.status === 'active' && left > 0)) return bizSend(chat, `🔎 <b>Ya lo he mirado por ti:</b> tu cuenta <code>${hEsc(c.embyName)}</code> está <b>caducada</b>, por eso no puedes ver.\n\n😊 ¡Pero no te preocupes, se arregla en 1 minuto! Renuévala y vuelves al momento, con todo como lo dejaste 🍿`, { inline_keyboard: [...(pay ? [[{ text: '🔄 Renovar mi cuenta', url: cpLink(c) }]] : []), help('💬 Necesito ayuda con esto')] });
+    if (c) { const left = bizLeft(c), sv = db.servers.find((y) => y.id === c.serverId), h = sv && health.get(sv.id);
+      if (!bizOkAcc(c)) return bizSend(chat, `🔎 <b>Ya lo he mirado por ti:</b> tu cuenta <code>${hEsc(c.embyName)}</code> está <b>caducada</b>, por eso no puedes ver.\n\n😊 ¡Pero no te preocupes, se arregla en 1 minuto! Renuévala y vuelves al momento, con todo como lo dejaste 🍿`, { inline_keyboard: [...(pay ? [[{ text: '🔄 Renovar mi cuenta', url: cpLink(c) }]] : []), help('💬 Necesito ayuda con esto')] });
       if (h && h.down) { x.muteUntil = Date.now() + 6 * 3600000; saveDb(); return bizSend(chat, '🛠️ <b>Tienes toda la razón, y perdona las molestias 🙏</b>\n\nAhora mismo el servidor tiene un problema y <b>ya lo estamos arreglando</b>. No tienes que hacer nada: en cuanto vuelva, podrás ver como siempre 💙', { inline_keyboard: [ok] }); } }
     return bizSend(chat, [`🔧 <b>¡Vamos a arreglarlo juntos!</b> (${hEsc(bizTriLbl(T.a, a))})`, '', 'Siento mucho las molestias 🙏 Prueba esto, casi siempre se soluciona así:', '', ...(BIZ_FIXSTEP[b] || BIZ_FIXSTEP.nc), '', '¿Ya funciona? 👇'].join('\n'), { inline_keyboard: [ok, help('❌ Sigue igual: que me escriban')] });
   }
