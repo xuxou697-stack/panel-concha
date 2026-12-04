@@ -2512,6 +2512,7 @@ dialog form h2:empty{display:none}.mlist3{gap:16px}
 .sh-pay{display:flex;align-items:center;gap:5px;border:0;border-radius:12px;padding:10px 14px;font:inherit;font-weight:700;cursor:pointer;color:#06210f;background:#4ade80;flex-shrink:0}.sh-pay svg{width:16px;height:16px}
 .sh-mv.peace .sh-txt b{font-size:22px}.sh-dove{font-size:34px}
 .sh-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:14px}.sh-stats div{border-radius:14px;padding:8px 10px;background:color-mix(in srgb,var(--text) 6%,transparent)}.sh-stats small{display:block;font-size:11.5px;color:var(--muted)}.sh-stats b{font-size:15px;white-space:nowrap}
+@media(max-width:430px){.sh-head h1{font-size:22px;white-space:nowrap}.sh-acts{gap:6px}.sh-ib{width:38px;height:38px}.sh-add{padding:0 12px;height:38px}.sh-hero{padding:14px 12px 12px}.sh-mv{gap:9px}.sh-av{width:32px;height:32px;font-size:14px}.sh-arr{width:14px;margin:0 3px}.sh-txt small{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sh-txt b{font-size:clamp(20px,6.4vw,26px);white-space:nowrap}.sh-pay{padding:9px 11px;font-size:14px}}
 .sh-months{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 -2px 12px;padding:2px}.sh-months::-webkit-scrollbar{display:none}
 .sh-months button{flex-shrink:0;min-width:64px;border-radius:14px;padding:7px 12px;font:inherit;cursor:pointer;color:var(--text);background:color-mix(in srgb,var(--text) 5%,transparent);border:1px solid color-mix(in srgb,var(--text) 10%,transparent);display:grid;justify-items:center;line-height:1.15}
 .sh-months b{font-size:15px;text-transform:capitalize}.sh-months small{font-size:11px;color:var(--muted)}.sh-months button.on{background:var(--text);color:var(--bg,#0b1220);border-color:transparent}.sh-months button.on small{color:inherit;opacity:.65}
@@ -3381,7 +3382,8 @@ async function start() {
   try { S.d = kindView(await api('GET', '/api/data', null, { timeout: 30000 })); if (uiOld(S.d.uiVer)) return; } // primera carga: con límite de tiempo
   finally { bootLoading(false); }
   if (S.d.me.mustPw) return showMustPw();
-  $('#gate').hidden = true; $('#app').hidden = false; const wantInst = location.hash === '#/appinst' && !isStandalone(), wantV = ['#/creditos', '#/peticiones', '#/nuevo', '#/cuentas', '#/licencias'].includes(location.hash) ? location.hash.slice(2) : ''; /* v380: también los accesos directos del icono */ goHome(); if (wantInst) S.view = 'appinst'; else if (wantV) S.view = wantV; /* v357: el botón «Recargar créditos» del bot abre Créditos */ try { history.replaceState(null, '', location.pathname + location.search + '#/' + (wantInst ? 'appinst' : wantV || homeKey())); } catch (e) { /* nada */ } render(); payReturn();
+  $('#gate').hidden = true; $('#app').hidden = false; const wantInst = location.hash === '#/appinst' && !isStandalone(), wantV = ['#/creditos', '#/peticiones', '#/nuevo', '#/cuentas', '#/licencias'].includes(location.hash) ? location.hash.slice(2) : ''; /* v380: también los accesos directos del icono */ goHome(); const back = !wantInst && !wantV && navRestore(); if (wantInst) S.view = 'appinst'; else if (wantV) S.view = wantV; /* v357: el botón «Recargar créditos» del bot abre Créditos */ try { if (back) { history.replaceState(navState({ k: homeKey(), v: homeView() === 'resumen' ? 'resumen' : 'cuentas', f: 'all' }), '', location.pathname + location.search + '#/' + homeKey()); history.pushState(navState({ sub: 1 }), '', location.pathname + location.search + '#/' + navKey()); } else history.replaceState(null, '', location.pathname + location.search + '#/' + (wantInst ? 'appinst' : wantV || homeKey())); } catch (e) { /* nada */ } render(); payReturn();
+  if (back && NAV.restoreY) { const y = NAV.restoreY; NAV.restoreY = 0; [80, 500, 1200].forEach((ms) => setTimeout(() => { if (window.scrollY < y - 40) window.scrollTo(0, y); }, ms)); }
 }
 /** Primera entrada (o contraseña puesta por otro): hay que elegir una propia antes de usar el panel */
 function showMustPw() {
@@ -3734,8 +3736,19 @@ function render() {
 const NAV = { skip: false, fromPop: false, closing: false };
 const navKey = () => S.view + (S.view === 'cuentas' ? '/' + (S.filter || 'all') : S.view === 'vendedor' ? '/' + (S.vendorId || 0) : S.view === 'srvficha' ? '/' + (S.sf.id || 0) : S.view === 'cficha' ? '/' + (S.cf.id || 0) : '');
 const navState = (extra) => ({ k: navKey(), v: S.view, f: S.filter, vid: S.vendorId, sid: S.sf.id, cid: S.cf.id, ...extra });
-let navY = 0; window.addEventListener('scroll', () => { navY = window.scrollY; }, { passive: true });
+let navY = 0; window.addEventListener('scroll', () => { navY = window.scrollY; clearTimeout(NAV.svT); NAV.svT = setTimeout(navSave, 400); }, { passive: true });
+/* v409: al refrescar, seguir en la misma pantalla (y a la misma altura) en vez de volver al principio */
+function navSave() { try { if (!S.d || $('#app').hidden || ['appinst'].includes(S.view)) return; sessionStorage.setItem('navNow', JSON.stringify({ ...navState(), y: navY, so: { m: S.so && S.so.m, tab: S.so && S.so.tab }, u: me() && me().id, t: Date.now() })); } catch (e) { /* nada */ } }
+window.addEventListener('pagehide', navSave);
+function navRestore() { let st = null; try { st = JSON.parse(sessionStorage.getItem('navNow') || 'null'); } catch (e) { /* nada */ }
+  if (!st || !st.v || Date.now() - (st.t || 0) > 6 * 3600e3 || (me() && st.u !== me().id) || st.k === homeKey()) return false;
+  if (typeof VIEWS === 'object' && VIEWS && !VIEWS[st.v]) return false;
+  S.view = st.v; if (st.f) S.filter = st.f; if (st.vid != null) S.vendorId = st.vid; if (st.sid != null) sfReset(st.sid); S.page = 1;
+  if (st.v === 'cficha' && st.cid) S.cf = { id: st.cid, hist: null, conn: null, busy: false };
+  if (st.so && S.so) { if (st.so.m != null) S.so.m = st.so.m; if (st.so.tab) S.so.tab = st.so.tab; }
+  NAV.restoreY = st.y || 0; return true; }
 function navSync() {
+  setTimeout(navSave, 0);
   if (NAV.fromPop) { NAV.fromPop = false; return; }
   const st = history.state || {}, k = navKey(), home = homeKey();
   if (!st.k) { history.replaceState(navState(), '', '#/' + k); return; }
@@ -8676,6 +8689,7 @@ document.addEventListener('submit', async (e) => {
 /* ---------- Novedades: lo que ha ido cambiando en el panel (lo más nuevo arriba) ---------- */
 let MAIN_PANEL = true; /* v404: false en los paneles alquilados */
 const NEWS = [
+  { v: 409, d: '2026-12-04', items: ['🔄 Al <b>refrescar</b> el panel ya no vuelves al principio: sigues en la misma pantalla y a la misma altura.', '📱 Socios: el importe de arriba ya se ve entero en móviles pequeños.'] },
   { v: 408, d: '2026-12-04', items: ['✨ Socios con cara nueva: arriba, grande y claro, <b>lo que hay entre vosotros</b> (quién debe a quién, con «Saldar»), y debajo meses y pestañas modernos.'] },
   { v: 407, d: '2026-12-04', items: ['🧹 Socios › Saldos más limpio: fuera el cuadro «Cobros de cada socio» y el botón «Ver el cierre». Los meses siguen arriba, en las pestañas.'] },
   { v: 406, d: '2026-12-04', items: ['🕊️ Socios: en «Pagos entre vosotros» ahora puedes <b>tocar un pago</b> para cambiar la fecha o borrarlo.', '⚠️ Si una transferencia está <b>repetida</b>, sale marcada en naranja.', '🛡️ Si pulsas «Saldar» dos veces, ya no se apunta dos veces: te avisa primero.', '📅 Si estás mirando un mes pasado, la fecha sale sola como <b>el último día de ese mes</b>.'] },
