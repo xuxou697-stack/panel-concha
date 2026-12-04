@@ -12755,11 +12755,11 @@ function socHistory() {
     else continue;
     const peace = ids.every((id) => Math.abs(bal[id]) < 1);
     if (peace) { lastPeace = { at: x.at, desc: x.desc || '', kind: x.kind, who: x.who, to: x.to || '', amount: x.amount }; peaces++; }
-    rows.push({ at: x.at, kind: x.kind, desc: x.desc || '', who: x.who, to: x.to || '', amount: x.amount, split: Array.isArray(x.split) ? x.split : null, saldo: Object.fromEntries(ids.map((id) => [id, bal[id] / 100])), peace });
+    rows.push({ id: x.id, at: x.at, kind: x.kind, desc: x.desc || '', who: x.who, to: x.to || '', amount: x.amount, split: Array.isArray(x.split) ? x.split : null, saldo: Object.fromEntries(ids.map((id) => [id, bal[id] / 100])), peace });
   }
   const since = lastPeace ? rows.filter((r) => String(r.at) > String(lastPeace.at)) : rows;
   return { members: d.members.map((m) => ({ id: m.id, name: m.name })), rows, lastPeace, peaces, sinceN: since.length,
-    pagos: rows.filter((r) => r.kind === 'pago').slice(-12).reverse(), now: Object.fromEntries(ids.map((id) => [id, bal[id] / 100])) };
+    pagos: rows.filter((r) => r.kind === 'pago').slice(-12).reverse().map((r) => ({ ...r, x: d.entries.find((e) => e.id === r.id) || null, dup: rows.some((o) => o.kind === 'pago' && o.id !== r.id && o.who === r.who && o.to === r.to && Math.abs(o.amount - r.amount) < 0.005 && String(o.at).slice(0, 10) === String(r.at).slice(0, 10) && String(o.at) <= String(r.at) && rows.indexOf(o) < rows.indexOf(r)) })), /* v406: tocar para cambiar, y avisar si está repetida */ now: Object.fromEntries(ids.map((id) => [id, bal[id] / 100])) };
 }
 function socSummaryLine() {
   if (!socOn()) return '';
@@ -12864,6 +12864,8 @@ route('POST', '/api/socios/entries', SUPER, ({ me, body }) => lock(async () => {
   const d = socCfg();
   if (!d.on) throw new HttpError(400, 'Activa primero Socios.');
   const r = socReadEntry(body);
+  if (r.kind === 'pago' && !body.force) { const day = String(body.date || today()).slice(0, 10), am = socR2(r.amount); /* v406: no apuntar dos veces la misma transferencia sin querer */
+    if (d.entries.some((e) => e.kind === 'pago' && e.who === r.who && e.to === r.to && Math.abs(e.amount - am) < 0.005 && localDate(new Date(e.at)) === day)) throw new HttpError(409, '⚠️ Esa transferencia ya está apuntada ese día. Si de verdad es otra, pulsa «Añadir» otra vez.'); }
   const at = /^\d{4}-\d{2}-\d{2}$/.test(String(body.date || '')) ? (String(body.date) === today() ? new Date().toISOString() : new Date(body.date + 'T12:00:00').toISOString()) : new Date().toISOString();
   const x = socAdd({ ...r, desc: str(body.desc, 120) || (r.kind === 'pago' ? 'Transferencia' : r.kind === 'gasto' ? 'Gasto' : 'Ingreso'), src: 'manual', by: me.name, at, noSw: !!body.photo });
   if (x && r.split) x.split = r.split;
