@@ -6781,7 +6781,9 @@ function screensCost(c, n) {
   const days = Math.max(1, diffDays(c.expires, today()) + 1);
   const cols = Object.keys(db.settings.prices).map(Number).filter((m) => m > 0).sort((a, b) => a - b);
   const col = cols.find((m) => m * 30 >= days) || cols[cols.length - 1];
-  return Math.max(0, price(col, n, kindOfClient(c)) - price(col, old, kindOfClient(c)));
+  const full = Math.max(0, price(col, n, kindOfClient(c)) - price(col, old, kindOfClient(c)));
+  /* v410: solo se paga el tiempo que le queda (antes se cobraba la diferencia del plan entero) */
+  return full ? Math.max(1, Math.round(full * Math.min(1, days / (col * 30)))) : 0;
 }
 route('POST', '/api/clients/:id/screens', '*', ({ me, params, body }) => lock(async () => {
   const c = clientFor(me, params.id);
@@ -6793,7 +6795,7 @@ route('POST', '/api/clients/:id/screens', '*', ({ me, params, body }) => lock(as
   const pays = paysCredits(me), valid = diffDays(c.expires, today()) >= 0;
   if (pays && !valid) throw new HttpError(400, 'Está caducada: al renovarla eliges las pantallas.');
   const cost = pays ? screensCost(c, n) : 0;
-  if (body.preview) return { ok: true, cost };
+  if (body.preview) return { ok: true, cost, days: Math.max(0, diffDays(c.expires, today()) + 1) };
   if (body.expect !== undefined && Number(body.expect) !== cost) throw new HttpError(409, `El precio ha cambiado: ahora son ${cost} ${cost === 1 ? 'crédito' : 'créditos'}. Vuelve a intentarlo.`);
   ensureCredits(me, cost);
   const old = c.screens || 1;

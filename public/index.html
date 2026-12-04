@@ -4024,11 +4024,11 @@ async function tpPick(v) {
       return tpConfirm(`<div class="tp-h">${ic('server')}<b>¿Pasar a ${esc(to.name)}?</b></div><p class="tp-x">Se crea en <b>${esc(to.name)}</b> con el mismo usuario y contraseña, y se borra de ${esc(serverName(c.serverId))}. La fecha no cambia.</p><div class="tp-b"><button type="button" class="btn sm ghost" data-act="tp-back">Volver</button><button type="button" class="btn sm primary" data-act="tp-ok">Sí, cambiar</button></div>`);
     }
     if (k === 'scr') {
-      const n = +v; let cost = 0;
-      if (pays()) { tpConfirm(`<div class="tp-busy"><i></i>Calculando el precio…</div>`); cost = (await api('POST', `/api/clients/${c.id}/screens`, { screens: n, preview: true })).cost; }
+      const n = +v; let cost = 0, scrDays = 0;
+      if (pays()) { tpConfirm(`<div class="tp-busy"><i></i>Calculando el precio…</div>`); const pr = await api('POST', `/api/clients/${c.id}/screens`, { screens: n, preview: true }); cost = pr.cost; scrDays = pr.days || 0; }
       TP.pending = { k, v: n, cost };
       const left = me().credits - cost;
-      return tpConfirm(`<div class="tp-h">${ic('screen')}<b>${c.screens || 1} → ${plural(n, 'pantalla', 'pantallas')}</b></div>${pays() ? `<div class="tp-cost ${cost ? '' : 'free'}">${cost ? `<b>${plural(cost, 'crédito', 'créditos')}</b><small>Te quedarán ${left}</small>` : `<b>Sin coste</b><small>${n < (c.screens || 1) ? 'Bajar no devuelve créditos' : ''}</small>`}</div>` : '<p class="tp-x">Sin coste de créditos.</p>'}<div class="tp-b"><button type="button" class="btn sm ghost" data-act="tp-back">Volver</button><button type="button" class="btn sm primary" data-act="tp-ok">${cost ? `Cobrar y cambiar` : 'Cambiar'}</button></div>`);
+      return tpConfirm(`<div class="tp-h">${ic('screen')}<b>${c.screens || 1} → ${plural(n, 'pantalla', 'pantallas')}</b></div>${pays() ? `<div class="tp-cost ${cost ? '' : 'free'}">${cost ? `<b>${plural(cost, 'crédito', 'créditos')}</b><small>${scrDays ? `Solo por los ${plural(scrDays, 'día', 'días')} que le quedan · ` : ''}Te quedarán ${left}</small>` : `<b>Sin coste</b><small>${n < (c.screens || 1) ? 'Bajar no devuelve créditos' : ''}</small>`}</div>` : '<p class="tp-x">Sin coste de créditos.</p>'}<div class="tp-b"><button type="button" class="btn sm ghost" data-act="tp-back">Volver</button><button type="button" class="btn sm primary" data-act="tp-ok">${cost ? `Cobrar y cambiar` : 'Cambiar'}</button></div>`);
     }
   } catch (e) { tpConfirm(`<p class="tp-err">${esc(e.message)}</p><div class="tp-b"><button type="button" class="btn sm ghost" data-act="tp-back">Volver</button></div>`); }
 }
@@ -8689,6 +8689,7 @@ document.addEventListener('submit', async (e) => {
 /* ---------- Novedades: lo que ha ido cambiando en el panel (lo más nuevo arriba) ---------- */
 let MAIN_PANEL = true; /* v404: false en los paneles alquilados */
 const NEWS = [
+  { v: 410, d: '2026-12-04', items: ['🖥️ Cambiar pantallas ahora es <b>justo</b>: solo se cobra el tiempo que le queda a la cuenta, no el plan entero. Ejemplo: de 2 a 4 pantallas con 9 meses por delante cuesta menos que con 12.'] },
   { v: 409, d: '2026-12-04', items: ['🔄 Al <b>refrescar</b> el panel ya no vuelves al principio: sigues en la misma pantalla y a la misma altura.', '📱 Socios: el importe de arriba ya se ve entero en móviles pequeños.'] },
   { v: 408, d: '2026-12-04', items: ['✨ Socios con cara nueva: arriba, grande y claro, <b>lo que hay entre vosotros</b> (quién debe a quién, con «Saldar»), y debajo meses y pestañas modernos.'] },
   { v: 407, d: '2026-12-04', items: ['🧹 Socios › Saldos más limpio: fuera el cuadro «Cobros de cada socio» y el botón «Ver el cierre». Los meses siguen arriba, en las pestañas.'] },
@@ -10653,7 +10654,7 @@ function dScreens(c) {
         if (n === (c.screens || 1)) { cost = 0; box.innerHTML = 'Es lo que ya tiene.'; return; }
         box.textContent = 'Calculando…';
         try { const r = await api('POST', `/api/clients/${c.id}/screens`, { screens: n, preview: true }); cost = r.cost;
-          box.innerHTML = cost ? `Cuesta <b>${plural(cost, 'crédito', 'créditos')}</b>. Te quedarán ${me().credits - cost}.` : '<b>Sin coste.</b>'; }
+          box.innerHTML = cost ? `Cuesta <b>${plural(cost, 'crédito', 'créditos')}</b>${r.days ? ` (solo por los ${plural(r.days, 'día', 'días')} que le quedan)` : ''}. Te quedarán ${me().credits - cost}.` : '<b>Sin coste.</b>'; }
         catch (e) { box.innerHTML = `<span class="err" style="max-width:none">${esc(e.message)}</span>`; }
       };
       sel.onchange = upd; upd();
