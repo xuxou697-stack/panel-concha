@@ -2520,6 +2520,10 @@ dialog form h2:empty{display:none}.mlist3{gap:16px}
 .sh-tabs button{position:relative;border:0;border-radius:14px;background:none;color:var(--muted);font:inherit;font-size:12.5px;font-weight:600;padding:8px 2px;cursor:pointer;display:grid;justify-items:center;gap:2px;transition:background .2s,color .2s}.sh-tabs button span{font-size:18px}
 .sh-tabs button[aria-selected=true]{background:color-mix(in srgb,var(--text) 14%,transparent);color:var(--text);box-shadow:0 4px 14px -8px #000}.sh-tabs .tc-dot{position:absolute;top:4px;right:10px}
 .tp-cost small.tp-keep{display:block;margin-top:8px;padding-top:8px;border-top:1px solid color-mix(in srgb,var(--text) 12%,transparent);color:#86efac;line-height:1.35}
+.pxg{margin-bottom:14px;border-radius:18px;padding:12px 14px;background:linear-gradient(135deg,#f59e0b1f,#f9731610);border:1px solid #f59e0b55}.pxg summary{cursor:pointer;display:flex;align-items:center;gap:8px;list-style:none}.pxg summary::-webkit-details-marker{display:none}.pxg summary span{margin-left:auto;font-size:12px;color:var(--muted)}
+.pxg ol{margin:10px 0 2px;padding-left:20px;display:grid;gap:8px;line-height:1.45}.pxg .lnk{font:inherit;font-weight:700}
+.cl-trd{margin-top:12px;border-radius:16px;padding:10px 14px;background:color-mix(in srgb,#a855f7 10%,transparent);border:1px solid color-mix(in srgb,#a855f7 35%,transparent)}.cl-trd summary{cursor:pointer;font-weight:700}.cl-trd summary small{font-weight:400;color:var(--muted);margin-left:6px}.cl-trd[open] summary{margin-bottom:10px}
+.cl-trash{margin-top:22px;padding-top:16px;border-top:1px dashed color-mix(in srgb,var(--text) 18%,transparent)}.cl-trash h3{margin:0 0 4px;display:flex;align-items:center;gap:8px}.cl-trash h3 span{font-size:12px;padding:2px 9px;border-radius:99px;background:#6366f133;color:#a5b4fc}.cl-trash p{margin:0 0 12px}
 .tc-tabs{display:grid;grid-template-columns:repeat(3,1fr);border:1.5px solid var(--text);border-radius:16px;overflow:hidden;margin:2px 0 18px}
 .tc-tabs button{border:0;background:none;color:var(--text);font:inherit;font-size:15px;font-weight:600;padding:12px 4px;cursor:pointer}.tc-tabs button+button{border-left:1.5px solid var(--text)}
 .tc-tabs button[aria-selected=true]{background:var(--text);color:var(--bg,#0b1220)}
@@ -2965,8 +2969,8 @@ const plural = (n, one, many) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
 const options = (list, sel) => list.map(([v, t]) => `<option value="${esc(v)}"${String(v) === String(sel) ? ' selected' : ''}>${esc(t)}</option>`).join('');
 const MONTH_OPTS = [[1, '1 mes'], [3, '3 meses'], [6, '6 meses'], [12, '12 meses']];
 const SCREEN_OPTS = [[1, '1 pantalla'], [2, '2 pantallas'], [4, '4 pantallas']];
-/** Pantallas al crear o cambiar una cuenta: el superadministrador también tiene 3 (los vendedores, 1, 2 o 4). Si la cuenta ya tiene 3, se mantiene */
-const scrOpts = (cur) => (isSuper() || cur === 3 ? [[1, '1 pantalla'], [2, '2 pantallas'], [3, '3 pantallas'], [4, '4 pantallas']] : SCREEN_OPTS);
+/** Pantallas al crear o cambiar una cuenta: 1, 2, 3 o 4 para todos (v412) */
+const scrOpts = () => [[1, '1 pantalla'], [2, '2 pantallas'], [3, '3 pantallas'], [4, '4 pantallas']]; // v412: 3 pantallas para todos
 const Q = { basico: 'Básico', k4: '4K' };
 const ROLE = { super: 'Superadministrador', admin: 'Administrador', reseller: 'Reseller', sub: 'Subreseller' };
 const RANK = { super: 0, admin: 1, reseller: 2, sub: 3 };
@@ -3277,7 +3281,7 @@ const live = () => S.d.clients.filter((c) => c.status !== 'trash');
 const trash = () => S.d.clients.filter((c) => c.status === 'trash');
 const byExpiry = (a, b) => (a.expiresAt || a.expires).localeCompare(b.expiresAt || b.expires) || a.panelName.localeCompare(b.panelName);
 const priceTab = (k) => { const kk = k || kindTab(), t = kk !== 'emby' && S.d.settings.pricesBy && S.d.settings.pricesBy[kk]; return t || S.d.settings.prices; };
-const priceOf = (m, s, k) => { const r = priceTab(k)[m] || {}; return r[s] !== undefined ? r[s] : s === 3 ? r[4] : undefined; };
+const priceOf = (m, s, k) => { const r = priceTab(k)[m] || {}; return r[s] !== undefined ? r[s] : s === 3 ? (Number.isInteger(r[2]) && Number.isInteger(r[4]) ? Math.round((r[2] + r[4]) / 2) : r[4]) : undefined; };
 function canManage(u) {
   const m = me();
   if (u.id === m.id) return false;
@@ -4694,7 +4698,12 @@ function vCuentas() {
   const shown = rows.slice((S.page - 1) * per, S.page * per);
   const pager = `<div class="pager"><span class="muted">Mostrando ${shown.length} de ${plural(rows.length, 'cliente', 'clientes')}</span>${pages > 1 ? `<span class="acts"><button class="btn sm" data-act="page" data-step="-1"${S.page === 1 ? ' disabled' : ''}>Anterior</button><span>${S.page} / ${pages}</span><button class="btn sm" data-act="page" data-step="1"${S.page === pages ? ' disabled' : ''}>Siguiente</button></span>` : ''}</div>`;
   const mini = `<div class="cl-pg" role="group" aria-label="Páginas"><button type="button" data-act="page" data-step="-1"${S.page === 1 ? ' disabled' : ''} aria-label="Página anterior">‹</button><span>${S.page}/${pages}</span><button type="button" data-act="page" data-step="1"${S.page === pages ? ' disabled' : ''} aria-label="Página siguiente">›</button></div>`;
-  const emptyMsg = live().length ? 'Ninguna cuenta coincide con la búsqueda o el filtro.' : 'Todavía no hay cuentas. Crea la primera con «Nueva cuenta».';
+  /* v413: al buscar, también salen las cuentas de la papelera que coinciden (debajo, aparte) */
+  const trRows = !q ? [] : trash().filter((c) => (!S.fOwner || c.ownerId === S.fOwner) && (S.fWho === 'all' || (S.fWho === 'mine') === (c.ownerId === me().id)) && (!S.fServer || c.serverId === S.fServer) &&
+    (loose.has(c.id) || [c.panelName, c.embyName, c.note, c.email, c.telegram, c.whatsapp, c.signal, c.trashReason, userName(c.ownerId)].join(' ').toLowerCase().includes(q))).slice(0, 12);
+  const trCl = trRows.filter((c) => !c.demo), trDemo = trRows.filter((c) => c.demo); // v414: las demos terminadas, aparte y plegadas, para no llenar la pantalla
+  const trBox = trRows.length ? `<section class="cl-trash"><h3>🗑️ En la papelera <span>${trRows.length}</span></h3>${trCl.length ? `<p class="muted small">${trCl.length === 1 ? 'Esta cuenta también coincide, pero está en la papelera.' : 'Estas cuentas también coinciden, pero están en la papelera.'} Puedes recuperarla desde aquí.</p>${papeleraTable(trCl, true)}` : ''}${trDemo.length ? `<details class="cl-trd"${trCl.length ? '' : ' open'}><summary>🎁 ${plural(trDemo.length, 'demo terminada', 'demos terminadas')} <small>se borran solas</small></summary>${papeleraTable(trDemo, true)}</details>` : ''}</section>` : '';
+  const emptyMsg = trRows.length ? 'Ninguna cuenta activa coincide. Mira abajo: está en la papelera 👇' : live().length ? 'Ninguna cuenta coincide con la búsqueda o el filtro.' : 'Todavía no hay cuentas. Crea la primera con «Nueva cuenta».';
   const sel = (id, cur, all, list) => `<select id="${id}" aria-label="${all}"><option value="0">${all}</option>${list.map(([v, t]) => `<option value="${v}"${String(v) === String(cur) ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
   const vendors = [...S.d.users].sort((a, b) => a.name.localeCompare(b.name));
   const cur = vendors.find((u) => u.id === S.fOwner);
@@ -4731,7 +4740,7 @@ function vCuentas() {
   ${whoBar()}
   <p class="cl-count">Mostrando ${shown.length} de ${plural(rows.length, 'cliente', 'clientes')}</p>
   ${selBar}
-  ${rows.length ? `<div class="ccards">${shown.map(clientCard).join('')}</div>` + (pages > 1 ? pager : '') : `<div class="panel"><div class="empty">${emptyMsg}</div></div>`}</div>`;
+  ${rows.length ? `<div class="ccards">${shown.map(clientCard).join('')}</div>` + (pages > 1 ? pager : '') : `<div class="panel"><div class="empty">${emptyMsg}</div></div>`}${trBox}</div>`;
 }
 
 function vNuevo(demo) {
@@ -5275,7 +5284,7 @@ function vPapelera(onlyDemos) {
 }
 const trHit = (c) => srchHit(S.trq, c.panelName, c.embyName, c.email, c.whatsapp, c.telegram, c.signal, c.note, c.trashReason, userName(c.ownerId), (allSrv().find((x) => x.id === c.serverId) || {}).name);
 /* Papelera en tarjetas: quién es, cuánto lleva, cuándo se borra y botones para recuperarlo */
-function papeleraTable(rows) {
+function papeleraTable(rows, bare) { // bare (v413): solo las tarjetas, para enseñarlas debajo del buscador de Clientes
   const g = S.d.settings, today = S.d.today;
   const info = (c) => {
     const tAt = c.trashedAt ? String(c.trashedAt).slice(0, 10) : '';
@@ -5291,7 +5300,7 @@ function papeleraTable(rows) {
   const botTile = bot ? `<button type="button" class="tr-k tr-kbtn${S.trBot ? ' on' : ''}" style="--k:#0ea5e9" data-act="tr-bot" aria-pressed="${!!S.trBot}"><span>📲</span><b>${bot}</b><small>${S.trBot ? 'mostrando solo los del bot · toca para ver todos' : `con el bot: toca para ${bot === 1 ? 'verlo' : 'verlos'} y escribirles`}</small></button>` : tile(0, 'con el bot: puedes escribirles', '#0ea5e9', '📲');
   const tiles = `<div class="tr-ks">${tile(list.length, list.length === 1 ? 'cliente en la papelera' : 'clientes en la papelera', '#6366f1', '🗂️')}${tile(soon, 'se borran en 5 días o menos', '#f97316', '⏳')}${botTile}${demos ? tile(demos, demos === 1 ? 'demo terminada' : 'demos terminadas', '#a855f7', '🎁') : ''}</div>`;
   if (S.trBot && !bot) S.trBot = false;
-  const shown = list.filter(({ c }) => trHit(c) && (!S.trBot || c.tgLinked));
+  const shown = bare ? list : list.filter(({ c }) => trHit(c) && (!S.trBot || c.tgLinked));
   const cards = shown.map(({ c, x }) => {
     const col = c.demo ? '#a855f7' : x.left !== null && x.left <= 5 ? '#f97316' : '#6366f1';
     const owner = S.d.users.length > 1 && c.ownerId !== me().id ? userName(c.ownerId) : '';
@@ -5319,6 +5328,7 @@ function papeleraTable(rows) {
         ${staff() ? `<button class="btn sm danger" data-act="delete" data-id="${c.id}">Eliminar ya</button>` : ''}
       </div></article>`;
   }).join('');
+  if (bare) return `<div class="tr-grid">${cards}</div>`;
   return tiles + srchBox('trq', S.trq, 'Buscar por nombre, usuario, email, teléfono, vendedor…', shown.length, list.length)
     + (shown.length ? `<div class="tr-grid">${cards}</div>` : `<div class="tr-empty"><span>🔍</span><b>Nadie coincide con «${esc(S.trq)}»</b><small>Prueba con otro nombre, usuario o teléfono.</small></div>`);
 }
@@ -5913,6 +5923,7 @@ Ayer terminó tu prueba en ${esc(BRAND.name)}. Tu usuario sigue guardado, con to
       ${save('reviews')}`)}
     ${!g.talkOk ? '' : (() => { const tk = g.talk || {}, on = (c.talk || {}).on !== false, tot = (tk.talk || 0) + (tk.talkMiss || 0); return card('talk', 'c1', '🧠', 'El bot entiende lo que le escriben', '<span class="aud c">👥 Para tus clientes</span> Si un cliente escribe con sus palabras («no me va», «cuándo caduca», «gracias», «¿tenéis Dune?»), el bot lo entiende y contesta como una persona: saluda según la hora, contesta los audios y, si no lo entiende, ofrece pasárselo a una persona del equipo.', on, `
       ${sw('on', on, 'Entender lo que escriben los clientes')}
+      ${sw('night', g.night !== false, '🌙 Resumen de la noche: a las 10:00 te llega a tu Telegram lo que pasó mientras la tienda estaba cerrada (pagos, cuentas, reparaciones, peticiones)')}
       ${(g.talkSrv || []).length ? `<div class="gr-note" style="margin-top:10px"><b>🚫 Servidores donde ahora NO se puede pedir contenido</b> <small class="muted">(la nube en mantenimiento)</small><br><small class="muted">Al pedir, el bot pregunta para qué servidor. Si eligen uno marcado, les dice que ahora no es posible. Si es otro, te llega y les dice que su pedido será valorado lo más rápido posible. Los fallos se pueden avisar en todos.</small><div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">${g.talkSrv.map((x) => `<label class="chip" style="display:inline-flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" name="reqOff" value="${x.id}"${x.off ? ' checked' : ''}> ${esc(x.name)}</label>`).join('')}</div></div>` : ''}
       <div class="gr-prev two"><div><small>Así contesta:</small><pre>👤 hola, no me va la tele\n\n🤖 ¡Buenas tardes, Laura! 😊\n🤖 Vaya, siento que te pase eso, Laura 😕 Vamos a arreglarlo.\n     [🔧 botones para arreglarlo]\n\n👤 cuándo me caduca?\n🤖 Te quedan 12 días, Laura 😊 Tu cuenta vence el jueves 11 de diciembre.\n\n👤 gracias!!\n🤖 ¡A ti, Laura! 😊 Aquí estoy para lo que necesites.</pre></div>
         <div><small>Cuando quiere hablar con vosotros:</small><pre>👤 quiero hablar con una persona\n🤖 ¡Claro, Laura! 🙂 Cuéntame qué necesitas y se lo paso al equipo.\n\n📲 A ti te llega por Telegram. Mantienes pulsado el aviso › Responder, escribes, y a ella le llega:\n\n🤖 💬 Te contesta el equipo:\n     Ya está arreglado, prueba ahora 🙂</pre></div></div>
@@ -6590,7 +6601,7 @@ function qsResults(q) {
   const order = []; opts.forEach((x) => { if (!order.includes(x.kind)) order.push(x.kind); }); opts.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind)); // sin títulos repetidos
   // Clientes y vendedores por nombre, usuario, correo o teléfono
   const pool = multiKind() ? (S.dAll || S.d).clients : S.d.clients; // con varias plataformas, busca en todas
-  const cl = noCli() ? [] : pool.filter((c) => words.every((w) => norm(`${c.panelName} ${c.embyName} ${c.email || ''} ${c.whatsapp || ''} ${c.telegram || ''}`).includes(w))).slice(0, 8)
+  const cl = noCli() ? [] : pool.filter((c) => words.every((w) => norm(`${c.panelName} ${c.embyName} ${c.email || ''} ${c.whatsapp || ''} ${c.telegram || ''} ${((S.dAll || S.d).servers.find((x) => x.id === c.serverId) || {}).name || ''}`).includes(w))).slice(0, 8)
     .map((c) => ({ kind: 'Cliente', icon: c.demo ? 'timer' : 'user', label: c.panelName, sub: `${multiKind() ? KIND_NAME[kindOfSrv(c.serverId)] + ' · ' : ''}${c.embyName} · ${(c.hold ? 'Pendiente de pago' : STAGE[stage(c)])}${(S.dAll || S.d).servers.length > 1 ? ' · ' + ((((S.dAll || S.d).servers.find((x) => x.id === c.serverId)) || {}).name || '') : ''}`, client: c.id }));
   const us = S.d.users.filter((u) => u.id !== me().id && words.every((w) => norm(`${u.name} ${u.username} ${u.email || ''}`).includes(w))).slice(0, 4)
     .map((u) => ({ kind: 'Vendedor', icon: 'users', label: u.name, sub: `@${u.username} · ${ROLE[u.role]}`, user: u.id }));
@@ -6745,12 +6756,21 @@ async function dDelRefund(c) {
 /* ---------- Buscador de clientes del Resumen ---------- */
 function dqMatches(q) {
   // Sin tildes, mayusculas, espacios ni signos: «oneil» encuentra «O'Neil» y «600000002» encuentra «+34 600 00 00 2»
+  // v415: también por nombre del servidor («luna», «236»), teléfonos con o sin +34, y aunque escribas con una letra mal («lura» → Laura)
   const flat = (t) => norm(t).replace(/[^a-z0-9@ñ]/g, '');
-  const words = norm(q).trim().split(/\s+/).map(flat).filter(Boolean);
+  const words = norm(q).trim().split(/\s+/).map(flat).filter(Boolean).map((w) => (/^(0034|34)\d{9}$/.test(w) ? w.slice(-9) : w));
   if (!words.length) return [];
-  const one = flat(q);
-  return S.d.clients.filter((c) => { const h = flat(`${c.panelName} ${c.embyName} ${c.email || ''} ${c.whatsapp || ''} ${c.telegram || ''} ${c.signal || ''} ${c.note || ''} ${userName(c.ownerId) || ''}`); return words.every((w) => h.includes(w)) || h.includes(one); })
-    .sort((a, b) => (a.status === 'trash') - (b.status === 'trash') || a.panelName.localeCompare(b.panelName));
+  const one = flat(q).replace(/^(0034|34)(\d{9})$/, '$2');
+  const srvN = (c) => ((allSrv().find((x) => x.id === c.serverId) || {}).name || '');
+  const hay = (c) => `${c.panelName} ${c.embyName} ${c.email || ''} ${c.whatsapp || ''} ${c.telegram || ''} ${c.signal || ''} ${c.note || ''} ${userName(c.ownerId) || ''} ${srvN(c)}`;
+  const pool = S.d.clients;
+  const sort = (l) => l.sort((a, b) => (a.status === 'trash') - (b.status === 'trash') || a.panelName.localeCompare(b.panelName));
+  const exact = pool.filter((c) => { const h = flat(hay(c)); return words.every((w) => h.includes(w)) || h.includes(one); });
+  if (exact.length || !words.some((w) => w.length >= 4 && /[a-zñ]/.test(w))) return sort(exact);
+  // Nada exacto: se perdona una letra mal, de más o de menos en cada palabra (solo en palabras de 4 letras o más)
+  const near = (a, b) => { if (Math.abs(a.length - b.length) > 1) return false; let i = 0, j = 0, e = 0; while (i < a.length && j < b.length) { if (a[i] === b[j]) { i++; j++; continue; } if (++e > 1) return false; if (a.length === b.length && a[i] === b[j + 1] && a[i + 1] === b[j]) { i += 2; j += 2; continue; } if (a.length > b.length) i++; else if (a.length < b.length) j++; else { i++; j++; } } return e + (a.length - i) + (b.length - j) <= 1; };
+  const fuzzy = (w, toks) => toks.some((t) => t.includes(w) || (w.length >= 4 && (near(w, t) || (t.length > w.length && near(w, t.slice(0, w.length))))));
+  return sort(pool.filter((c) => { const toks = norm(hay(c)).split(/[^a-z0-9@ñ]+/).filter(Boolean); return words.every((w) => fuzzy(w, toks)); }));
 }
 function dqHtml() {
   const q = (S.dq || '').trim();
@@ -7470,7 +7490,18 @@ function vSrvFicha() {
   else if (!d) body = wait;
   else if (fail) body = fail;
   else body = f.tab === 'lib' ? sfLib(d) : sfScan(d);
-  return `<div class="sf-top"><button class="btn sm ghost" data-view="servidores">← Servidores</button></div>${hero}<div class="sf2-body">${rail}<div class="sf2-main">${body}</div></div>`;
+  if (s.kind === 'plex' && ['scan', 'pkg', 'cfg'].includes(f.tab)) body = pxGuide(s, f.tab) + body; // v412: guía corta de Plex
+  const out = `<div class="sf-top"><button class="btn sm ghost" data-view="servidores">← Servidores</button></div>${hero}<div class="sf2-body">${rail}<div class="sf2-main">${body}</div></div>`;
+  const kn = s.kind === 'plex' ? 'Plex' : s.kind === 'jellyfin' ? 'Jellyfin' : s.kind === 'iptv' ? 'IPTV' : ''; // v412: en Plex/Jellyfin no se habla de «Emby»
+  return kn ? out.replace(/>([^<]+)</g, (m, t) => '>' + t.replace(/\bEmby\b/g, kn) + '<') : out;
+}
+/** v412: guía de Plex en 3 pasos (escanear todo, 4K y su precio), dentro de la ficha del servidor */
+function pxGuide(s, tab) {
+  const open = tab !== 'cfg' && !(S.sf && S.sf.pxgShut);
+  return `<details class="pxg"${open ? ' open' : ''}><summary>🟠 <b>Guía rápida de Plex</b><span>3 pasos</span></summary><ol>
+    <li><b>🔄 Escanear todo:</b> en la pestaña <button type="button" class="lnk" data-act="sf-tab" data-k="scan">Escaneo</button>, pulsa <b>«Escanear todas»</b>. Para que lo haga solo cada día, en <b>«Escaneo automático»</b> marca <b>«Todas las bibliotecas»</b> y elige la hora.</li>
+    <li><b>✨ 4K:</b> en la pestaña <button type="button" class="lnk" data-act="sf-tab" data-k="pkg">Paquetes</button>, pulsa <b>«Cambiar contenido»</b> y marca qué bibliotecas ve una cuenta <b>4K</b> (y cuáles una <b>Básica</b>).</li>
+    <li><b>💶 Precio del 4K:</b> en ${isSuper() ? '<button type="button" class="lnk" data-view="ajustes">Precios y paquetes</button>' : '<b>Precios y paquetes</b>'} pon lo que cuesta cada plan en 4K. Al crear o renovar una cuenta, eliges <b>Básico</b> o <b>4K</b>.</li></ol></details>`;
 }
 function sfCfg(s, d) {
   const can = canDo('servers'), job = S.sf.job;
@@ -8690,6 +8721,11 @@ document.addEventListener('submit', async (e) => {
 /* ---------- Novedades: lo que ha ido cambiando en el panel (lo más nuevo arriba) ---------- */
 let MAIN_PANEL = true; /* v404: false en los paneles alquilados */
 const NEWS = [
+  { v: 415, d: '2026-12-04', items: ['🔍 Buscador más listo: escribe el <b>nombre del servidor</b> («236», «Luna»…) y salen sus clientes.', '✍️ Encuentra aunque escribas <b>con una letra mal</b>: «lura» encuentra a Laura.', '📞 Teléfonos como quieras: con <b>+34</b> o sin él, con espacios, o solo los <b>últimos números</b>.'] },
+  { v: 414, d: '2026-12-04', items: ['🎁 Al crear una demo, el panel te avisa si <b>esa persona ya tuvo una</b> (mismo email, WhatsApp o Telegram), aunque la demo antigua ya se haya borrado. Si aun así quieres dársela, pulsas «Crear» otra vez.', '🔍 En el buscador de Clientes, las <b>demos terminadas</b> de la papelera salen aparte y plegadas, para no llenar la pantalla.'] },
+  { v: 413, d: '2026-12-04', items: ['🔍 Al buscar en <b>Clientes</b>, ahora también salen las cuentas de la <b>papelera</b> que coinciden (debajo, aparte), con su botón para recuperarlas.'] },
+  { v: 412, d: '2026-12-04', items: ['🟣 Jellyfin: las cuentas del panel <b>ya no se bloquean</b> por poner mal la contraseña (adiós al «No estás autorizado»). Las que ya estaban bloqueadas se desbloquean solas.', '📱 Jellyfin: los servidores nuevos llevan <b>«Aparatos libres»</b> marcado desde el principio.', '🟠 Plex: la ficha del servidor ya no habla de «Emby», y trae una <b>guía rápida</b> (escanear todo, 4K y su precio).', '📺 Los revendedores ya pueden poner <b>3 pantallas</b>. Precio: a mitad de camino entre 2 y 4.'], own: ['🌙 <b>Resumen de la noche</b>: a las 10:00 te llega a tu Telegram lo que pasó mientras la tienda estaba cerrada. Se apaga en Bot › «El bot entiende lo que le escriben».'] },
+  { v: 411, d: '2026-12-04', items: ['📱 Jellyfin: nueva opción <b>«Aparatos libres»</b> en Editar servidor. El cliente puede tener la cuenta abierta en todos sus aparatos y solo cuenta lo que vea <b>a la vez</b>: el panel para lo que se vea de más. Se aplica sola a todas las cuentas de ese servidor.'] },
   { v: 410, d: '2026-12-04', items: ['🖥️ Cambiar pantallas ahora es <b>justo</b>: solo se cobra el tiempo que le queda a la cuenta, no el plan entero. <b>La fecha de vencimiento no cambia</b>: no pierde ningún día. Ejemplo: de 2 a 4 pantallas con 9 meses por delante cuesta menos que con 12.'] },
   { v: 409, d: '2026-12-04', items: ['🔄 Al <b>refrescar</b> el panel ya no vuelves al principio: sigues en la misma pantalla y a la misma altura.', '📱 Socios: el importe de arriba ya se ve entero en móviles pequeños.'] },
   { v: 408, d: '2026-12-04', items: ['✨ Socios con cara nueva: arriba, grande y claro, <b>lo que hay entre vosotros</b> (quién debe a quién, con «Saldar»), y debajo meses y pestañas modernos.'] },
@@ -10880,7 +10916,7 @@ function dListMore() {
     ${staff() && S.d.servers.length > 1 ? it('bulk-move', 'Traspaso de servidores', 'Migra las cuentas a otro servidor Emby') : ''}
     ${isSuper() && new Set(allSrv().map(KIND_OF)).size > 1 ? it('bulk-mig', 'Migrar de plataforma', 'Pasa las cuentas a Plex, Jellyfin o Emby') : ''}
     ${staff() ? it('bulk-pkg', 'Traspaso entre servicios', 'Pasa las cuentas a Básico o a 4K') : ''}
-    ${staff() ? it('bulk-scr', 'Cambiar pantallas', 'Pone 1, 2 o 4 pantallas a la vez') : ''}
+    ${staff() ? it('bulk-scr', 'Cambiar pantallas', 'Pone 1, 2, 3 o 4 pantallas a la vez') : ''}
     ${staff() ? it('bulk-dates', 'Ajustar fechas de renovación', 'Suma o resta días al vencimiento') : ''}
     ${it('bulk-off', 'Desactivar', 'Las bloquea en Emby sin borrarlas', 'sep')}
     ${it('bulk-on', 'Activar', 'Vuelve a dar acceso a las desactivadas')}
@@ -11370,10 +11406,11 @@ function dServer(s) {
       <label class="f">Dirección que das a los clientes (opcional)<input name="publicUrl" maxlength="200" placeholder="${kindTab() === 'iptv' ? 'http://tudominio.com:8080' : `https://${kindTab() === 'jellyfin' ? 'jellyfin' : 'emby'}.tudominio.com`}" value="${esc(s ? s.publicUrl || '' : '')}"></label>
       <label class="f"><span id="srvKeyL">${(s ? s.kind === 'iptv' : kindTab() === 'iptv') ? 'API key de XUI.one' : (s ? s.kind === 'plex' : isPlexTab()) ? 'Token de Plex' : 'API key'}</span>${s ? ' (vacío = mantener la actual)' : ''}<input name="apiKey" type="password" ${s ? '' : 'required'} autocomplete="off"></label>
       ${s && s.kind === 'iptv' ? `<label class="check"><input type="checkbox" name="xuiExp"${s.xuiExp ? ' checked' : ''}> 🛡️ Poner también la fecha de caducidad dentro de XUI.one (por seguridad: si el panel estuviera apagado, XUI.one la corta igual al día siguiente de vencer). Pruébalo primero con una línea</label>` : ''}
+      ${s && s.kind === 'jellyfin' ? `<label class="check"><input type="checkbox" name="jfOpen"${s.jfOpen ? ' checked' : ''}> 📱 <b>Aparatos libres:</b> el cliente puede tener la cuenta abierta en todos sus aparatos; solo cuenta lo que esté <b>viendo a la vez</b> (el panel para lo que se vea de más).</label>` : ''}
       <label class="f">Máximo de clientes (0 = sin límite)<input name="maxClients" type="number" min="0" max="100000" step="1" value="${s ? s.maxClients || 0 : 0}" inputmode="numeric"></label>
       <p class="muted small nojf">La API key se crea en ${s && s.kind === 'plex' ? 'Plex: es tu token de Plex (X-Plex-Token)' : s && s.kind === 'jellyfin' ? 'Jellyfin: Panel de control, Claves de API' : s ? 'Emby: Ajustes, Avanzado, Claves de API' : 'Emby (Ajustes, Avanzado, Claves de API) o en Jellyfin (Panel de control, Claves de API)'}. Se guarda en este equipo y nunca se muestra en el navegador.${s ? '' : ' Después tendrás que elegir qué bibliotecas forman el contenido Básico y el 4K.'}</p>`,
     onSubmit: async (fd) => {
-      const body = { name: fd.get('name'), url: fd.get('url'), publicUrl: fd.get('publicUrl'), apiKey: fd.get('apiKey'), maxClients: +fd.get('maxClients') || 0, ...(s && s.kind === 'iptv' ? { xuiExp: fd.get('xuiExp') === 'on' } : {}), ...(!s && (fd.get('kind') === 'jellyfin' || fd.get('kind') === 'plex' || fd.get('kind') === 'iptv') ? { kind: fd.get('kind') } : {}) };
+      const body = { name: fd.get('name'), url: fd.get('url'), publicUrl: fd.get('publicUrl'), apiKey: fd.get('apiKey'), maxClients: +fd.get('maxClients') || 0, ...(s && s.kind === 'iptv' ? { xuiExp: fd.get('xuiExp') === 'on' } : {}), ...(s && s.kind === 'jellyfin' ? { jfOpen: fd.get('jfOpen') === 'on' } : {}), ...(!s && (fd.get('kind') === 'jellyfin' || fd.get('kind') === 'plex' || fd.get('kind') === 'iptv') ? { kind: fd.get('kind') } : {}) };
       if (s) {
         try { await api('PUT', `/api/servers/${s.id}`, body); }
         catch (e) { if (e.status !== 409 || !window.confirm(e.message + '\n\n¿Seguro que quieres cambiarlo? Las cuentas del panel están creadas en el servidor anterior.')) throw e; await api('PUT', `/api/servers/${s.id}`, { ...body, confirmOther: true }); }
@@ -11784,7 +11821,7 @@ document.addEventListener('click', (e) => {
       : k === 'weekly' ? { weekly: { on, day: +fd.get('day'), hour: +fd.get('hour') } }
       : k === 'outage' ? { outage: { on, bot: !!fd.get('bot'), chat: fd.get('chat') || '', delay: +fd.get('delay'), name: fd.get('name') === '1' } }
       : k === 'epAlert' ? { epAlert: { on } } : k === 'wrap' ? { wrap: { on, days: +fd.get('days') } }
-      : k === 'talk' ? { talk: { on, reqOff: fd.getAll('reqOff').map(Number) } } : ['autoReq', 'reviews', 'upsell'].includes(k) ? { [k]: { on } } : ['sleepy', 'anniv'].includes(k) ? { [k]: { on, days: +fd.get('days') } } /* v404: antes estas tarjetas se guardaban como la encuesta */
+      : k === 'talk' ? { talk: { on, night: fd.get('night') === 'on', reqOff: fd.getAll('reqOff').map(Number) } } : ['autoReq', 'reviews', 'upsell'].includes(k) ? { [k]: { on } } : ['sleepy', 'anniv'].includes(k) ? { [k]: { on, days: +fd.get('days') } } /* v404: antes estas tarjetas se guardaban como la encuesta */
       : { survey: { on, days: +fd.get('days') } };
     if (k === 'outage' && on && !String(fd.get('chat') || '').trim()) { toast('Pega primero el enlace de tu grupo o canal.', true); return; }
     el.disabled = true;
@@ -12399,7 +12436,7 @@ document.addEventListener('submit', (e) => {
       serverId: +fd.get('serverId'), embyName: fd.get('embyName'), panelName: fd.get('panelName'), password: fd.get('password') || '', ...(fd.get('plexNew') === '1' ? { plexNew: true } : {}),
       email: fd.get('email'), telegram: fd.get('telegram'), whatsapp: fd.get('whatsapp'), signal: fd.get('signal'), note: fd.get('note'), quality: fd.get('quality'),
     };
-    (demo ? api('POST', '/api/demos', { ...common, hours: +fd.get('hours') })
+    (demo ? api('POST', '/api/demos', { ...common, hours: +fd.get('hours'), ...(f.dataset.force ? { force: true } : {}) })
       : api('POST', '/api/clients', { ...common, months: +fd.get('months'), screens: +fd.get('screens'), paid: fd.get('paid') === '1', ref: fd.get('ref') || '', ...(fd.get('ownerId') ? { ownerId: +fd.get('ownerId') } : {}), ...socBody(fd, f) }))
       .then(async (r) => {
         await socAsk(r, demo ? 'demo' : 'cuenta');
@@ -12408,7 +12445,7 @@ document.addEventListener('submit', (e) => {
         const created = S.d.clients.find((x) => x.id === r.id);
         if (created) afterNav(() => celebrateThen(demo ? 'demo' : 'created', created, () => dMessage(created, common.password, demo ? 'demo' : 'created')));
       })
-      .catch((x) => { toast(x.message, true); btn.disabled = false; });
+      .catch((x) => { if (x.status === 409 && demo) f.dataset.force = '1'; toast(x.message, true); btn.disabled = false; });
   }
   if (e.target.id === 'vendorForm') {
     e.preventDefault();

@@ -49,9 +49,9 @@ const DEFAULT_NOTICES = {
 const TG_API = process.env.TG_API || 'https://api.telegram.org';
 const MONTHS = [1, 3, 6, 12];
 const SCREENS = [1, 2, 4];
-/** 3 pantallas: solo el superadministrador (los vendedores siguen con 1, 2 o 4). Una cuenta que ya tiene 3 las puede mantener */
-const scrOk3 = (me, n, cur) => SCREENS.includes(n) || (n === 3 && ((me && me.role === 'super') || cur === 3));
-const SCR_ERR = (me) => (me && me.role === 'super' ? 'Elige 1, 2, 3 o 4 pantallas.' : 'Elige 1, 2 o 4 pantallas.');
+/** 3 pantallas: desde la v412, para todos (precio a mitad de camino entre 2 y 4 si no tiene precio propio) */
+const scrOk3 = (me, n, cur) => SCREENS.includes(n) || n === 3; // v412: 3 pantallas para todos (antes solo el superadministrador)
+const SCR_ERR = () => 'Elige 1, 2, 3 o 4 pantallas.';
 const QUALITIES = { basico: 'Básico', k4: '4K' };
 const ROLE_NAME = { super: 'Superadministrador', admin: 'Administrador', reseller: 'Reseller', sub: 'Subreseller' };
 
@@ -367,8 +367,20 @@ function jfUserIn(u) { if (u && u.Policy && u.Policy.SimultaneousStreamLimit ===
    Con el número justo, un cliente que reinstala la app o cambia de aparato sin cerrar sesión se queda fuera.
    Por eso se deja 1 aparato de margen al entrar; lo que se vea de más lo corta el control de pantallas del panel. */
 const JF_MARGIN = 1;
+/** v411: pasa el modo «aparatos libres» (o lo quita) a todas las cuentas activas de ese Jellyfin */
+async function jfOpenApply(s) {
+  let done = 0, failed = 0;
+  for (const c of db.clients) {
+    if (c.serverId !== s.id || c.status !== 'active' || c.off || !(c.screens > 0) || !c.embyId) continue;
+    try { await lock(async () => { const pol = await readPolicy(s, c.embyId); if (scrOk(s, pol, c.screens)) return; pol.SimultaneousStreamLimit = c.screens; await emby(s, 'POST', `/Users/${c.embyId}/Policy`, pol); done++; }); }
+    catch { failed++; }
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  try { addLog('edicion', null, `${s.name}: ${s.jfOpen ? 'aparatos libres (el panel corta lo que se vea de más)' : 'límite de aparatos al entrar'} en ${done} cuentas` + (failed ? ` · ${failed} con error` : ''), null); } catch { /* nada */ }
+  saveDb();
+}
 /** ¿El límite que tiene el servidor es el que toca para esas pantallas? (en Jellyfin vale con margen o sin él, el de antes) */
-function scrOk(s, pol, screens) { const v = Number(pol && pol.SimultaneousStreamLimit) || 0; return s && s.kind === 'jellyfin' ? v === screens + JF_MARGIN || v === screens : v === screens; }
+function scrOk(s, pol, screens) { const v = Number(pol && pol.SimultaneousStreamLimit) || 0; return s && s.kind === 'jellyfin' ? (s.jfOpen ? v === 0 : v === screens + JF_MARGIN || v === screens) : v === screens; }
 /** Pantallas que equivalen al límite del servidor (en Jellyfin se descuenta el margen) */
 const scrOf = (s, pol) => { const v = Number(pol && pol.SimultaneousStreamLimit) || 0; return s && s.kind === 'jellyfin' && v > 1 ? v - JF_MARGIN : v; };
 async function jelly(server, method, p, body, raw) {
@@ -391,8 +403,9 @@ async function jelly(server, method, p, body, raw) {
   let out = body;
   if (method === 'POST' && /^\/Users\/[^/]+\/Policy$/.test(p) && body) {
     out = { ...body };
-    if (out.SimultaneousStreamLimit !== undefined) { const n = Number(out.SimultaneousStreamLimit) || 0; out.MaxActiveSessions = n > 0 ? n + JF_MARGIN : 0; delete out.SimultaneousStreamLimit; }
+    if (out.SimultaneousStreamLimit !== undefined) { const n = Number(out.SimultaneousStreamLimit) || 0; out.MaxActiveSessions = n > 0 && !server.jfOpen ? n + JF_MARGIN : 0; /* v411: «aparatos libres»: entra en todos, el panel corta lo que se VEA de más */ delete out.SimultaneousStreamLimit; }
     delete out.AutoRemoteQuality; // ajuste que solo tiene Emby
+    if (!out.IsAdministrator) out.LoginAttemptsBeforeLockout = -1; // v412: las cuentas del panel no se bloquean por fallar la contraseña (el «No estás autorizado»)
     // Jellyfin exige estos dos campos al guardar la política: si faltan, se ponen los de por defecto
     if (!out.AuthenticationProviderId) out.AuthenticationProviderId = 'Jellyfin.Server.Implementations.Users.DefaultAuthenticationProvider';
     if (!out.PasswordResetProviderId) out.PasswordResetProviderId = 'Jellyfin.Server.Implementations.Users.DefaultPasswordResetProvider';
@@ -916,7 +929,7 @@ async function jfMarginOnce() {
   let done = 0, failed = 0;
   for (const c of db.clients) {
     const s = db.servers.find((x) => x.id === c.serverId);
-    if (!s || s.kind !== 'jellyfin' || s.off || c.status !== 'active' || c.off || !(c.screens > 0)) continue;
+    if (!s || s.kind !== 'jellyfin' || s.jfOpen || s.off || c.status !== 'active' || c.off || !(c.screens > 0)) continue;
     try {
       await lock(async () => { // leer-cambiar-escribir sin que nadie toque la cuenta a la vez
         if (c.status !== 'active' || c.off) return;
@@ -931,6 +944,30 @@ async function jfMarginOnce() {
   if (failed) return; // se vuelve a intentar en el próximo arranque
   db.settings.jfMargin1 = true;
   if (done) addLog('servidor', null, `Jellyfin: margen de 1 aparato al entrar puesto en ${done} ${done === 1 ? 'cuenta' : 'cuentas'}`, null);
+  saveDb();
+}
+/** v412: una sola vez, a las cuentas de Jellyfin ya creadas se les quita el bloqueo por contraseña fallida (y si estaban bloqueadas, se desbloquean) */
+async function jfNoLockOnce() {
+  if (db.settings.jfNoLock1 || !db.servers.some((x) => x.kind === 'jellyfin')) return;
+  let done = 0, failed = 0;
+  for (const c of db.clients) {
+    const s = db.servers.find((x) => x.id === c.serverId);
+    if (!s || s.kind !== 'jellyfin' || s.off || c.status !== 'active' || c.off || !c.embyId) continue;
+    try {
+      await lock(async () => {
+        if (c.status !== 'active' || c.off) return;
+        const pol = await readPolicy(s, c.embyId);
+        if (pol.IsAdministrator || (Number(pol.LoginAttemptsBeforeLockout) === -1 && !pol.IsDisabled)) return;
+        pol.IsDisabled = false;
+        await emby(s, 'POST', `/Users/${c.embyId}/Policy`, pol);
+        done++;
+      });
+    } catch { failed++; }
+    await new Promise((r) => setTimeout(r, 80));
+  }
+  if (failed) return;
+  db.settings.jfNoLock1 = true;
+  if (done) addLog('servidor', null, `Jellyfin: quitado el bloqueo por contraseña fallida en ${done} ${done === 1 ? 'cuenta' : 'cuentas'}`, null);
   saveDb();
 }
 /** Guardián de bibliotecas: cada 15 minutos mira en cada servidor si alguna cuenta ACTIVA del panel se ha quedado
@@ -2484,9 +2521,10 @@ function clientFor(me, id) {
 /** Tabla de créditos de cada plataforma: Jellyfin y Plex pueden tener la suya; si no, usan la de Emby (la de siempre) */
 function priceTable(kind) { const t = kind && kind !== 'emby' && db.settings.pricesBy && db.settings.pricesBy[kind]; return t || db.settings.prices; }
 const kindOfClient = (c) => kindOf(c && db.servers.find((x) => x.id === c.serverId));
+const scr3 = (row) => (Number.isInteger(row[2]) && Number.isInteger(row[4]) ? Math.round((row[2] + row[4]) / 2) : row[4]);
 function price(months, screens, kind) {
   const row = priceTable(kind)[months];
-  const v = row && (row[screens] !== undefined ? row[screens] : screens === 3 ? row[4] : undefined); // 3 pantallas (solo superadministrador): vale como 4 en créditos
+  const v = row && (row[screens] !== undefined ? row[screens] : screens === 3 ? scr3(row) : undefined); // v412: 3 pantallas = a mitad de camino entre 2 y 4
   if (!Number.isInteger(v) || v < 0) throw new HttpError(400, 'Esa combinación de meses y pantallas no tiene precio.');
   return v;
 }
@@ -2772,7 +2810,7 @@ function publicData(me) {
       clientPay: isStaff(me) ? db.settings.clientPay : { vendors: !!(db.settings.clientPay || {}).vendors } },
     ptCard: isStaff(me) && db.users.some((u) => u.partner) ? (() => { try { return ptCardData(); } catch (e) { console.error('ptCard', e.message); return null; } })() : null, /* v399 */
     servers: serversFor(me).map((s) => (seeServers
-      ? { id: s.id, kind: kindOf(s), name: s.name, usable: !s.off, off: !!s.off, publicUrl: s.publicUrl || '', url: s.url, packages: s.packages || {}, keyLost: !!s.keyLost, ready: { basico: packageReady(s, 'basico'), k4: packageReady(s, 'k4') }, maxClients: srvMax(s), used: srvLoad(s), full: srvMax(s) > 0 && srvLoad(s) >= srvMax(s) }
+      ? { id: s.id, kind: kindOf(s), name: s.name, usable: !s.off, off: !!s.off, xuiExp: !!s.xuiExp, jfOpen: !!s.jfOpen, publicUrl: s.publicUrl || '', url: s.url, packages: s.packages || {}, keyLost: !!s.keyLost, ready: { basico: packageReady(s, 'basico'), k4: packageReady(s, 'k4') }, maxClients: srvMax(s), used: srvLoad(s), full: srvMax(s) > 0 && srvLoad(s) >= srvMax(s) }
       : { id: s.id, kind: kindOf(s), name: s.name, usable: serverAllowed(me, s) && !s.off, publicUrl: s.publicUrl || '', ready: { basico: packageReady(s, 'basico'), k4: packageReady(s, 'k4') }, full: srvMax(s) > 0 && srvLoad(s) >= srvMax(s) })),
     users, stats: seeClients ? stats : { today: Object.fromEntries(Object.keys(stats.today).map((k) => [k, [0, 0]])), month: Object.fromEntries(Object.keys(stats.month).map((k) => [k, [0, 0]])), days: stats.days.map((x) => ({ d: x.d, alta: 0, renovacion: 0 })) },
     clients: db.clients.filter((c) => seeClients && !c.buyPend && (!vis || vis.has(c.ownerId)) && !jfHidden(me, db.servers.find((x) => x.id === c.serverId))).map((c) => ({ ...c, tgChat: undefined, payKey: undefined, payLink: (isStaff(me) || c.ownerId === me.id) && siteBase() && cpEligible(c) ? cpLink(c) : '', tgLinked: !!c.tgChat, tgCode: tgCode(c), ...(pxPendingOf(c) ? { plexPending: true } : {}) })),
@@ -6244,7 +6282,7 @@ route('PUT', '/api/templates', SUPER, ({ body }) => lock(async () => {
 /* Servidores (solo superadministrador) */
 route('POST', '/api/servers', SUPER, ({ me, body }) => lock(async () => {
   const s = { id: 0, name: str(body.name, 60), url: cleanUrl(body.url), publicUrl: str(body.publicUrl, 200), apiKey: str(body.apiKey, 200), packages: {}, maxClients: readMaxClients(body.maxClients, 0) };
-  if (body.kind === 'jellyfin') s.kind = 'jellyfin'; // los servidores Emby no llevan marca: quedan exactamente igual que siempre
+  if (body.kind === 'jellyfin') { s.kind = 'jellyfin'; s.jfOpen = true; const se = db.settings.alerts.sessions; se.on = true; se.stop = true; } // v412: Jellyfin nuevo = «aparatos libres» (como Emby) y el panel para lo que se vea de más
   if (body.kind === 'plex') s.kind = 'plex';
   if (body.kind === 'iptv') s.kind = 'iptv';
   if (!licKinds().includes(kindOf(s))) throw new HttpError(403, `Tu panel no incluye ${srvKind(s)}. Si lo quieres, pídelo a quien te alquila el panel.`);
@@ -6260,7 +6298,8 @@ route('POST', '/api/servers', SUPER, ({ me, body }) => lock(async () => {
 }));
 route('PUT', '/api/servers/:id', SUPER, ({ params, body }) => lock(async () => {
   const s = serverById(params.id);
-  const next = { ...s, ...(s.kind === 'iptv' && body.xuiExp !== undefined ? { xuiExp: !!body.xuiExp } : {}), name: str(body.name, 60) || s.name, url: cleanUrl(body.url), publicUrl: body.publicUrl === undefined ? (s.publicUrl || '') : str(body.publicUrl, 200), apiKey: str(body.apiKey, 200) || s.apiKey, maxClients: readMaxClients(body.maxClients, s.maxClients) };
+  const jfWas = !!s.jfOpen;
+  const next = { ...s, ...(s.kind === 'iptv' && body.xuiExp !== undefined ? { xuiExp: !!body.xuiExp } : {}), ...(s.kind === 'jellyfin' && body.jfOpen !== undefined ? { jfOpen: !!body.jfOpen } : {}), name: str(body.name, 60) || s.name, url: cleanUrl(body.url), publicUrl: body.publicUrl === undefined ? (s.publicUrl || '') : str(body.publicUrl, 200), apiKey: str(body.apiKey, 200) || s.apiKey, maxClients: readMaxClients(body.maxClients, s.maxClients) };
   const info = await emby(next, 'GET', '/System/Info');
   const newId_ = info && info.Id ? String(info.Id).slice(0, 64) : '';
   // Si la nueva direccion es OTRO servidor Emby, se avisa: las cuentas del panel no existirian alli
@@ -6269,8 +6308,12 @@ route('PUT', '/api/servers/:id', SUPER, ({ params, body }) => lock(async () => {
   delete next.keyLost; delete next.lostEnc;
   Object.assign(s, next);
   if (s.apiKey) { delete s.keyLost; delete s.lostEnc; }
+  if (s.kind === 'jellyfin' && !!s.jfOpen !== jfWas) { /* v411: al cambiarlo, se pasa a todas sus cuentas; y el control de pantallas queda encendido y deteniendo */
+    if (s.jfOpen) { const se = db.settings.alerts.sessions; se.on = true; se.stop = true; }
+    setTimeout(() => jfOpenApply(s).catch(() => {}), 500);
+  }
   saveDb();
-  return { ok: true };
+  return { ok: true, ...(s.kind === 'jellyfin' && !!s.jfOpen !== jfWas ? { jfOpen: s.jfOpen, jfCount: db.clients.filter((c) => c.serverId === s.id && c.status === 'active' && !c.off && c.screens > 0).length } : {}) };
 }));
 route('PUT', '/api/servers/:id/max', SUPER, ({ me, params, body }) => lock(async () => {
   const s = serverById(params.id), before = srvMax(s);
@@ -6653,6 +6696,14 @@ route('POST', '/api/clients', '*', ({ me, body }) => lock(async () => {
 }));
 
 /* Demos: gratis, por horas */
+/** v414: ¿esta persona ya tuvo una demo? (por email, WhatsApp o Telegram). Se recuerda aunque la demo ya se haya borrado. */
+const demoKeys = (x) => [x.email && 'e:' + String(x.email).trim().toLowerCase(), x.whatsapp && String(x.whatsapp).replace(/\D/g, '').length >= 7 && 'w:' + String(x.whatsapp).replace(/\D/g, '').slice(-9), x.telegram && 't:' + String(x.telegram).trim().toLowerCase().replace(/^@/, '').replace(/^https?:\/\/t\.me\//, '')].filter(Boolean);
+function demoBefore(x) {
+  const ks = new Set(demoKeys(x)); if (!ks.size) return null;
+  const live = db.clients.find((c) => c.demo && !c.buyPend && demoKeys(c).some((k) => ks.has(k)));
+  if (live) return { at: live.createdAt, by: live.ownerId, name: live.panelName };
+  return (db.demoSeen || []).slice().reverse().find((d) => d.k.some((k) => ks.has(k))) || null;
+}
 route('POST', '/api/demos', '*', ({ me, body }) => lock(async () => {
   const s = serverById(body.serverId);
   assertServerAllowed(me, s);
@@ -6668,6 +6719,8 @@ route('POST', '/api/demos', '*', ({ me, body }) => lock(async () => {
   if (!isStaff(me) && max > 0 && db.clients.filter((c) => c.demo && c.status === 'active' && c.ownerId === me.id).length >= max) {
     throw new HttpError(400, `Ya tienes ${max} demos en curso, que es el máximo. Espera a que termine alguna.`);
   }
+  const seen = body.force ? null : demoBefore(readContact(body, null));
+  if (seen) { const who = (db.users.find((u) => u.id === seen.by) || {}).name; throw new HttpError(409, `🎁 Esta persona ya tuvo una demo${seen.at ? ' el ' + String(seen.at).slice(0, 10).split('-').reverse().join('/') : ''}${seen.name ? ` («${seen.name}»)` : ''}${who ? ` · la creó ${who}` : ''}. Si quieres darle otra, pulsa «Crear» otra vez.`); }
   const end = new Date(Date.now() + hours * 3600000);
   const c = {
     id: newId(), serverId: s.id, ownerId: me.id, embyId: '', embyName,
@@ -6680,6 +6733,7 @@ route('POST', '/api/demos', '*', ({ me, body }) => lock(async () => {
   c.password = password;
   db.clients.push(c);
   addLog('demo', c, `Demo de ${hours} horas, ${QUALITIES[c.quality]}`, me);
+  if (demoKeys(c).length) { db.demoSeen = (db.demoSeen || []).concat({ k: demoKeys(c), at: c.createdAt, by: me.id, name: c.panelName }).slice(-3000); } // v414
   libCheckLater(c);
   saveDb();
   return { ok: true, id: c.id, ...(me.role === 'super' && socOn() ? { socMade: { members: socCfg().members.map((m) => ({ id: m.id, name: m.name })) } } : {}) };
@@ -8874,7 +8928,7 @@ route('GET', '/api/grow', SUPER, () => {
   return { cfg: g, conv: convStats(), bot: !!db.settings.notices.telegram.token, winback: { d7: sent('w7'), d30: sent('w30'), back, want, expired }, survey: { dist, total: votes.length, asked, low, avg: votes.length ? votes.reduce((n, c) => n + c.survey.n, 0) / votes.length : 0 },
     df: { f1: db.clients.filter((c) => (c.dfSent || []).includes('f1')).length, f3: db.clients.filter((c) => (c.dfSent || []).includes('f3')).length, back: db.clients.filter((c) => (c.dfSent || []).length && !c.demo).length },
     bye: BYE.map(([k, t]) => [t, db.clients.filter((c) => c.leftWhy && c.leftWhy.k === k).length]), byeList: db.clients.filter((c) => c.leftWhy).sort((a, b) => b.leftWhy.at.localeCompare(a.leftWhy.at)).slice(0, 20).map((c) => ({ id: c.id, name: c.panelName, emby: c.embyName, why: (BYE.find((x) => x[0] === c.leftWhy.k) || [])[1] || '', at: c.leftWhy.at, how: c.leftWhy.how, whatsapp: c.whatsapp || '', telegram: c.telegram || '' })),
-    tgLinked, rooms, sleepy, talkOk: !LIC_CLIENT, talkSrv: LIC_CLIENT ? [] : db.servers.map((x) => ({ id: x.id, name: x.name, off: tkReqOff(x) })), talk: { ...botStatSum(['talk', 'talkMiss', 'talkHuman'], 30), huh: ((db.botStats || {}).huh || []).slice(0, 12) }, live: live.length, outage: growChat(), ep: botStatSum(['ep'], 30).ep, wrapN: botStatSum(['wrap'], 30).wrap, reviews: db.reviews.slice(0, 60).map((r) => ({ id: r.id, name: r.name, text: r.text, at: r.at, status: r.status })), areqN: botStatSum(['areq'], 30).areq || 0, areqPend: db.requests.filter((r) => r.status === 'pending').length, slN: botStatSum(['sleepy'], 30).sleepy || 0, slBack: botStatSum(['slback'], 30).slback || 0, watching: Object.keys(watchLoad()).length,
+    tgLinked, rooms, sleepy, talkOk: !LIC_CLIENT, night: db.settings.nightReport !== false, talkSrv: LIC_CLIENT ? [] : db.servers.map((x) => ({ id: x.id, name: x.name, off: tkReqOff(x) })), talk: { ...botStatSum(['talk', 'talkMiss', 'talkHuman'], 30), huh: ((db.botStats || {}).huh || []).slice(0, 12) }, live: live.length, outage: growChat(), ep: botStatSum(['ep'], 30).ep, wrapN: botStatSum(['wrap'], 30).wrap, reviews: db.reviews.slice(0, 60).map((r) => ({ id: r.id, name: r.name, text: r.text, at: r.at, status: r.status })), areqN: botStatSum(['areq'], 30).areq || 0, areqPend: db.requests.filter((r) => r.status === 'pending').length, slN: botStatSum(['sleepy'], 30).sleepy || 0, slBack: botStatSum(['slback'], 30).slback || 0, watching: Object.keys(watchLoad()).length,
     biz: { conn: g.biz.conn ? { on: g.biz.conn.on, can: g.biz.conn.can, at: g.biz.conn.at, name: g.biz.conn.name } : null, conns: Object.values(bizConns()).map((v) => ({ name: v.name, on: v.on, can: v.can, at: v.at })), pending: g.biz.pending ? { name: g.biz.pending.name, username: g.biz.pending.username, at: g.biz.pending.at } : null, diag: g.biz.diag || '', lastMsg: g.biz.lastMsg || '', n: botStatSum(['biz'], 30).biz || 0, chats: Object.keys(bizSt()).length, wants: Object.values(bizSt()).filter((x) => x.wants && Date.now() - Date.parse(x.wants) < 30 * 86400000).length, fix: botStatSum(['bizfix'], 30).bizfix || 0, rsRead: botStatSum(['bizrs'], 30).bizrs || 0, rsWant: Object.values(bizSt()).filter((x) => x.rs && Date.now() - Date.parse(x.rs) < 30 * 86400000).length, pnRead: botStatSum(['bizpn'], 30).bizpn || 0, pnWant: Object.values(bizSt()).filter((x) => x.pn && Date.now() - Date.parse(x.pn.at) < 30 * 86400000).length, smRead: botStatSum(['bizsm'], 30).bizsm || 0, smWant: Object.values(bizSt()).filter((x) => x.sm && Date.now() - Date.parse(x.sm.at) < 30 * 86400000).length,
       ...(() => { const st = bizSt(), from = (c) => c && c.tgChat != null && st[String(c.tgChat)] && st[String(c.tgChat)].first; // v331: lo que te ha traído el asistente
         const demos = db.clients.filter((c) => c.selfDemo && from(c) && Date.parse(c.createdAt || 0) >= from(c)).length;
@@ -8896,7 +8950,7 @@ route('PUT', '/api/grow', SUPER, ({ me, body }) => lock(async () => {
   if (b.anniv) { g.anniv.on = !!b.anniv.on; if ([0, 1, 2, 3, 5, 7].includes(Number(b.anniv.days))) g.anniv.days = Number(b.anniv.days); }
   if (b.autoReq) g.autoReq.on = !!b.autoReq.on; // v357
   if (b.talk && !LIC_CLIENT && Array.isArray(b.talk.reqOff)) g.talk.reqOff = b.talk.reqOff.map(Number).filter((id) => db.servers.some((x) => x.id === id));
-  if (b.talk && !LIC_CLIENT) { g.talk.on = !!b.talk.on; if (b.talk.grace !== undefined) g.talk.grace = !!b.talk.grace; } // v404 (solo tu panel)
+  if (b.talk && !LIC_CLIENT) { g.talk.on = !!b.talk.on; if (b.talk.night !== undefined) db.settings.nightReport = !!b.talk.night; if (b.talk.grace !== undefined) g.talk.grace = !!b.talk.grace; } // v404 (solo tu panel)
   if (b.sleepy) { g.sleepy.on = !!b.sleepy.on; if ([5, 7, 10, 14].includes(Number(b.sleepy.days))) g.sleepy.days = Number(b.sleepy.days); }
   if (b.wrap) { g.wrap.on = !!b.wrap.on; if ([3, 5, 7].includes(Number(b.wrap.days))) g.wrap.days = Number(b.wrap.days); }
   addLog('ajustes', null, 'Ajustes de «Crecer» cambiados', me);
@@ -9254,6 +9308,43 @@ function bizConn(bc, jobs) {
   if (ok) addLog('ajustes', null, 'Asistente de Telegram conectado al chat privado', null);
 }
 /** v331: horario de atención («10-22»; vacío = siempre) */
+/** v412: «Resumen de la noche»: al abrir la tienda (10:00), un mensaje a tu Telegram con lo que pasó mientras estaba cerrada. Solo en tu panel. */
+function nightWindow() {
+  const m = /^(\d{1,2})-(\d{1,2})$/.exec((bizCfg() || {}).hours || ''), open = m ? +m[1] : 10, close = m ? +m[2] : 22;
+  const end = new Date(); end.setHours(open, 0, 0, 0); const start = new Date(end); start.setDate(start.getDate() - 1); start.setHours(close, 0, 0, 0);
+  return { open, close, start: start.getTime(), end: end.getTime() };
+}
+function nightReport() {
+  const w = nightWindow(), inW = (t) => { const x = Date.parse(t || ''); return x >= w.start && x < w.end; };
+  const logs = db.log.filter((l) => inW(l.ts)), n = (t) => logs.filter((l) => l.type === t).length;
+  const paid = (db.orders || []).filter((o) => o.status === 'paid' && inW(o.paidAt));
+  const sums = {}; for (const o of paid) sums[o.currency || 'EUR'] = (sums[o.currency || 'EUR'] || 0) + (Number(o.amount) || 0);
+  const money = Object.entries(sums).map(([cur, v]) => `${v.toFixed(2).replace('.', ',')} ${cur === 'EUR' ? '€' : cur}`).join(' + ');
+  const reqs = (db.requests || []).filter((r) => inW(r.at));
+  const claims = logs.filter((l) => l.type === 'cobro' && /dice (por el bot )?que (ya )?ha pagado/.test(l.text || ''));
+  const hh = (h) => String(h).padStart(2, '0') + ':00';
+  const rows = [
+    paid.length && `💳 Pagos online: <b>${paid.length}</b> · ${money}`,
+    n('alta') && `🆕 Cuentas nuevas: <b>${n('alta')}</b>`,
+    n('renovacion') && `🔄 Renovaciones: <b>${n('renovacion')}</b>`,
+    n('reparada') && `🛠️ Cuentas reparadas solas: <b>${n('reparada')}</b>`,
+    n('demo') && `🎁 Demos: <b>${n('demo')}</b>`,
+    reqs.length && `📝 Peticiones nuevas: <b>${reqs.length}</b>`,
+  ].filter(Boolean);
+  const todo = [
+    ...claims.slice(0, 5).map((l) => `• ${hEsc(l.client || '?')} dice que ya ha pagado: compruébalo`),
+    ...(reqs.filter((r) => r.status === 'pending').length ? [`• ${plural(reqs.filter((r) => r.status === 'pending').length, 'petición', 'peticiones')} por mirar`] : []),
+  ];
+  return `🌙 <b>Resumen de la noche</b> (${hh(w.close)} – ${hh(w.open)})\n\n` + (rows.length ? rows.join('\n') : 'Noche tranquila 😴 No ha pasado nada.') + (todo.length ? `\n\n👀 <b>Te espera:</b>\n${todo.join('\n')}` : '') + '\n\n☀️ ¡Buenos días y buena jornada!';
+}
+async function nightTick() {
+  if (LIC_CLIENT || db.settings.nightReport === false || !db.settings.notices.telegram.token) return;
+  const w = nightWindow(), now = new Date(), t = today();
+  if (now.getHours() < w.open || now.getHours() >= w.open + 2 || db.settings.nightSent === t) return;
+  db.settings.nightSent = t; saveDb();
+  const text = nightReport();
+  for (const u of db.users) if (u.role === 'super' && !u.disabled && u.tgChat) for (const chat of userChats(u)) await tg('sendMessage', { chat_id: chat, text, parse_mode: 'HTML', disable_web_page_preview: true }).catch((e) => console.error('Resumen de la noche:', e.message));
+}
 function bizHours() { const m = /^(\d{1,2})-(\d{1,2})$/.exec(bizCfg().hours || ''); if (!m) return null; const h = new Date().getHours(), from = +m[1], to = +m[2]; return { out: h < from || h >= to, open: `${String(from).padStart(2, '0')}:00`, close: `${String(to).padStart(2, '0')}:00`, when: h < from ? 'hoy' : 'mañana' }; }
 /** v367: horario de atención en el bot (el bot sigue funcionando; de noche avisamos de que contestamos al abrir) */
 const hoursLine = () => { const r = bizHours(); return r ? `🕙 Atención personal: de <b>${r.open}</b> a <b>${r.close}</b>` : ''; };
@@ -14652,7 +14743,7 @@ server.listen(PORT, HOST, () => {
   console.log('  Deja esta ventana abierta. Para parar el panel, cierrala.');
   console.log('');
   const live = () => !licLocked(); // en pausa el panel no toca nada de Emby: las cuentas se quedan como estaban
-  setTimeout(() => { if (live()) jfMarginOnce().catch((e) => console.error('Margen Jellyfin:', e.message)); }, 60000);
+  setTimeout(() => { if (live()) jfMarginOnce().catch((e) => console.error('Margen Jellyfin:', e.message)).then(() => jfNoLockOnce()).catch((e) => console.error('Bloqueo Jellyfin:', e.message)); }, 60000);
   const guardLoop = () => { (live() ? libGuard() : Promise.resolve()).catch((e) => console.error('Guardián de bibliotecas:', e.message)).finally(() => setTimeout(guardLoop, Number(process.env.GUARD_MS) || 15 * 60000)); };
   setTimeout(guardLoop, Number(process.env.GUARD_FIRST_MS) || 3 * 60000);
   if (live()) runLifecycle();
@@ -14685,5 +14776,6 @@ server.listen(PORT, HOST, () => {
   setTimeout(() => { if (live()) tgSetCommands(); }, 20000); // v368: al arrancar, nombre, descripción e info del bot al día
   setInterval(() => { if (live()) reqAutoTick().catch((e) => console.error('Peticiones (solas):', e.message)); }, Number(process.env.REQ_MS) || 30 * 60000); // v357
   setInterval(() => { if (live()) sleepyTick().catch((e) => console.error('Ayuda a los que no ven:', e.message)); }, Number(process.env.SLEEPY_MS) || 30 * 60000); // v357
+  setInterval(() => { if (live()) nightTick().catch((e) => console.error('Resumen de la noche:', e.message)); }, Number(process.env.NIGHT_MS) || 5 * 60000); // v412
   setInterval(() => { if (live()) epAlertTick().catch((e) => console.error('Capítulos nuevos:', e.message)); }, Number(process.env.EP_MS) || 15 * 60000); // v291 // mensajes que llegan al bot de Telegram
 });
