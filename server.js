@@ -1297,6 +1297,7 @@ async function lifecycle() {
     }
     try {
       if (c.demo && c.status === 'active' && now >= Date.parse(c.expiresAt)) {
+        await sdMark(c).catch(() => {}); // v435: ¿entró? ¿vio algo? (para «El camino de tus demos»)
         await removeAccess(c, true);
         c.status = 'trash'; c.trashedAt = t; c.trashReason = 'Demo terminada'; c.demoEndAt = new Date().toISOString(); delete c.off; delete c.offBy;
         addFollowup(c);
@@ -3846,8 +3847,87 @@ async function demoFollowTg(c, k) {
   const kb = [...(pay ? [[{ text: k === 'f1' ? '🚀 Quiero volver' : '🚀 Volver hoy', url: cpLink(c) }]] : []), [{ text: '🙋 Prefiero que me escribas', callback_data: 'wb:' + c.id }]];
   return { chat_id: c.tgChat, text: L.join('\n'), parse_mode: 'HTML', disable_web_page_preview: true, reply_markup: { inline_keyboard: kb } };
 }
+/* v435: ¿por qué no se quedó? (un toque al terminar la demo) y el camino de las demos automáticas */
+const DEMO_WHY = [['entrar', '📺 No pude entrar'], ['tiempo', '⏳ No me dio tiempo'], ['precio', '💶 Me parece caro'], ['contenido', '🔍 No vi lo que buscaba'], ['cortes', '🐢 Iba lento o con cortes'], ['pienso', '🤔 Me lo estoy pensando'], ['otro', '🤷 Otro motivo']];
+const dwOn = () => tkOn() && dfOn() && ((db.settings.grow || {}).demoFollow || {}).why !== false;
+const sdUsedOf = (cid) => Object.values(db.selfDemoUsed || {}).find((u) => u && u.clientId === cid);
+async function sdMark(c) {
+  let inn = !!(c.loginAt || c.seenAt);
+  const s = db.servers.find((x) => x.id === c.serverId);
+  if (!inn && s && c.embyId && kindOf(s) !== 'plex') { try { const u = await emby(s, 'GET', `/Users/${c.embyId}`); inn = !!(validDate(u && u.LastActivityDate) || validDate(u && u.LastLoginDate)); } catch { /* sin datos */ } }
+  const w = demoWatch(c); if (w.mins > 0) inn = true;
+  c.sdIn = inn; c.sdSaw = w.mins > 0;
+  const u = sdUsedOf(c.id); if (u) { u.in = inn; u.saw = w.mins > 0; u.mins = w.mins; }
+}
+function dwKb(id) {
+  const b = (k) => { const r = DEMO_WHY.find((x) => x[0] === k); return { text: r[1], callback_data: `dw:${k}:${id}` }; };
+  return { inline_keyboard: [[b('entrar'), b('tiempo')], [b('precio'), b('contenido')], [b('cortes'), b('pienso')], [b('otro')]] };
+}
+function dwAsk(c) {
+  const first = String(c.panelName || '').split(/\s+/)[0], nm = first && first !== 'Cliente' ? ', ' + hEsc(first) : '';
+  return { chat_id: c.tgChat, parse_mode: 'HTML', text: [`👋 ¡Hola${nm}! Tu prueba en ${hEsc(botName())} ya terminó.`, '', 'Nos encantaría saber una cosita, <b>es solo un toque</b> 😊', '', '<b>¿Qué te faltó para quedarte?</b>'].join('\n'), reply_markup: dwKb(c.id) };
+}
+async function dwAnswer(chat, data, mid) {
+  const [, k, idRaw] = data.split(':'), r = DEMO_WHY.find((x) => x[0] === k);
+  const c = db.clients.find((x) => x.id === Number(idRaw));
+  if (!r || !c || String(c.tgChat) !== String(chat)) return;
+  const r0 = c.dWhy ? DEMO_WHY.find((x) => x[0] === c.dWhy.k) || r : r;
+  if (mid) tg('editMessageReplyMarkup', { chat_id: chat, message_id: mid, reply_markup: { inline_keyboard: [[{ text: '✅ ' + r0[1], callback_data: 'nx' }]] } }).catch(() => {});
+  if (c.dWhy) return;
+  const nick = c.telegram || '';
+  await lock(async () => {
+    c.dWhy = { k, at: new Date().toISOString() };
+    const u = sdUsedOf(c.id); if (u) u.why = k;
+    db.demoWhy = [{ k, at: c.dWhy.at, cid: c.id, name: c.panelName || '', emby: c.embyName || '', tg: nick, auto: !!c.selfDemo, ownerId: c.ownerId }, ...(db.demoWhy || [])].slice(0, 500);
+    addLog('aviso', c, `Demo: no se quedó porque «${r[1]}»`, null); saveDb();
+  });
+  const ow = db.users.find((x) => x.id === c.ownerId), help = ['entrar', 'cortes', 'tiempo'].includes(k);
+  const txt = `${help ? '🆘' : '🤔'} La demo de ${c.panelName}${nick ? ' (' + nick + ')' : ''} no se quedó.\nMotivo: ${r[1]}${k === 'entrar' ? '\n\n👉 Escríbele y ayúdale a entrar: quería probarlo.' : k === 'tiempo' ? '\n\n👉 Si quieres, dale un ratito más.' : k === 'cortes' ? '\n\n👉 Escríbele: muchas veces es la app o un ajuste.' : ''}`;
+  const kb = c.tgUser ? { inline_keyboard: [[{ text: '💬 Escribirle', url: nick && nick.startsWith('@') ? 'https://t.me/' + nick.slice(1) : 'tg://user?id=' + c.tgUser }]] } : undefined;
+  for (const u of db.users.filter((x) => !x.disabled && (x.role === 'super' || (ow && x.id === ow.id)))) for (const ch of userChats(u)) tg('sendMessage', { chat_id: ch, text: txt, ...(kb ? { reply_markup: kb } : {}) }).catch(() => (kb ? tg('sendMessage', { chat_id: ch, text: txt }).catch(() => {}) : 0));
+  const pay = cpEligible(c) && cpScreens(c, cpCtx(c)).length && siteBase();
+  const buyB = pay ? [{ text: '🚀 Quedarme ahora', url: cpLink(c) }] : [{ text: '💶 Ver precios', callback_data: 'sd:pr' }];
+  const wbB = [{ text: '🙋 Que me escribáis', callback_data: 'wb:' + c.id }];
+  const A = {
+    entrar: ['¡Vaya, qué pena! 😥 Eso tiene <b>fácil arreglo</b>.', '', 'Ya hemos avisado al equipo y <b>te escribimos para ayudarte</b> a entrar paso a paso 💪', []],
+    tiempo: ['¡Entendido! ⏳ Se lo hemos dicho al equipo 😉', '', 'Si quieres seguir viéndolo ya, un toque y sigues con tu mismo usuario:', [buyB]],
+    precio: ['¡Gracias por decírnoslo! 💶', '', 'Mira nuestros planes: <b>cuanto más tiempo, más barato sale el mes</b> 😉', [buyB, ...(pay ? [[{ text: '💶 Ver precios', callback_data: 'sd:pr' }]] : [])]],
+    contenido: ['¡Gracias! 🔍 Añadimos <b>novedades cada día</b>.', '', 'Si buscabas algo concreto, díselo al equipo y lo miramos 😊', [wbB]],
+    cortes: ['¡Gracias por avisar! 🛠️ Muchas veces se arregla <b>cambiando de app o un ajuste</b>.', '', '¿Te ayudamos a dejarlo perfecto?', [wbB]],
+    pienso: ['¡Claro, sin prisa! 😊', '', `Tu usuario <b>${hEsc(c.embyName || '')}</b> se guarda unos días, con todo como lo dejaste. Cuando quieras, un toque y sigues:`, [buyB]],
+    otro: ['¡Gracias por decírnoslo! 🙏', '', 'Si un día te apetece volver, aquí estaremos 💛', []],
+  }[k];
+  const kb2 = A[3].length ? { inline_keyboard: A[3] } : undefined;
+  return tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: A.slice(0, 3).join('\n'), ...(kb2 ? { reply_markup: kb2 } : {}) }).catch(() => {});
+}
+function sdRoad(days = 30) {
+  const from = Date.now() - days * 86400000;
+  const paid = new Set((db.orders || []).filter((o) => o.status === 'paid' && o.wasDemo).map((o) => o.clientId));
+  const r = { asked: 0, inn: 0, saw: 0, bought: 0, live: 0 };
+  for (const u of Object.values(db.selfDemoUsed || {})) {
+    if (!u || !u.clientId || Date.parse(u.at || 0) < from) continue;
+    const c = db.clients.find((x) => x.id === u.clientId);
+    const live = !!(c && c.demo && c.status === 'active');
+    const bought = paid.has(u.clientId) || !!(c && !c.demo && c.status !== 'trash');
+    let saw = u.saw != null ? !!u.saw : demoWatch(c || { id: u.clientId }).mins > 0;
+    let inn = u.in != null ? !!u.in : !!(c && (c.sdIn || c.loginAt || c.seenAt));
+    if (bought) { saw = saw || bought; } if (saw) inn = true;
+    r.asked++; if (inn) r.inn++; if (saw) r.saw++; if (bought) r.bought++; if (live) r.live++;
+  }
+  const why = (db.demoWhy || []).filter((x) => Date.parse(x.at) >= from);
+  return { days, ...r, why: DEMO_WHY.map(([k, t]) => [t, why.filter((x) => x.k === k).length, k]), whyN: why.length,
+    whyList: why.slice(0, 12).map((x) => ({ name: x.name, emby: x.emby, tg: x.tg, at: x.at, auto: x.auto, why: (DEMO_WHY.find((y) => y[0] === x.k) || [])[1] || '' })) };
+}
 async function demoFollowSend() {
   if (!dfOn()) return; const f = db.settings.grow.demoFollow; let n = 0;
+  if (dwOn()) for (const c of db.clients) { // v435: pregunta del motivo, entre 1 y 20 horas después de terminar (solo 1 vez)
+    if (n >= 15) break;
+    if (!c.demo || c.status !== 'trash' || c.trashReason !== 'Demo terminada' || !c.tgChat || !c.demoEndAt || c.dWhy || (c.dfSent || []).includes('why')) continue;
+    const h = (Date.now() - Date.parse(c.demoEndAt)) / 3600000;
+    if (h < (Number(process.env.DW_AFTER_H) >= 0 && process.env.DW_AFTER_H ? Number(process.env.DW_AFTER_H) : 1) || h >= 20) continue;
+    try { await tg('sendMessage', dwAsk(c)); c.dfSent = [...(c.dfSent || []), 'why']; n++; addLog('aviso', c, 'Demo: le preguntamos por qué no se quedó', null); }
+    catch (e) { if (/blocked|chat not found|deactivated/i.test(e.message)) delete c.tgChat; else break; }
+  }
   for (const c of db.clients) {
     if (n >= 15) break;
     if (!c.demo || c.status !== 'trash' || c.trashReason !== 'Demo terminada' || !c.tgChat || !c.demoEndAt) continue;
@@ -6271,6 +6351,7 @@ async function botCallback(cq) {
     return tg('sendMessage', { chat_id: chat, text: on ? '▶️ Demo automática reanudada: el enlace vuelve a crear demos.' : '⏸️ Demo automática pausada: el enlace ya no crea demos hasta que la reanudes.', reply_markup: { inline_keyboard: [[on ? { text: '⏸️ Pausar otra vez', callback_data: 'sdx:off' } : { text: '▶️ Reanudar', callback_data: 'sdx:on' }]] } }).catch(() => {});
   }
   if (data === 'sd:pr') return sdPrices(chat);
+  if (data.startsWith('dw:')) return dwAnswer(chat, data, cq.message && cq.message.message_id); // v435
   if (data === 'by:go') return buyStart(chat, cq.from || {}); // v358
   if (data === 'rf:go') return refFree(chat, cq.from || {}); // v381: activar el regalo de invitación
   if (data === 'mc:list') return mcList(chat, cq.message && cq.message.message_id); // v376: mis cuentas
@@ -9337,6 +9418,7 @@ route('GET', '/api/self-demo', SUPER, () => {
   return { ...cf, passFixedEnc: undefined, passSet: !!cf.passFixedEnc, sel: cf.servers || [], bot, link: bot ? `https://t.me/${bot}?start=demo` : '', hasBot: !!db.settings.notices.telegram.token,
     servers: db.servers.filter((s) => !s.off && ['emby', 'jellyfin'].includes(kindOf(s))).map((s) => ({ id: s.id, name: s.name, kind: kindOf(s), free: srvMax(s) ? srvMax(s) - srvLoad(s) : null })),
     gifts: { n: mine.filter((c) => c.sdGift).length, bought: mine.filter((c) => c.sdGift && (paid.has(c.id) || (!c.demo && c.status === 'active'))).length },
+    road: tkOn() ? sdRoad(30) : null, // v435: el camino de tus demos
     funnel: sdFunnel(cf, mine), // v309: de dónde vienen tus clientes (%, y lo que te han pagado)
     devs: SD_DEV.map(([k, t]) => [t, mine.filter((c) => (c.sdDevs || []).includes(k)).length]), // v301: qué aparatos eligen
     chan: cf.chan === undefined ? CHAN_DEF : cf.chan || '', buyOn: cf.buyOn !== false, buyPerHour: Number(cf.buyPerHour) || 10, buyReady: !!buyAny(), buys: db.clients.filter((c) => c.selfBuy).length, buyPend: db.clients.filter((c) => c.buyPend).length, buyLink: bot ? `https://t.me/${bot}?start=comprar` : '', // v358
@@ -9489,7 +9571,7 @@ route('GET', '/api/grow', SUPER, () => {
 });
 route('PUT', '/api/grow', SUPER, ({ me, body }) => lock(async () => {
   const g = db.settings.grow, b = body || {};
-  if (b.demoFollow) { const w = b.demoFollow; g.demoFollow.on = !!w.on; g.demoFollow.d1 = w.d1 !== false; g.demoFollow.d3 = w.d3 !== false; } // v309
+  if (b.demoFollow) { const w = b.demoFollow; g.demoFollow.on = !!w.on; g.demoFollow.d1 = w.d1 !== false; g.demoFollow.d3 = w.d3 !== false; if ('why' in w) g.demoFollow.why = w.why !== false; } // v309
   if (b.bye) g.bye.on = !!b.bye.on;
   if (b.winback) { const w = b.winback; g.winback.on = !!w.on; g.winback.d7 = w.d7 !== false; g.winback.d30 = w.d30 !== false; if (typeof w.offer === 'string') g.winback.offer = w.offer.trim().slice(0, 300); }
   if (b.weekly) { const w = b.weekly; g.weekly.on = !!w.on; if ([0, 1, 2, 3, 4, 5, 6].includes(Number(w.day))) g.weekly.day = Number(w.day); if (Number(w.hour) >= 8 && Number(w.hour) <= 22) g.weekly.hour = Number(w.hour); }
@@ -9922,6 +10004,7 @@ function bizMsg(m, jobs, again) {
   if (m.from && m.from.is_bot) return;
   const text = String(m.text || m.caption || '').trim();
   if (x.wait && x.wait.k === 'note' && x.wait.exp > now && (text || m.photo)) { jobs.push(() => { bizSeq(m.chat.id, () => bizNote(m.chat.id, m.from, text || '📸 (ha mandado una foto)')); }); return; } // v341: los detalles que nos da
+  if (x.wait && x.wait.k === 'ren' && x.wait.exp > now && text) { jobs.push(() => { bizSeq(m.chat.id, () => bizRenTry(m.chat.id, m.from, text)); }); return; } // v436: nos dice su usuario para renovar
   if (x.wait && x.wait.k === 'link' && x.wait.exp > now && text) { jobs.push(() => { bizSeq(m.chat.id, () => bizLinkTry(m.chat.id, m.from, text)); }); return; } // v330: nos da su usuario y contraseña
   if (tkBizOn() && text && !text.startsWith('/') && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000)) { // v404: el bot listo, también aquí
     const tb = tkBizClients(m.chat.id, m.from);
@@ -9943,6 +10026,10 @@ function bizMsg(m, jobs, again) {
     x.fixAt = now; x.menuAt = now; botStat('bizfix'); jobs.push(() => { bizSeq(m.chat.id, () => bizFix(m.chat.id, m.from)); }); return; // v331
   }
   const force = /^\/?(men[uú]|start|info|ayuda|hola)\b/i.test(text) && text.length < 25;
+  if (text && bizRenText(text) && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000) && (!x.renAt || now - x.renAt > 20000)) { // v436
+    x.renAt = now; botStat('bizren'); const c0 = bizClient(m.chat.id);
+    jobs.push(() => { bizSeq(m.chat.id, () => (c0 ? bizTri(m.chat.id, { from: m.from }, 'bz:t:pay:ren') : bizRenAsk(m.chat.id, m.from))); }); return;
+  }
   if (!force) {
     if (x.muteUntil && x.muteUntil > now) return;
     if (x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000) return;
@@ -9960,7 +10047,46 @@ function bizMsg(m, jobs, again) {
 const bizLeft = (c) => (c.demo || !c.expires ? Math.ceil((Date.parse(c.expiresAt) - Date.now()) / 86400000) : diffDays(c.expires, today()));
 const bizOkAcc = (c) => c.status === 'active' && !c.off && (c.demo || !c.expires ? bizLeft(c) > 0 : bizLeft(c) >= 0);
 const bizEnd = (c) => new Date(c.demo || !c.expires ? c.expiresAt : c.expires + 'T12:00:00');
-const bizClient = (chat) => { const mine = db.clients.filter((c) => c.tgChat != null && String(c.tgChat) === String(chat) && c.status !== 'trash'); return mine.length ? bestAcc(mine) : null; };
+const bizClient = (chat) => { const mine = db.clients.filter((c) => c.tgChat != null && String(c.tgChat) === String(chat) && c.status !== 'trash'); if (mine.length) return bestAcc(mine); const x = bizSt()[String(chat)]; if (x && x.acc && Date.now() - (x.accAt || 0) < 30 * 86400000) { const c = db.clients.find((y) => y.id === x.acc && !y.demo); if (c) return c; } return null; };
+/* v436: quiere renovar y no sabemos qué cuenta es: se la preguntamos y le damos el enlace, sin que tengas que intervenir */
+const BIZ_REN = /\b(renov\w*|me toca (pagar|renovar)|(se me )?(ha )?caducad\w*|caduca\w*|me vence|pagar (la|mi) cuenta|quiero (seguir|pagar|continuar)|ampliar (la|mi) cuenta|otro mes)\b/;
+const bizRenText = (t) => { const n = tkNorm(t); return n.length < 140 && BIZ_REN.test(n) && !/\bno (voy a |quiero |pienso )?(renov|segui|pagar)/.test(n); };
+function bizFindAcc(text) {
+  const n = String(text || '').trim().toLowerCase().replace(/^@/, '').replace(/[\s"'«»]+/g, ' ');
+  const words = n.split(' ').filter((w) => w.length >= 3);
+  const hits = db.clients.filter((c) => !c.demo && [c.embyName, c.email].filter(Boolean).some((v) => { const k = String(v).toLowerCase(); return k === n || words.includes(k); }));
+  if (!hits.length) return null;
+  return hits.filter((c) => c.status !== 'trash').length ? bestAcc(hits.filter((c) => c.status !== 'trash')) : hits.sort((a, b) => String(b.expires || '').localeCompare(String(a.expires || '')))[0];
+}
+async function bizRenAsk(chat, from) {
+  const x = bizSt()[String(chat)] || (bizSt()[String(chat)] = {}); x.wait = { k: 'ren', exp: Date.now() + 30 * 60000, tries: 0 }; x.menuAt = Date.now(); saveDb();
+  const first = hEsc(String((from && from.first_name) || '').split(/\s+/)[0]);
+  return bizSend(chat, [`🔄 <b>¡Claro${first ? ', ' + first : ''}! Te ayudo a renovar ahora mismo</b> 😊`, '', 'Para encontrar tu cuenta, escríbeme tu <b>usuario</b> de la app <i>(el que pones para entrar a ver las pelis)</i> o tu <b>email</b> 👇'].join('\n'), { inline_keyboard: [[{ text: '🤔 No me acuerdo', callback_data: 'bz:rnx' }]] });
+}
+async function bizRenTry(chat, from, text) {
+  const x = bizSt()[String(chat)] || {}, w = x.wait; if (!w) return;
+  const c = bizFindAcc(text);
+  if (!c) {
+    w.tries = (w.tries || 0) + 1; saveDb();
+    if (w.tries >= 2) { delete x.wait; x.tri = { t: 'pay', a: 'ren', b: '', extra: `No encontré su cuenta (escribió: «${String(text).slice(0, 60)}»)`, at: new Date().toISOString() }; saveDb(); return bizHandoff(chat, from, '🔄 quiere renovar'); }
+    return bizSend(chat, `😅 <b>Vaya, no encuentro esa cuenta.</b> Revisa cómo está escrito y mándamelo otra vez, sin prisa 🙂
+
+<i>Es el usuario que pones en la app para entrar, o tu email.</i>`, { inline_keyboard: [[{ text: '🤔 No me acuerdo', callback_data: 'bz:rnx' }]] });
+  }
+  delete x.wait; x.acc = c.id; x.accAt = Date.now(); saveDb();
+  const end = bizEnd(c), left = c.status === 'trash' ? -1 : bizLeft(c), dd = `${String(end.getDate()).padStart(2, '0')}/${String(end.getMonth() + 1).padStart(2, '0')}`;
+  const st = c.status === 'trash' || left < 0 ? `❌ caducó el <b>${dd}</b>` : left === 0 ? '⏰ caduca <b>hoy</b>' : `📅 caduca el <b>${dd}</b> (${left === 1 ? 'mañana' : 'en ' + left + ' días'})`;
+  const pay = cpEligible(c) && cpScreens(c, cpCtx(c)).length && siteBase();
+  addLog('aviso', c, 'Ha pedido renovar desde tu chat privado de Telegram', null);
+  if (!pay) {
+    x.tri = { t: 'pay', a: 'ren', b: '', extra: `Cuenta ${c.embyName} · ${c.status === 'trash' || left < 0 ? 'caducada' : 'caduca el ' + dd} · ${c.screens || 1} pantalla${(c.screens || 1) > 1 ? 's' : ''}`, at: new Date().toISOString() }; x.muteUntil = Date.now() + 12 * 3600000; saveDb();
+    await bizSend(chat, [`✅ <b>¡Te encontré!</b> Tu cuenta <code>${hEsc(c.embyName)}</code> ${st}.`, '', `🙌 Ya se lo he pasado al equipo con todos tus datos: <b>te escribimos enseguida con cómo pagar</b> y la dejamos lista 💙`].join('\n'), undefined, null, { effect: '5046509860389126442' });
+    return bizTell(chat, from, '🔄 quiere renovar');
+  }
+  const bot = db.settings.notices.telegram.bot;
+  return bizSend(chat, [`✅ <b>¡Te encontré!</b> Tu cuenta <code>${hEsc(c.embyName)}</code> ${st}.`, '', '🔄 <b>Renovar es muy fácil:</b>', '1️⃣ Toca <b>«Renovar mi cuenta»</b>', '2️⃣ Elige pantallas y tiempo', '3️⃣ Pagas y <b>se activa al momento</b> ✅', '', '<i>Sigues con el mismo usuario y todo como lo dejaste 🍿</i>'].join('\n'),
+    { inline_keyboard: [[{ text: '🔄 Renovar mi cuenta', url: cpLink(c) }], ...(bot && c.tgChat == null ? [[{ text: '🔔 Que me aviséis antes de que caduque', callback_data: 'bz:link' }]] : []), [{ text: '💬 Prefiero que me ayuden', callback_data: 'bz:tn' }]] }, null, { effect: '5046509860389126442' });
+}
 /** v328: como una persona: «escribiendo…» un momento (según lo largo del texto) y un mensaje nuevo en la conversación */
 const bizWait = (ms) => new Promise((r) => setTimeout(r, ms));
 /** v331: en cada chat, las respuestas salen en orden (una detrás de otra, como una persona) */
@@ -10138,6 +10264,7 @@ function bizTriParts(x) { const t = x && x.tri; if (!t || !BIZ_TRI[t.t]) return 
 /** te avisa con todo lo que sabemos (una sola vez por petición) */
 function bizTell(chat, from, why, note) {
   const x = bizSt()[String(chat)] || (bizSt()[String(chat)] = {}), w = bizTriWho(chat, from), parts = bizTriParts(x);
+  if (!w.c && x.tri && x.tri.t === 'pay') w.acc = '❓ Dice que es cliente, pero no sé cuál es su cuenta'; // v436
   x.told = new Date().toISOString(); saveDb();
   const txt = [`📋 <b>${hEsc(w.name)}${hEsc(w.user)} te necesita</b>${why ? ' · ' + why : ''}`, '', ...(parts.length ? parts.map((p) => '• ' + hEsc(p)) : ['• Quiere hablar contigo']), ...(note ? ['', `📝 <i>${hEsc(String(note).slice(0, 600))}</i>`] : []), '', w.acc].join('\n');
   return tg('sendMessage', { chat_id: bizCn(chat).chat, parse_mode: 'HTML', text: txt, ...(w.f.username ? { reply_markup: { inline_keyboard: [[{ text: '💬 Abrir su chat', url: `https://t.me/${w.f.username}` }]] } } : {}) }).catch(() => {});
@@ -10177,6 +10304,8 @@ async function bizTri(chat, cq, data) {
     return bizSend(chat, [`🧾 <b>Tu plan</b>`, '', `📺 ${a} pantalla${a > 1 ? 's' : ''} · 📅 ${mm}`, v ? `💶 <b>${String(v).replace('.', ',')} €</b>` : '', '', '¿Cómo seguimos? 👇'].filter((l, i) => l || i !== 3).join('\n'), { inline_keyboard: [...(demo ? [demo] : []), help('💳 ¡Lo quiero! Que me escriban'), [{ text: '💶 Ver todos los precios', callback_data: 'bz:pr' }]] });
   }
   if (t === 'pay') {
+    if (a === 'ren' && !c) return bizRenAsk(chat, cq && cq.from); // v436: no sabemos su cuenta: se la preguntamos
+    if (a === 'ren' && !pay) { x.muteUntil = Date.now() + 12 * 3600000; x.tri.extra = `Cuenta ${c.embyName} · ${bizOkAcc(c) ? 'caduca el ' + bizEnd(c).toLocaleDateString('es-ES') : 'caducada'}`; saveDb(); await bizSend(chat, `✅ Tu cuenta <code>${hEsc(c.embyName)}</code>: ya se lo he pasado al equipo con todos tus datos.\n\n🙌 <b>Te escribimos enseguida con cómo pagar</b> y la dejamos lista 💙`); return bizTell(chat, cq && cq.from, '🔄 quiere renovar'); }
     if (a === 'ren' && pay) return bizSend(chat, `🔄 <b>Renovar es muy fácil:</b> toca el botón, eliges pantallas y tiempo, pagas y <b>se activa al momento</b> ✅`, { inline_keyboard: [[{ text: '🔄 Renovar mi cuenta', url: cpLink(c) }], help('💬 Prefiero que me ayuden')] });
     if (a === 'scr' && pay) return bizSend(chat, `📺 <b>Cambiar de pantallas:</b> al renovar eliges las pantallas que quieras y se cambian al momento.`, { inline_keyboard: [[{ text: '🔄 Renovar con otras pantallas', url: cpLink(c) }], help('💬 Prefiero que me ayuden')] });
     x.wait = { k: 'note', exp: Date.now() + 60 * 60000 }; x.muteUntil = Date.now() + 12 * 3600000; x.needTell = true; saveDb();
@@ -10242,6 +10371,7 @@ async function bizCallback(cq) {
     const name = [cq.from && cq.from.first_name, cq.from && cq.from.last_name].filter(Boolean).join(' ') || 'Alguien', user = cq.from && cq.from.username ? ' (@' + cq.from.username + ')' : '';
     return tg('sendMessage', { chat_id: bizCn(chat).chat, parse_mode: 'HTML', text: `💼 <b>${hEsc(name)}${hEsc(user)}</b> quiere ser <b>revendedor</b>.\n\nHa leído la información y espera que le escribas en tu chat privado.`, ...(cq.from && cq.from.username ? { reply_markup: { inline_keyboard: [[{ text: '💬 Abrir su chat', url: `https://t.me/${cq.from.username}` }]] } } : {}) }).catch(() => {});
   }
+  if (data === 'bz:rnx') { const x = bizSt()[String(chat)] || (bizSt()[String(chat)] = {}); delete x.wait; x.tri = { t: 'pay', a: 'ren', b: '', extra: 'No se acuerda de su usuario', at: new Date().toISOString() }; saveDb(); return bizHandoff(chat, cq.from, '🔄 quiere renovar'); } // v436
   if (data === 'bz:ok') return bizSend(chat, '🎉 <b>¡Qué bien, me alegro mucho!</b> Que lo disfrutes 🍿\n\nSi alguna vez vuelve a fallar, escríbeme y lo miramos juntos. ¡Aquí estamos! 💙', undefined, null, { effect: '5107584321108051014' });
   if (data === 'bz:link') { // v330: pedir su bot personal (antes comprobamos que es él con su usuario y contraseña)
     const x = bizSt()[String(chat)] || (bizSt()[String(chat)] = {});
@@ -10791,7 +10921,7 @@ function addFollowup(c) {
 const fuVisible = (me) => { const vis = visibleOwners(me); return db.followups.filter((f) => !vis || vis.has(f.ownerId)); };
 route('GET', '/api/followups', '*', ({ me }) => ({
   list: fuVisible(me).map(({ tgChat, ...f }) => { const c = db.clients.find((x) => x.id === f.clientId); const link = c && cpEligible(c) && cpScreens(c, cpCtx(c)).length && siteBase() ? cpLink(c) : '';
-    return { ...f, tgLinked: !!tgChat, text: fillText(tplFor(f.ownerId, 'followup'), { panelName: f.name, embyName: f.emby, serverId: f.serverId, expires: today(), screens: 0, quality: null }) + (link ? `\n\n🚀 Actívala tú mismo en 1 minuto (eliges pantallas y tiempo y pagas online):\n${link}` : '') }; }),
+    return { ...f, tgLinked: !!tgChat, why: c && c.dWhy ? ((DEMO_WHY.find((y) => y[0] === c.dWhy.k) || [])[1] || '') : '', text: fillText(tplFor(f.ownerId, 'followup'), { panelName: f.name, embyName: f.emby, serverId: f.serverId, expires: today(), screens: 0, quality: null }) + (link ? `\n\n🚀 Actívala tú mismo en 1 minuto (eliges pantallas y tiempo y pagas online):\n${link}` : '') }; }),
 }));
 route('POST', '/api/followups/:id', '*', ({ me, params, body }) => lock(async () => {
   const f = fuVisible(me).find((x) => x.id === params.id);
@@ -10825,8 +10955,9 @@ route('POST', '/api/followups/:id/delete', '*', ({ me, params }) => lock(async (
 }));
 route('POST', '/api/followups-delete', '*', ({ me, body }) => lock(async () => {
   const which = body.tab === 'done' ? (f) => f.status !== 'pending' : (f) => f.status === 'pending';
+  const ids = Array.isArray(body.ids) ? new Set(body.ids.map(String)) : null; // con búsqueda: solo las que se ven
   let n = 0, failed = 0;
-  for (const f of fuVisible(me).filter(which)) { try { await fuDelete(me, f); n++; } catch { failed++; } }
+  for (const f of fuVisible(me).filter((f) => which(f) && (!ids || ids.has(String(f.id))))) { try { await fuDelete(me, f); n++; } catch { failed++; } }
   saveDb();
   return { ok: true, n, failed };
 }));

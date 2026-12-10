@@ -2450,6 +2450,20 @@ body{--pc:var(--brand,#3fa9f5)} body.jf{--pc:#a46bff} body.px{--pc:#e5a00d}
 .fu-minis{display:flex;flex-wrap:wrap;gap:4px 14px;padding-top:10px;border-top:1px solid var(--line)}
 .fu-mini{display:inline-flex;align-items:center;gap:5px;border:0;background:none;padding:2px 0;color:var(--muted);font:inherit;font-size:13px;cursor:pointer}.fu-mini:hover{color:var(--text)}.fu-mini.bad{color:color-mix(in srgb,var(--danger,#ef4444) 80%,var(--muted))}.fu-mini .ic{width:15px;height:15px}
 .fu-bottom{display:flex;justify-content:center;margin:16px 0 0}
+.fu-why{margin:-2px 0 10px;font-size:13px;padding:6px 10px;border-radius:10px;background:rgba(234,179,8,.1);color:#fde68a;display:inline-block}
+.rd{display:grid;gap:4px}.rd-t{display:flex;justify-content:space-between;align-items:baseline;font-size:14px}.rd-t b{font-size:16px}.rd-t em{font-style:normal;font-size:12px;color:var(--muted);margin-left:6px;font-weight:600}
+.rd-b{height:10px;border-radius:99px;background:rgba(148,163,184,.12);overflow:hidden;margin:4px 0 2px}.rd-b i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#8b5cf6,#22c55e);transform-origin:left;animation:rdGrow .8s cubic-bezier(.2,.8,.2,1) both;animation-delay:var(--d)}
+@keyframes rdGrow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+.rd-lost{font-size:12px;color:#f87171;margin:2px 0 6px 4px}
+.rd-tip{margin:12px 0 0;padding:10px 12px;border-radius:12px;background:rgba(139,92,246,.1);border:1px solid rgba(139,92,246,.25);font-size:13.5px;line-height:1.45}.rd-tip span{color:var(--muted)}
+.rd-why{display:grid;gap:7px}.rd-why>div{display:grid;grid-template-columns:minmax(0,1.3fr) 1fr 26px;align-items:center;gap:8px;font-size:13px}.rd-why i{height:8px;border-radius:99px;background:rgba(148,163,184,.12);overflow:hidden}.rd-why u{display:block;height:100%;background:#facc15;border-radius:99px}.rd-why b{text-align:right}
+.rd-last{list-style:none;margin:12px 0 0;padding:0}.rd-last li{display:flex;justify-content:space-between;gap:8px;padding:7px 0;border-top:1px dashed var(--line,#1f2937);font-size:13px}.rd-last li div{display:grid}.rd-last small{color:var(--muted);font-size:11.5px}.rd-last li>span{text-align:right;white-space:nowrap}
+@media (prefers-reduced-motion:reduce){.rd-b i{animation:none}}
+.fu-topdel{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 12px;padding:8px 8px 8px 14px;border:1px solid var(--line,rgba(255,255,255,.08));border-radius:14px;background:rgba(239,68,68,.05)}
+.fu-topdel span{font-size:13px;color:var(--muted,#94a3b8)}
+.fu-delbig{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:11px;border:1px solid rgba(239,68,68,.35);background:rgba(239,68,68,.12);color:#f87171;font-weight:700;font-size:14px;cursor:pointer;white-space:nowrap}
+.fu-delbig:hover{background:rgba(239,68,68,.2)}
+.fu-delbig svg{width:16px;height:16px}
 @media (max-width:560px){.fulist2{grid-template-columns:1fr}.fu-go{flex:1}}
 .ska{text-align:center;padding:6px 4px 2px}.ska h2{margin:6px 0 4px;font-size:24px}
 .ska-ok{width:84px;height:84px;margin:4px auto 6px;animation:skaPop .5s cubic-bezier(.2,1.6,.4,1) both}.ska-ok svg{width:100%;height:100%;fill:none;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
@@ -5891,7 +5905,7 @@ Mientras tanto, toca lo que necesites 👇</pre><div class="gr-prev-b">🔄 Reno
       ${save('winback')}`)}
     ${card('demoFollow', 'c2', '🎬', 'Segunda oportunidad para las demos', '<span class="aud c">👥 Le llega a quien probó y no compró</span> Al día siguiente de terminar su prueba y a los 3 días, el bot le escribe con lo nuevo que ha llegado y el botón para quedarse.', df.on, `${noBot}
       ${sw('on', df.on, 'Escribir a las demos que no han comprado')}
-      <div class="gr-chips"><span>Cuándo:</span><label class="gr-chip"><input type="checkbox" name="d1"${df.d1 !== false ? ' checked' : ''}><span>Al día siguiente</span></label><label class="gr-chip"><input type="checkbox" name="d3"${df.d3 !== false ? ' checked' : ''}><span>A los 3 días</span></label></div>
+      <div class="gr-chips"><span>Cuándo:</span><label class="gr-chip"><input type="checkbox" name="d1"${df.d1 !== false ? ' checked' : ''}><span>Al día siguiente</span></label><label class="gr-chip"><input type="checkbox" name="d3"${df.d3 !== false ? ' checked' : ''}><span>A los 3 días</span></label>${MAIN_PANEL ? `<label class="gr-chip"><input type="checkbox" name="why"${df.why !== false ? ' checked' : ''}><span>❓ Preguntar por qué no se quedó</span></label>` : ''}</div>
       <div class="gr-prev"><small>Así le llega (al día siguiente):</small><pre>🍿 Laura, ¿te quedaste con ganas?
 
 Ayer terminó tu prueba en ${esc(BRAND.name)}. Tu usuario sigue guardado, con todo como lo dejaste.
@@ -6099,6 +6113,7 @@ function vAutoDemo() {
       <div class="gr-card iv-c"><div class="gr-h"><span class="gr-i">🔗</span><div><h3>Tus enlaces para compartir</h3><p>Uno para cada sitio: ves qué trae cada uno y, si en uno abusan, apagas solo ese.</p></div></div>
         <div class="gr-b"><ul class="sd-lns">${links}</ul>
           <div class="sd-add"><input id="sdNew" maxlength="40" placeholder="Nuevo enlace: Instagram, WhatsApp…"><button type="button" class="btn sm primary" data-act="sd-ln-add">＋ Añadir</button></div></div></div>
+      ${sdRoadCard(r.road)}
       <div class="gr-card iv-c"><div class="gr-h"><span class="gr-i">📊</span><div><h3>Cómo va</h3><p><b>${r.today}</b> hoy · <b>${r.total}</b> en total · <b>${r.live}</b> probando ahora · <b>${r.bought}</b> ya son clientes${r.total ? ` (${Math.round(r.bought / r.total * 100)} %)` : ''}</p></div></div>
         <div class="gr-b">${(r.funnel || []).length ? `<h4 class="iv-h" style="margin-top:0">📈 De dónde vienen tus clientes</h4><div class="sd-fun">${r.funnel.map((x) => { const top = Math.max(1, ...r.funnel.map((y) => y.n)); return `<div class="sd-fr"><div class="sd-ft"><b>${esc(x.name)}</b><span>${plural(x.n, 'prueba', 'pruebas')} → <b>${plural(x.bought, 'cliente', 'clientes')}</b> <em class="${x.pct >= 20 ? 'ok' : x.pct ? 'mid' : ''}">${x.pct} %</em>${x.money ? ` · <b class="mny">${eur(x.money)}</b>` : ''}</span></div><div class="sd-fb"><i style="width:${Math.round(x.n / top * 100)}%"></i><i class="b" style="width:${Math.round(x.bought / top * 100)}%"></i></div></div>`; }).join('')}<p class="muted small" style="margin:6px 0 0">Barra clara: pruebas · barra verde: los que se han hecho clientes · € = todo lo que te han pagado desde entonces.</p></div><h4 class="iv-h" style="margin-top:14px">🕒 Últimas pruebas</h4>` : ''}<ul class="bw-l">${last}</ul>${(r.devs || []).some((x) => x[1]) ? `<h4 class="iv-h" style="margin-top:12px">📺 Qué aparatos eligen</h4><div class="sd-devs">${r.devs.filter((x) => x[1]).sort((a, b) => b[1] - a[1]).map((x) => `<span class="chip">${esc(x[0])} · <b>${x[1]}</b></span>`).join(' ')}</div>` : ''}</div></div>
     </div></div>
@@ -8724,6 +8739,9 @@ document.addEventListener('submit', async (e) => {
 /* ---------- Novedades: lo que ha ido cambiando en el panel (lo más nuevo arriba) ---------- */
 let MAIN_PANEL = true; /* v404: false en los paneles alquilados */
 const NEWS = [
+  { v: 436, d: '2026-12-10', items: [], own: ['🔄 Asistente de tu chat privado: si alguien escribe «me toca renovar» (o pulsa «Renovar mi cuenta») y no sabemos qué cuenta es, el bot le pide su usuario o email, le encuentra la cuenta y le da el botón para renovar al momento. Ya no te toca intervenir', '🙋 Si no se acuerda del usuario, o tu cuenta no tiene pago online, te lo pasa con todos los datos (cuenta, cuándo caduca y pantallas)'] },
+  { v: 435, d: '2026-12-10', items: [], own: ['❓ Cuando una demo termina sin comprar, el bot le pregunta con un toque qué le faltó: no pude entrar, no me dio tiempo, caro, no vi lo que buscaba, cortes, me lo pienso… Te avisa al momento (con botón para escribirle) y le responde con la ayuda o el botón para quedarse', '🧭 En Demo automática, nueva tarjeta «El camino de tus demos»: cuántos pidieron la prueba, cuántos entraron, cuántos vieron algo y cuántos compraron, dónde se pierden más y los motivos que te dan', '🎬 En Seguimiento de demos ves también el motivo de cada uno'] },
+  { v: 434, d: '2026-12-09', items: ['🗑️ Seguimiento de demos: botón «Borrar todas» arriba del todo, para quitar todas las demos de la lista de una vez sin ir una a una. Si buscas algo, borra solo las que salen en la búsqueda. Las que compraron no se tocan'] },
   { v: 433, d: '2026-12-07', items: ['📋 Cada mañana, con el resumen de las 9:00, te llega la lista de <b>tus clientes</b>: ⛔ ya caducados (última semana), 🔴 caducan hoy y 🟠 caducan en 3 días, con su <b>@Telegram</b> y un botón para <b>escribirles con un toque</b>.'] },
   { v: 432, d: '2026-12-07', items: [], own: ['💬 El bot habla aún más como una persona: entre pregunta y pregunta dice cosas cortas y distintas cada vez («¡Apuntado! ✍️», «Perfecto 👌», «Vale, anotado 📝»…).', '📌 Cada fallo y cada petición tiene su <b>número</b> (por ejemplo #2C77A): el cliente lo recibe y tú lo ves en el aviso, para hablar siempre del mismo.'] },
   { v: 431, d: '2026-12-07', items: [], own: ['↩️ Botón <b>«Atrás»</b> en la ficha del fallo y en las peticiones: si el cliente se equivoca, corrige solo ese paso.', '🧠 El bot <b>recuerda lo de siempre</b>: su servidor («Plex Salón, como siempre», con botón para cambiarlo) y su idioma («¿En Castellano, como siempre?»).', '⏳ Al recibir una petición o un fallo, el bot le dice al cliente que normalmente está en <b>2-3 días</b>.'] },
@@ -9167,6 +9185,22 @@ function dQuickMsg(c, title, text, tgUrl) {
     onSubmit: async (fd) => { await copyText(fd.get('msg'), dlgForm.elements.msg); return 'Mensaje copiado: pégalo en el chat'; } });
 }
 
+/* v435: el camino de tus demos (pidieron → entraron → vieron algo → compraron) y por qué no se quedaron */
+function sdRoadCard(R) {
+  if (!R) return '';
+  const st = [['🙋', 'Pidieron la prueba', R.asked], ['🔑', 'Entraron', R.inn], ['🍿', 'Vieron algo', R.saw], ['💶', 'Compraron', R.bought]];
+  const pc = (n) => (R.asked ? Math.round((n / R.asked) * 100) : 0);
+  const steps = st.map(([e, t, n], i) => `<div class="rd-s"><div class="rd-t"><span>${e} ${t}</span><b>${n}<em>${pc(n)} %</em></b></div><div class="rd-b"><i style="width:${Math.max(pc(n), n ? 3 : 0)}%;--d:${i * 0.12}s"></i></div>${i < 3 && st[i][2] - st[i + 1][2] > 0 ? `<div class="rd-lost">↓ ${st[i][2] - st[i + 1][2]} se quedan aquí</div>` : ''}</div>`).join('');
+  const drops = [[R.asked - R.inn, 'entre pedirla y entrar', 'No consiguen entrar o se olvidan. Ayuda para configurar y escribirles pronto suele arreglarlo.'], [R.inn - R.saw, 'entre entrar y ver algo', 'Entran pero no ven nada: igual no encuentran lo que buscan o no saben dónde está.'], [R.saw - R.bought, 'entre ver algo y comprar', 'Les gusta pero no compran: precio, dudas o lo dejan para luego. Mira abajo qué te dicen.']];
+  const big = R.asked >= 3 ? drops.slice().sort((a, b) => b[0] - a[0])[0] : null;
+  const tip = big && big[0] > 0 ? `<div class="rd-tip">👉 <b>Donde más se pierden: ${big[1]}</b> (${big[0]}).<br><span>${big[2]}</span></div>` : '';
+  const top = Math.max(1, ...R.why.map((x) => x[1]));
+  const why = R.whyN ? `<h4 class="iv-h" style="margin-top:14px">❓ Por qué no se quedaron <span class="muted small">(${plural(R.whyN, 'respuesta', 'respuestas')})</span></h4><div class="rd-why">${R.why.filter((x) => x[1]).sort((a, b) => b[1] - a[1]).map((x) => `<div><span>${esc(x[0])}</span><i><u style="width:${Math.round((x[1] / top) * 100)}%"></u></i><b>${x[1]}</b></div>`).join('')}</div>
+    <ul class="rd-last">${R.whyList.slice(0, 6).map((x) => `<li><div><b>${esc(x.name || x.emby)}</b><small>${x.tg ? esc(x.tg) + ' · ' : ''}${x.auto ? 'automática' : 'manual'} · ${fmtTs(x.at, true)}</small></div><span>${esc(x.why)}</span></li>`).join('')}</ul>`
+    : `<p class="muted small" style="margin:12px 0 0">❓ Cuando una demo termina sin comprar, el bot le pregunta por qué con un toque. Las respuestas saldrán aquí.</p>`;
+  return `<div class="gr-card iv-c"><div class="gr-h"><span class="gr-i">🧭</span><div><h3>El camino de tus demos</h3><p>Demos automáticas de los últimos ${R.days} días${R.live ? ` · <b>${R.live}</b> probando ahora` : ''}</p></div></div>
+    <div class="gr-b">${R.asked ? `<div class="rd">${steps}</div>${tip}` : '<p class="muted small">Todavía no hay demos automáticas en estos días.</p>'}${why}</div></div>`;
+}
 /* ---------- Seguimiento de demos ---------- */
 async function loadFollow() {
   S.fu.busy = true;
@@ -9199,14 +9233,17 @@ function vSeguimiento() {
       <div class="fu-id"><b>${esc(x.name)}</b><small>@${esc(x.emby)}${S.d.users.length > 1 && userName(x.ownerId) ? ' · ' + esc(userName(x.ownerId)) : ''}</small></div>
       <span class="fu-when">${x.status === 'bought' ? '🎉 compró' : '⏳ terminó ' + when}</span></div>
       ${contact ? `<div class="fu-chs">${contact}</div>` : ''}
+      ${x.why ? `<div class="fu-why">❓ No se quedó: <b>${esc(x.why)}</b></div>` : ''}
       ${main || msg || st ? `<div class="fu-main">${main}${msg}${st}</div>` : ''}
       <div class="fu-minis">${small}</div></article>`;
   };
   const empty = S.fuq && rows0.length ? `<div class="tr-empty"><span>🔍</span><b>Nadie coincide con «${esc(S.fuq)}»</b><small>Prueba con otro nombre o teléfono.</small></div>` : f.tab === 'pending' ? `<div class="panel"><div class="empty okmsg">${ic('check')}<b>Nada pendiente</b><span>Cuando una demo termine sin comprar, aparecerá aquí.</span></div></div>` : '<div class="panel"><div class="empty">Todavía no hay ninguno.</div></div>';
-  const delAll = rows.length ? `<div class="fu-bottom"><button class="fu-mini bad" data-act="fu-delall" data-k="${f.tab}">${ic('trash')}Borrar ${rows.length === 1 ? 'esta demo' : `las ${rows.length} demos de esta lista`}</button></div>` : '';
+  const fuIds = S.fuq && rows.length < rows0.length ? rows.map((x) => x.id).join(',') : '';
+  const delTop = rows.length > 1 ? `<div class="fu-topdel"><span>${S.fuq && fuIds ? `${rows.length} encontradas` : `${rows.length} ${f.tab === 'pending' ? 'por escribir' : 'en Hechos'}`}</span><button class="fu-delbig" data-act="fu-delall" data-k="${f.tab}" data-ids="${fuIds}">${ic('trash')}Borrar ${S.fuq && fuIds ? 'estas' : 'todas'} (${rows.length})</button></div>` : '';
+  const delAll = rows.length ? `<div class="fu-bottom"><button class="fu-mini bad" data-act="fu-delall" data-k="${f.tab}" data-ids="${fuIds}">${ic('trash')}Borrar ${rows.length === 1 ? 'esta demo' : `las ${rows.length} demos de esta lista`}</button></div>` : '';
   const won = d.list.filter((x) => x.status === 'bought').length, rate = d.list.length ? Math.round((won / d.list.length) * 100) : 0;
   const stats = d.list.length ? `<div class="fu-stats"><div><b>${pend.length}</b><span>por escribir</span></div><div><b>${won}</b><span>compraron</span></div><div><b>${rate}%</b><span>se convierten</span></div></div>` : '';
-  return head('Seguimiento de demos', sub) + stats + tabs + (rows0.length ? srchBox('fuq', S.fuq, 'Buscar por nombre, usuario, teléfono, Telegram…', rows.length, rows0.length) : '') + (rows.length ? `<div class="fulist2">${rows.map(card).join('')}</div>` : empty) + delAll
+  return head('Seguimiento de demos', sub) + stats + tabs + (rows0.length ? srchBox('fuq', S.fuq, 'Buscar por nombre, usuario, teléfono, Telegram…', rows.length, rows0.length) : '') + delTop + (rows.length ? `<div class="fulist2">${rows.map(card).join('')}</div>` : empty) + delAll
     + '<p class="small muted" style="margin-top:12px">El texto del mensaje se cambia en Emby › Plantillas de mensajes › «Seguimiento de una demo». Se guardan los últimos 30 días.</p>';
 }
 
@@ -11838,7 +11875,7 @@ document.addEventListener('click', (e) => {
   if (a === 'conv-k') { S.convK = el.dataset.k; render(); return; } /* v394 */
   if (a === 'grow-save') {
     const f = el.closest('form'), k = el.dataset.k, fd = new FormData(f), on = fd.get('on') === 'on';
-    const body = k === 'biz' ? { biz: { on, group: fd.get('group') || '', quiet: +fd.get('quiet'), hours: fd.get('hours') || '', fix: fd.get('fix') === 'on', ...(fd.has('talk') || f.querySelector('[name=talk]') ? { talk: fd.get('talk') === 'on' } : {}), rsOn: fd.get('rsOn') === 'on', rs: fd.get('rs') || '', pnOn: fd.get('pnOn') === 'on', pn: fd.get('pn') || '', pnPrices: ['pn1', 'pn2', 'pn3', 'pn4'].map((k) => +fd.get(k)), pnDays: fd.get('pnDays') || '', smOn: fd.get('smOn') === 'on', sm: fd.get('sm') || '', smSetup: +fd.get('smSetup'), smMaint: fd.get('smMaint') } } : k === 'demoFollow' ? { demoFollow: { on, d1: fd.get('d1') === 'on', d3: fd.get('d3') === 'on' } } : k === 'bye' ? { bye: { on } } : k === 'winback' ? { winback: { on, d7: fd.get('d7') === 'on', d30: fd.get('d30') === 'on', offer: fd.get('offer') || '' } }
+    const body = k === 'biz' ? { biz: { on, group: fd.get('group') || '', quiet: +fd.get('quiet'), hours: fd.get('hours') || '', fix: fd.get('fix') === 'on', ...(fd.has('talk') || f.querySelector('[name=talk]') ? { talk: fd.get('talk') === 'on' } : {}), rsOn: fd.get('rsOn') === 'on', rs: fd.get('rs') || '', pnOn: fd.get('pnOn') === 'on', pn: fd.get('pn') || '', pnPrices: ['pn1', 'pn2', 'pn3', 'pn4'].map((k) => +fd.get(k)), pnDays: fd.get('pnDays') || '', smOn: fd.get('smOn') === 'on', sm: fd.get('sm') || '', smSetup: +fd.get('smSetup'), smMaint: fd.get('smMaint') } } : k === 'demoFollow' ? { demoFollow: { on, d1: fd.get('d1') === 'on', d3: fd.get('d3') === 'on', ...(f.querySelector('[name=why]') ? { why: fd.get('why') === 'on' } : {}) } } : k === 'bye' ? { bye: { on } } : k === 'winback' ? { winback: { on, d7: fd.get('d7') === 'on', d30: fd.get('d30') === 'on', offer: fd.get('offer') || '' } }
       : k === 'weekly' ? { weekly: { on, day: +fd.get('day'), hour: +fd.get('hour') } }
       : k === 'outage' ? { outage: { on, bot: !!fd.get('bot'), chat: fd.get('chat') || '', delay: +fd.get('delay'), name: fd.get('name') === '1' } }
       : k === 'epAlert' ? { epAlert: { on } } : k === 'wrap' ? { wrap: { on, days: +fd.get('days') } }
@@ -12054,7 +12091,7 @@ document.addEventListener('click', (e) => {
   if (a === 'fu-open') { if (!S.d.clients.some((v) => v.id === id) && S.dAll) { const o = S.dAll.clients.find((v) => v.id === id); if (o) setKind(kindOfSrv(o.serverId)); } openCf(id); return; }
   if (a === 'fu-msg') { const x = (S.fu.data.list || []).find((v) => v.id === el.dataset.k); if (x) dQuickMsg({ panelName: x.name, whatsapp: x.whatsapp, tgLinked: x.tgLinked }, 'Escribir a ' + x.name, x.text, x.tgLinked && S.d.settings.notices.telegram.bot ? `/api/followups/${x.id}/telegram` : ''); return; }
   if (a === 'fu-del') { const x = ((S.fu.data || {}).list || []).find((y) => y.id === el.dataset.k); dConfirm(`Borrar la demo de ${x ? x.name : ''}`, 'Se borra ahora de Emby y del panel, y desaparece de esta lista. Si ya compró y es una cuenta, la cuenta no se toca.', 'Borrar', () => api('POST', `/api/followups/${el.dataset.k}/delete`, {}).then((r) => { S.fu.data = null; return r; }), 'Demo borrada'); return; }
-  if (a === 'fu-delall') { const n = ((S.fu.data || {}).list || []).filter((y) => (el.dataset.k === 'done' ? y.status !== 'pending' : y.status === 'pending')).length; dConfirm(`Borrar ${n === 1 ? '1 demo' : n + ' demos'}`, `Se borran ahora de Emby y del panel todas las demos de la lista «${el.dataset.k === 'done' ? 'Hechos' : 'Por escribir'}». Las que compraron y ya son cuentas no se tocan. No se puede deshacer.`, 'Borrar todas', () => api('POST', '/api/followups-delete', { tab: el.dataset.k }).then((r) => { S.fu.data = null; return r; }), 'Demos borradas'); return; }
+  if (a === 'fu-delall') { const ids = (el.dataset.ids || '').split(',').filter(Boolean); const n = ids.length || ((S.fu.data || {}).list || []).filter((y) => (el.dataset.k === 'done' ? y.status !== 'pending' : y.status === 'pending')).length; dConfirm(`Borrar ${n === 1 ? '1 demo' : n + ' demos'}`, ids.length ? `Se borran ahora de Emby y del panel las ${n} demos que has buscado. Las demás se quedan. Las que compraron y ya son cuentas no se tocan. No se puede deshacer.` : `Se borran ahora de Emby y del panel todas las demos de la lista «${el.dataset.k === 'done' ? 'Hechos' : 'Por escribir'}». Las que compraron y ya son cuentas no se tocan. No se puede deshacer.`, n === 1 ? 'Borrar' : `Borrar las ${n}`, () => api('POST', '/api/followups-delete', ids.length ? { tab: el.dataset.k, ids } : { tab: el.dataset.k }).then((r) => { S.fu.data = null; return r; }), 'Demos borradas'); return; }
   if (a === 'fu-set') { api('POST', `/api/followups/${el.dataset.k}`, { status: el.dataset.st }).then(async () => { S.fu.data = null; await reload(); toast(el.dataset.st === 'done' ? 'Apuntado como hecho' : el.dataset.st === 'skip' ? 'Descartado' : 'Vuelve a pendientes'); }, (x) => toast(x.message, true)); return; }
   if (a === 'acc-reload') { S.acc.data = null; loadAccess(); render(); return; }
   if (a === 'acc-csv') { accCsv(); return; }
