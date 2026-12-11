@@ -5274,8 +5274,15 @@ function tkSrvList(list) {
 }
 const tkSrvRows = (srvs, list, pre) => { const mineIds = new Set(list.map((c) => c.serverId)), rows = []; srvs.forEach((x, i) => { if (i % 2 === 0) rows.push([]); rows[rows.length - 1].push({ text: `${mineIds.has(x.id) ? '⭐ ' : '🖥️ '}${String(x.name).slice(0, 28)}`, callback_data: pre + x.id }); }); return rows; };
 /** «¿Para qué servidor es tu petición?» */
+/** v440: si TODAS sus cuentas están en servidores con peticiones cerradas, devuelve uno de ellos (para avisarle directamente) */
+function tkAllReqOff(list) {
+  const ids = [...new Set((list || []).filter((x) => x && x.status !== 'trash' && !x.buyPend).map((x) => x.serverId))];
+  const ss = ids.map((id) => db.servers.find((x) => x.id === id)).filter(Boolean);
+  return ss.length && ss.length === ids.length && ss.every((x) => tkReqOff(x)) ? ss[0] : null;
+}
 async function tkAskReqSrv(chat, list, force) {
   const srvs = tkSrvList(list); const name = tkFirst(list);
+  if (!force) { const off = tkAllReqOff(list); if (off) return tkPickReqSrv(chat, list, off.id); } // v440: su servidor no admite peticiones → se lo digo ya, sin preguntar
   if (!force && tkOn() && srvs.length > 1) { // v431: su servidor de siempre, sin preguntar (con botón «Es para otro servidor»)
     const pf = (bestAcc(list) || {}).flowPref || {}, us = pf.rsid ? srvs.find((x) => x.id === pf.rsid && !tkReqOff(x)) : null;
     if (us) { const pend = tkPendTitle.get(chat); tkPendTitle.delete(chat); tkReqSrvMap.set(chat, { sid: us.id, at: Date.now() }); return pqStart(chat, list, { sid: us.id, title: pend && Date.now() - pend.at < 15 * 60000 ? pend.t : '', usual: true }); }
@@ -5451,19 +5458,21 @@ const tkB = (t, k, style) => ({ text: t, callback_data: 'bm:' + k, ...(style ? {
 /** Qué quiere decir: devuelve { k, q } (q = título si pregunta por una peli) */
 /** v418: gente que se lía (mayores, poco manejo del móvil) */
 const TK_LIO = /\b(como lo hago|como se hace|como hago|como tengo que|como puedo (renovar|pagar|contratar|hacerlo)|no me aparece|no aparece|no me sale (la|el|nada)|no lo encuentro|no encuentro (la|el|donde|como)|no se como|no se hacerlo|no se que hacer|no me aclaro|no lo entiendo|no entiendo (nada|como)|ayudame a|me ayudas a|me puedes ayudar a|no se usar|que tengo que hacer|que hago ahora|donde (le )?(doy|toco|pincho|pulso|pago)|no puedo (pagar|renovar|contratar)|no me deja (pagar|renovar|contratar)|no se de esto|soy mayor|explicamelo|explicame como|ensename|enseñame|paso a paso)\b/;
+/** v440: quiere pedir (también en plural y preguntando cómo: «cómo pedir películas», «se pueden pedir series?», «dónde pido») */
+const TK_PEDIR = /\b((pedir|pido|pide|pedimos|solicitar) (una |un |unas |unos |alguna |algun |mas )?(peli|pelis|pelicula|peliculas|serie|series|contenido|algo|cosas|titulos?|estrenos?|documentales?)|(como|donde|puedo|puedes|se puede|se pueden|podemos|quiero|quisiera|me gustaria|para) (se )?(pedir|pido|pide|solicitar|hacer (una |un )?(peticion|peticiones|pedido|pedidos))|hacer (un |una )?(pedido|peticion|peticiones)|una peticion|quiero pedir|pedido de|podeis subir|podeis anadir|podeis poner|contenido nuevo|(se )?(admiten|aceptan|aceptais|admitis|hay|cogeis|cogen) (peticiones|pedidos))\b/;
 function tkIntent(raw) {
   const n = tkNorm(raw), w = n.split(' ').filter(Boolean).length;
   if (!n) return { k: 'risa' }; // solo emojis
   if (/^((ja|je|ji|jo|ha|he)+j?|xd+|lol|jaj+a*|jej+e*)( (ja|je|xd)+)*$/.test(n)) return { k: 'risa' };
   if (/\b(hablar|habla|hablo) con (alguien|una persona|una persona real|un humano|vosotros|usted|el equipo|soporte|el jefe|el encargado|el administrador)\b|\b(persona real|un humano|un agente|operador|atencion al cliente|me atienda alguien|que me llamen|llamame|quiero hablar)\b/.test(n)) return { k: 'human' };
-  if (TK_LIO.test(n)) return { k: 'lio' }; // v418: «cómo lo hago», «no me aparece», «no me aclaro»… → le enseño paso a paso
+  if (TK_LIO.test(n) && !TK_PEDIR.test(n)) return { k: 'lio' }; // v440: «cómo pido una peli» no es lío: es una petición // v418: «cómo lo hago», «no me aparece», «no me aclaro»… → le enseño paso a paso
   if (/\b(darme de baja|dar de baja|me doy de baja|cancelar|anular|no quiero seguir|no voy a renovar|no renuevo|dejarlo)\b/.test(n)) return { k: 'baja' };
   if (/\b(no me deja entrar|no puedo entrar|no consigo entrar|no entra|contrasena (es )?incorrecta|usuario (es )?incorrecto|(usuario|contrasena|datos) (no valid[oa]s?|incorrect[oa]s?|no (me )?(funciona|vale|sirve)n?)|mi cuenta no (funciona|va)|no (me )?funciona (mi|la) cuenta|arregla(r|me)? (mi |la )?cuenta|reparar|me ha echado|me ha sacado|cerrado (la )?sesion)\b/.test(n)) return { k: 'fix' };
   if (/\b(pago manana|pagar manana|manana (te |os )?(pago|hago (el |un )?bizum|lo pago|pagare|transfiero)|(te |os )?(hago|mando) (el |un )?bizum manana|pago el lunes|cuando cobre|te pago manana|os pago manana|lo pago manana|no puedo pagar (ahora|hoy)|ahora no puedo pagar|bizum manana|mas tiempo|un dia mas|prorroga|cortesia)\b/.test(n)) return { k: 'grace' };
   if (/\b(contrasena|contrasenia|clave|password|pass|usuario|mis datos|datos de acceso|no me deja entrar|no puedo entrar|no consigo entrar|no entra|me pide (el )?(usuario|la contrasena|codigo)|incorrect[oa]s?)\b/.test(n)) return { k: 'datos' };
   if (/\b(cuando (me )?(caduca|vence|termina|acaba|se acaba|expira)|cuantos dias|cuanto me queda|cuanto tiempo me queda|hasta cuando|fecha de (caducidad|vencimiento)|me queda(n)? dias|caducado|se me ha caducado|ha caducado|vencid[oa])\b/.test(n)) return { k: 'estado' };
   if (/\b(reportar|reporto|reporte|avisar de (un )?(error|fallo)|aviso de (un )?(error|fallo)|quiero avisar|hay un error|tengo un error|un fallo en|error en (el )?servidor)\b/.test(n)) return { k: 'reporte' };
-  if (/\b(pedir (una |un )?(peli|pelicula|serie|contenido|algo)|hacer (un )?pedido|una peticion|quiero pedir|pedido de|podeis subir|podeis anadir|podeis poner|contenido nuevo)\b/.test(n) && !/\b(poner|subir|anadir|meter|traer) (la |el )?(peli |pelicula |serie )?[a-z0-9]{3,}/.test(n.replace(/\b(algo|contenido|una peli|una serie|una pelicula)\b/g, ''))) return { k: 'pedirsrv' };
+  if (TK_PEDIR.test(n) && !/\b(poner|subir|anadir|meter|traer) (la |el )?(peli |pelicula |serie )?[a-z0-9]{3,}/.test(n.replace(/\b(algo|contenido|una peli|una serie|una pelicula)\b/g, ''))) return { k: 'pedirsrv' };
   if (/\b(otra cuenta|segunda cuenta|una cuenta (nueva )?para|cuenta (nueva )?para (mi|un|una|el|la)|crear(le)? (una )?cuenta|hacer(le)? (una )?cuenta|abrir(le)? (una )?cuenta|dar de alta a|darle de alta|quiere (una )?cuenta|tambien quiere|quiere apuntarse|para mi (hermano|hermana|madre|padre|amigo|amiga|hijo|hija|primo|prima|novia|novio|mujer|marido|tio|tia|abuelo|abuela|cunado|cunada|suegro|suegra|vecino|vecina|familia|familiar|pareja|compi|companero|companera))\b/.test(n)) return { k: 'otra' };
   if (/\b(cuanto cuesta|cuanto vale|cuanto es|cuanto sale|precio|precios|tarifa|tarifas|planes|ofertas?|descuento)\b/.test(n)) return { k: 'precios' };
   if (/\b(renovar|renuevo|renueva|renovacion|pagar|pago|pagarte|pagaros|bizum|paypal|tarjeta|transferencia|abonar|suscribirme|seguir otro mes|otro mes|un mes mas)\b/.test(n)) return { k: 'renovar' };
@@ -5632,9 +5641,12 @@ async function botTalk(chat, list, text, msg) {
         tkLast.set(chat, String(text).slice(0, 60));
         return tkSay(chat, `Si con esto no se arregla, déjamelo apuntado y ${tkNight().when} a las ${tkNight().open} lo ve una persona 🙂`, tkKb([[{ text: `📝 Dejarlo para ${tkNight().when}`, callback_data: 'tk:h' }]]));
       }
+      if (tkOn() && ['pedirsrv', 'pedir'].includes(it0.k)) { const off = tkAllReqOff(list); if (off) return tkPickReqSrv(chat, list, off.id); } // v440
       await tkToStaff(chat, list, text, from); botStat('talkHuman', c); return tkDone(chat, name);
     }
-    await tkToStaff(chat, list, text, from); tkReact(chat, mid, '👍'); return;
+    await tkToStaff(chat, list, text, from); tkReact(chat, mid, '👍');
+    if (tkOn() && ['pedirsrv', 'pedir'].includes(tkIntent(text).k)) { const off = tkAllReqOff(list); if (off) return tkPickReqSrv(chat, list, off.id); } // v440: pide algo y su servidor no admite peticiones → se lo explico
+    return;
   }
   const alive = botAlive(list), rest = tkSplitHello(text), it = tkIntent(rest || text);
   // si empieza por «hola» y luego dice algo más, primero saluda
