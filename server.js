@@ -3414,7 +3414,7 @@ Si te has equivocado, escríbelo otra vez (tienes una hora).` }).catch(() => {})
           continue;
         }
         if (!mine.length && animOn('howto') && (/^\/start\s+(?:video|como)$/i.test(text) || (!/^\//.test(text) && /c[oó]mo\s+funciona|qu[eé]\s+es\s+(?:emby|esto|serviparte)|c[oó]mo\s+va\s+(?:esto|emby)|explica/i.test(text)))) { if (botTooFast(chat)) continue; jobs.push(() => howtoSend(chat)); continue; } // v372: vídeo «¿Cómo funciona?»
-        if (/^\/start\s+(?:comprar|alta)$/i.test(text)) { if (botTooFast(chat)) continue; const fr = msg.from || {}; jobs.push(() => buyStart(chat, fr)); continue; } // v358: «Comprar mi cuenta» directo
+        { const bym = /^\/start\s+(?:comprar|alta)(?:_([1-4]))?$/i.exec(text); if (bym) { if (botTooFast(chat)) continue; const fr = msg.from || {}, scr = Number(bym[1]) || 0; jobs.push(() => buyStart(chat, fr, null, scr)); continue; } } // v358: «Comprar mi cuenta» directo · v442: con las pantallas que ya eligió
         const sdm = /^\/start\s+(?:demo|prueba)(?:_([a-z0-9-]{1,30}))?$/i.exec(text); // v295/v296: demo automática (con el sitio de donde viene)
         if (sdm) { if (botTooFast(chat)) continue; const src = (sdm[1] || '').toLowerCase(); jobs.push(() => (mine.length ? botReply(chat, 'menu', mine) : sdOffer(chat, src))); continue; }
         if (/^\/start\s+amigo$/i.test(text) && mine.length) { const cc = bestAcc(mine); jobs.push(() => sdGiftBot(chat, cc)); continue; } // v349: el enlace del Plan amigo
@@ -5256,7 +5256,7 @@ const tkBizRun = (bc, chat, list, fn) => tkBizAls.run({ bc, chat: String(chat), 
 const tkIsMine = (x, chat) => x.tgChat === chat || (() => { const z = tkBizAls.getStore(); return !!z && String(z.chat) === String(chat) && z.ids.has(x.id); })();
 const tkInBiz = () => !!tkBizAls.getStore();
 /** De día, en tu Telegram, solo contesta lo que sabe resolver; lo demás te lo deja a ti */
-const TK_BIZ_DAY = new Set(['estado', 'datos', 'renovar', 'precios', 'guia', 'aparatos', 'calidad', 'novedades', 'buscar', 'pedir', 'pedirsrv', 'reporte', 'fix', 'problemas', 'grace', 'otra', 'servidor', 'lio', 'human']); // v418: también «no me aclaro» (guía paso a paso) y «quiero una persona» (si le toca renovar, primero le enseño; si no, te lo dejo a ti)
+const TK_BIZ_DAY = new Set(['estado', 'datos', 'renovar', 'precios', 'guia', 'aparatos', 'calidad', 'novedades', 'buscar', 'pedir', 'pedirsrv', 'reporte', 'fix', 'problemas', 'grace', 'otra', 'servidor', 'lio', 'human', 'perfiles', 'cambiosrv']); // v418: también «no me aclaro» (guía paso a paso) y «quiero una persona» (si le toca renovar, primero le enseño; si no, te lo dejo a ti)
 /* ---------- v404: peticiones y fallos: «¿para qué servidor?» ---------- */
 const tkReqSrvMap = new Map(); // chat -> { sid, at }: servidor elegido para pedir
 const tkPendTitle = new Map(); // chat -> título que pidió antes de decir el servidor
@@ -5460,6 +5460,12 @@ const tkB = (t, k, style) => ({ text: t, callback_data: 'bm:' + k, ...(style ? {
 const TK_LIO = /\b(como lo hago|como se hace|como hago|como tengo que|como puedo (renovar|pagar|contratar|hacerlo)|no me aparece|no aparece|no me sale (la|el|nada)|no lo encuentro|no encuentro (la|el|donde|como)|no se como|no se hacerlo|no se que hacer|no me aclaro|no lo entiendo|no entiendo (nada|como)|ayudame a|me ayudas a|me puedes ayudar a|no se usar|que tengo que hacer|que hago ahora|donde (le )?(doy|toco|pincho|pulso|pago)|no puedo (pagar|renovar|contratar)|no me deja (pagar|renovar|contratar)|no se de esto|soy mayor|explicamelo|explicame como|ensename|enseñame|paso a paso)\b/;
 /** v440: quiere pedir (también en plural y preguntando cómo: «cómo pedir películas», «se pueden pedir series?», «dónde pido») */
 const TK_PEDIR = /\b((pedir|pido|pide|pedimos|solicitar) (una |un |unas |unos |alguna |algun |mas )?(peli|pelis|pelicula|peliculas|serie|series|contenido|algo|cosas|titulos?|estrenos?|documentales?)|(como|donde|puedo|puedes|se puede|se pueden|podemos|quiero|quisiera|me gustaria|para) (se )?(pedir|pido|pide|solicitar|hacer (una |un )?(peticion|peticiones|pedido|pedidos))|hacer (un |una )?(pedido|peticion|peticiones)|una peticion|quiero pedir|pedido de|podeis subir|podeis anadir|podeis poner|contenido nuevo|(se )?(admiten|aceptan|aceptais|admitis|hay|cogeis|cogen) (peticiones|pedidos))\b/;
+/** v444: respuestas automáticas a dudas típicas. «¿Hay perfiles como en Netflix?», «¿los favoritos son de cada uno?» */
+const TK_PERFIL = /\b(perfil|perfiles|como (en )?(netflix|disney|hbo|max|prime|amazon)|varios usuarios|usuarios (distintos|diferentes|separados|independientes)|cada uno (tiene |tenga |con )?(su|sus) (perfil|favoritos|lista|cuenta|cosas)|cada uno lo suyo|se (me |nos )?mezcla(n)?|mezclan (las|los|mis)|lo que ve (mi|otro|otra|el otro|la otra)|separar (los |las )?(favoritos|listas|cuentas))\b/;
+const TK_FAVS = /\b(favorito|favoritos|mi lista|mis listas|lista de favoritos)\b/;
+const TK_FAVS_BAD = /\b(desaparecid[oa]s?|borrad[oa]s?|perdid[oa]s?|no (me )?(salen|aparecen|sale|aparece|estan|esta)|se (me )?han (ido|borrado|perdido)|no puedo (anadir|poner|guardar|quitar)|no me deja)\b/;
+/** v444: «¿Puedo cambiar de servidor cuando me caduque / al renovar?» */
+const TK_CAMBIOSRV = /\b((cambiar|cambio|cambiarme|cambiarla|cambiarlo|cambias|cambiais|cambiariais|cambiarias|cambiamos|pasar|pasarme|pasarla|pasarlo|pasais|pasariais|mover|moverme|moverla|moverlo|trasladar|trasladarme|elegir|escoger|irme) (me |te |nos )?((de|a|al|el|mi|la|otro|otra|un|una|cuenta|linea) )*(servidor|server|servidores)|(otro|distinto|diferente|nuevo) (servidor|server)|(servidor|server) (distinto|diferente|nuevo))\b/;
 function tkIntent(raw) {
   const n = tkNorm(raw), w = n.split(' ').filter(Boolean).length;
   if (!n) return { k: 'risa' }; // solo emojis
@@ -5469,6 +5475,8 @@ function tkIntent(raw) {
   if (/\b(darme de baja|dar de baja|me doy de baja|cancelar|anular|no quiero seguir|no voy a renovar|no renuevo|dejarlo)\b/.test(n)) return { k: 'baja' };
   if (/\b(no me deja entrar|no puedo entrar|no consigo entrar|no entra|contrasena (es )?incorrecta|usuario (es )?incorrecto|(usuario|contrasena|datos) (no valid[oa]s?|incorrect[oa]s?|no (me )?(funciona|vale|sirve)n?)|mi cuenta no (funciona|va)|no (me )?funciona (mi|la) cuenta|arregla(r|me)? (mi |la )?cuenta|reparar|me ha echado|me ha sacado|cerrado (la )?sesion)\b/.test(n)) return { k: 'fix' };
   if (/\b(pago manana|pagar manana|manana (te |os )?(pago|hago (el |un )?bizum|lo pago|pagare|transfiero)|(te |os )?(hago|mando) (el |un )?bizum manana|pago el lunes|cuando cobre|te pago manana|os pago manana|lo pago manana|no puedo pagar (ahora|hoy)|ahora no puedo pagar|bizum manana|mas tiempo|un dia mas|prorroga|cortesia)\b/.test(n)) return { k: 'grace' };
+  if (TK_CAMBIOSRV.test(n) && !/\b(otra cuenta|segunda cuenta|cuenta nueva|cuenta para)\b/.test(n)) return { k: 'cambiosrv' }; // v444: antes que «caducado» o «renovar»
+  if ((TK_PERFIL.test(n) || (TK_FAVS.test(n) && !TK_FAVS_BAD.test(n))) && !/\b(contrasena|clave|password)\b/.test(n)) return { k: 'perfiles' }; // v444
   if (/\b(contrasena|contrasenia|clave|password|pass|usuario|mis datos|datos de acceso|no me deja entrar|no puedo entrar|no consigo entrar|no entra|me pide (el )?(usuario|la contrasena|codigo)|incorrect[oa]s?)\b/.test(n)) return { k: 'datos' };
   if (/\b(cuando (me )?(caduca|vence|termina|acaba|se acaba|expira)|cuantos dias|cuanto me queda|cuanto tiempo me queda|hasta cuando|fecha de (caducidad|vencimiento)|me queda(n)? dias|caducado|se me ha caducado|ha caducado|vencid[oa])\b/.test(n)) return { k: 'estado' };
   if (/\b(reportar|reporto|reporte|avisar de (un )?(error|fallo)|aviso de (un )?(error|fallo)|quiero avisar|hay un error|tengo un error|un fallo en|error en (el )?servidor)\b/.test(n)) return { k: 'reporte' };
@@ -5634,7 +5642,8 @@ async function botTalk(chat, list, text, msg) {
     if (hw.ask) {
       tkHuman.delete(chat);
       if (cfOn() && CF_CONTENT.test(tkNorm(text)) && CF_BAD.test(tkNorm(text))) { await cfOnlyBot(chat, name); return cfStart(chat, list); } // v420: un fallo de peli o serie → solo con la ficha
-      const it0 = tkIntent(text);
+      const it0 = tkIntent(text), itF = tkIntent(tkSplitHello(text) || text);
+      if (['perfiles', 'cambiosrv'].includes(itF.k)) return botTalk(chat, list, text, msg); // v444: duda típica → la contesto yo, sin molestar al equipo
       if (tkNight() && ['fix', 'grace', 'estado', 'precios', 'renovar', 'problemas', 'datos', 'guia', 'aparatos', 'calidad', 'buscar', 'pedir'].includes(it0.k)) { // v404: de noche, primero intento arreglarlo yo
         await tkSay(chat, `Vale${name ? ', ' + name : ''}, esto te lo puedo resolver yo ahora mismo 💪`);
         await botTalk(chat, list, text, msg);
@@ -5734,6 +5743,8 @@ async function botTalk(chat, list, text, msg) {
       return botReply(chat, 'problemas', list);
     case 'datos': if (!(tkInBiz() && !list.some((x) => String(x.tgChat) === String(chat)))) await intro(tkPick(['Claro, aquí tienes tus datos para entrar 👇', 'Sin problema, te los paso 👇'])); return botReply(chat, 'datos', list);
     case 'renovar': if (TK_LIO.test(tkNorm(text)) || /\b(no (se|puedo|me deja|me sale|encuentro))\b/.test(tkNorm(text))) return tkGuideStart(chat, list); /* v418 */ await intro(tkPick(['¡Claro! Renovar es muy fácil 👇', '¡Genial! Te lo pongo fácil 👇'])); await botReply(chat, 'renovar', list); if (tkRenewAcc(list)) await tkSay(chat, '🧓 ¿Te lías con los pasos? <b>Te lo enseño yo poco a poco</b> 😊', tkKb([[{ text: '👣 Enséñame paso a paso', callback_data: 'rg:go' }]]), true); if (tkGraceAcc(list)) return tkSay(chat, '🌙 ¿Prefieres pagar mañana por Bizum? Te puedo dar 24 horas de cortesía para que no te quedes sin ver nada esta noche.', tkKb([[{ text: '🌙 Sí, pago mañana', callback_data: 'tk:g' }]])); return;
+    case 'perfiles': return tkPerfiles(chat, list);
+    case 'cambiosrv': return tkCambioSrv(chat, list);
     case 'precios': await intro('Te paso los precios 👇'); return botReply(chat, 'precios', list);
     case 'guia': await intro('Te explico cómo ponerlo, paso a paso 👇'); return botReply(chat, 'guia', list);
     case 'aparatos': await intro('Mira, aquí ves tus pantallas 👇'); return botReply(chat, 'aparatos', list);
@@ -5755,6 +5766,27 @@ async function botTalk(chat, list, text, msg) {
       return tkSay(chat, tkPick(['Mmm, no estoy seguro de haberte entendido 🤔 ¿Es sobre alguna de estas cosas?', 'Perdona, no te he pillado del todo 🙈 ¿Me dices sobre qué es?', 'Creo que no te he entendido bien 😅 ¿Es alguna de estas?']) + (titleLike ? '\n\nSi es una peli o serie, toca «Buscar».' : '') + (nr ? `\n\n🌙 Ahora estamos cerrados: si lo dejas para una persona, lo vemos ${nr.when} a partir de las ${nr.open}.` : ''), tkKb(rows));
     }
   }
+}
+/** v444: «¿Hay perfiles? ¿Los favoritos son de cada uno?» → es un solo usuario: lo que cambia son las pantallas a la vez */
+function tkPerfiles(chat, list) {
+  const c = bestAcc(list), name = tkFirst(list), nm = name ? ', ' + name : '';
+  const live = list.filter((x) => x.status !== 'trash' && !x.buyPend), tv = live.length ? live.every(cliTv) : cliTv(c);
+  const scr = live.length === 1 && live[0].screens > 0 ? live[0].screens : 0;
+  const scrTxt = scr ? ` Tú tienes <b>${scr === 1 ? '1 pantalla' : `${scr} pantallas`}</b>.` : '';
+  const open = tkPick([`👤 <b>¡Buena pregunta${nm}!</b>`, `😊 <b>Te lo explico${nm}</b>`, `💡 <b>Mira${nm}, es muy sencillo</b>`]);
+  const t = tv
+    ? `${open}\n\nAquí no funciona por perfiles como Netflix o Disney+.\n\n<blockquote>📡 Tu línea es <b>una sola</b>, sin perfiles separados.\n⭐ Los favoritos dependen de la app que uses en cada aparato.\n📺 Lo único que cambia según tu plan es <b>cuántas pantallas pueden ver a la vez</b>.${scrTxt}</blockquote>`
+    : `${open}\n\nAquí no funciona por perfiles como Netflix o Disney+.\n\n<blockquote>🔑 Tu cuenta es <b>un solo usuario</b>, con un único perfil.\n⭐ Por eso los <b>favoritos</b> y lo de <b>«Seguir viendo»</b> son los mismos en todas tus pantallas.\n📺 Lo único que cambia según tu plan es <b>cuántas pantallas pueden ver a la vez</b>.${scrTxt}</blockquote>\n\n💡 Si en casa cada uno quiere sus propios favoritos, la solución es tener otra cuenta aparte.`;
+  return tkSay(chat, t, tkKb([[tkB('📺 Mis pantallas', 'aparatos'), tkB('🏠 Menú', 'menu')]]), true);
+}
+/** v444: «¿Puedo cambiar de servidor cuando me caduque?». El cambio lo hace el equipo (Transferir): el cliente no puede elegirlo al pagar */
+function tkCambioSrv(chat, list) {
+  const c = bestAcc(list), name = tkFirst(list), nm = name ? ', ' + name : '', s = c && db.servers.find((x) => x.id === c.serverId);
+  const kind = s ? s.kind : '', emb = kind !== 'iptv' && kind !== 'plex';
+  const open = tkPick([`🔀 <b>¡Sí, se puede${nm}!</b>`, `🔀 <b>Claro que sí${nm}</b> 😊`]);
+  const t = `${open} Puedes cambiarte de servidor <b>cuando renueves</b>, también si ya te ha caducado.\n\n<blockquote>1️⃣ Nos dices a qué servidor te quieres pasar.\n2️⃣ El equipo te mueve la cuenta (si en ese servidor hay sitio).\n3️⃣ Te confirmamos tus datos para entrar y listo 🍿</blockquote>${emb ? '\n\n⭐ Un detalle: en el servidor nuevo empiezas de cero, así que tus favoritos y lo de «Seguir viendo» no se pasan.' : ''}`;
+  if (tkInBiz()) return tkSay(chat, `${t}\n\nCuando quieras hacerlo, dímelo por aquí 🙂`, null, true);
+  return tkSay(chat, `${t}\n\n¿Quieres que te lo cambiemos? Toca el botón y se lo paso al equipo 👇`, tkKb([[{ text: '🔀 Quiero cambiar de servidor', callback_data: 'tk:m', style: 'primary' }], [tkB('💳 Renovar', 'renovar'), tkB('🏠 Menú', 'menu')]]), true);
 }
 /** Audios, notas de vídeo, stickers y gifs */
 async function botTalkMedia(chat, list, msg) {
@@ -6388,6 +6420,11 @@ async function botCallback(cq) {
   if (/^pq:/.test(data)) { if (botTooFast(chat)) return; return pqCb(chat, data); } // v425: petición paso a paso
   if (/^cf:/.test(data)) { if (botTooFast(chat)) return; return cfCb(chat, data, cq.from || {}); } // v419: ficha del fallo
   if (/^rg:(go|ok|no|a:\d+)$/.test(data)) { if (botTooFast(chat)) return; return tkGuideCb(chat, data, cq.from || {}); } // v418: guía paso a paso
+  if (data === 'tk:m') { // v444: quiere cambiarse de servidor → ahora sí, al equipo
+    const mine = db.clients.filter((c) => tkIsMine(c, chat)); if (!mine.length || botTooFast(chat)) return;
+    await tkToStaff(chat, mine, '🔀 Quiere cambiarse de servidor (al renovar). Pregúntale a cuál y pásalo con Transferir.', cq.from || {}); botStat('talkHuman', bestAcc(mine));
+    return tkDone(chat, tkFirst(mine));
+  }
   if (/^tk:[shafgx]$/.test(data)) { // v404: «Buscar», «Que lo lea / escuche / vea una persona»
     const mine = db.clients.filter((c) => tkIsMine(c, chat)); if (!mine.length || botTooFast(chat)) return;
     const k = data[3], name = tkFirst(mine), fr = cq.from || {};
@@ -10042,6 +10079,10 @@ function bizMsg(m, jobs, again, held) {
   if (b.fix !== false && BIZ_FIX.test(text) && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000) && !(x.fixAt && now - x.fixAt < 2 * 3600000)) {
     x.fixAt = now; x.menuAt = now; botStat('bizfix'); jobs.push(() => { bizSeq(m.chat.id, () => bizFix(m.chat.id, m.from)); }); return; // v331
   }
+  if (text && !text.startsWith('/') && bizNewText(text) && !bizClient(m.chat.id) && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000) && (!x.newAt || now - x.newAt > 10 * 60000)) { // v442
+    x.newAt = now; x.menuAt = now; x.n = (x.n || 0) + 1; if (!x.first) x.first = now; botStat('biznew'); if (tkOn()) bizReact(m.chat.id, m.message_id, '❤️'); const fr0 = m.from;
+    jobs.push(() => { bizSeq(m.chat.id, () => bizTri(m.chat.id, { from: fr0 }, 'bz:t:new')); }); return;
+  }
   const force = /^\/?(men[uú]|start|info|ayuda|hola)\b/i.test(text) && text.length < 25;
   if (text && bizRenText(text) && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000) && (!x.renAt || now - x.renAt > 20000)) { // v436
     x.renAt = now; botStat('bizren'); const c0 = bizClient(m.chat.id); if (tkOn()) bizReact(m.chat.id, m.message_id, '👍'); // v437
@@ -10225,6 +10266,7 @@ async function bizMenu(chat, from, again) {
   const kb = [];
   if (pay) kb.push([{ text: '🔄 Renovar mi cuenta', url: cpLink(c) }]);
   kb.push([{ text: '💶 Precios', callback_data: 'bz:pr' }, { text: '📲 Cómo instalar', callback_data: 'bz:in' }]);
+  if (!c && bizBuyUrl()) kb.push([{ text: '⚡ Contratar ya · cuenta al momento', url: bizBuyUrl() }]); // v442
   if (!c && bot && sdCfg().on) kb.push([{ text: `🎁 Pruébalo gratis ${sdHoursText(sdCfg().hours)}`, url: `https://t.me/${bot}?start=demo_chat` }]);
   if (!c && bot && animOn('howto')) kb.push([{ text: '🎥 ¿Cómo funciona? Mira el vídeo', url: `https://t.me/${bot}?start=video` }]); // v372
   if (!c && bot) kb.push([{ text: '🔑 Ya soy cliente: quiero mi bot', callback_data: 'bz:link' }]); // v330: le damos su bot personal
@@ -10235,7 +10277,7 @@ async function bizMenu(chat, from, again) {
   kb.push([{ text: '💬 Prefiero hablar contigo', callback_data: 'bz:yo' }]);
   if (!again) {
     await bizSend(chat, '👋', undefined, null, { fast: true }); await bizWait(900); // v328: el saludo grande y animado de Telegram, como una persona
-    const hr = bizHours(), cap = [`<b>${tkOn() ? bizHi(chat, first) : `¡Hola${first}!`}</b> 👋 Gracias por escribir a <b>${hEsc(nm)}</b>, tu servicio de <b>cuentas ${hEsc(bizPlat())}</b> 📺`, '', hr && hr.out ? `🌙 Ahora estamos <b>fuera de horario</b>: te contestamos a partir de las <b>${hr.open}</b>. Pero aquí tienes casi todo al momento:` : `<b>${hEsc(nm)}</b> te contesta en cuanto pueda 🙂 Mientras tanto, toca lo que necesites:`].join('\n');
+    const hr = bizHours(), cap = [`<b>${tkOn() ? bizHi(chat, first) : `¡Hola${first}!`}</b> 👋 Gracias por escribir a <b>${hEsc(nm)}</b>, tu servicio de <b>cuentas ${hEsc(bizPlat())}</b> 📺`, '', hr && hr.out ? (!c && bizBuyUrl() ? `${bizClosedTxt()}\n\n⚡ ¿Quieres contratar? Toca <b>«Contratar ya»</b> y en 1 minuto tienes tu cuenta 👇` : `🌙 Ahora estamos <b>fuera de horario</b>: te contestamos a partir de las <b>${hr.open}</b>. Pero aquí tienes casi todo al momento:`) : `<b>${hEsc(nm)}</b> te contesta en cuanto pueda 🙂 Mientras tanto, toca lo que necesites:`].join('\n');
     try { return await bizPhoto(chat, bizHelloCard(String((from && from.first_name) || (c && c.panelName) || '').split(/\s+/)[0], c, hr && hr.out, hr && hr.open), cap, { inline_keyboard: kb }, 'hola.png'); } // v331: tarjeta de bienvenida
     catch (e) { console.error('Asistente (tarjeta):', e.message); }
   }
@@ -10332,6 +10374,19 @@ async function bizMount(chat, cq, data) {
 }
 /** v335: las opciones de negocio que tienes encendidas */
 function bizWork() { const b = bizCfg(); return [b.rsOn !== false && String(b.rs || '').trim() && [{ text: '💼 Ser revendedor', callback_data: 'bz:rs' }], b.pnOn !== false && [{ text: '⚙️ Alquilar mi propio panel', callback_data: 'bz:pn' }], b.smOn !== false && [{ text: '🛠️ Montaje de servidores', callback_data: 'bz:sm' }]].filter(Boolean); }
+/** v442: quien quiere contratar no espera: botón para pagar y tener su cuenta al momento (con su bot) y aviso urgente al dueño */
+const bizBuyUrl = (scr) => { const bot = db.settings.notices.telegram.bot; return bot && buyOk() ? `https://t.me/${bot}?start=comprar${[1, 2, 3, 4].includes(Number(scr)) ? '_' + Number(scr) : ''}` : ''; };
+const bizBuyRow = (scr, txt) => { const u = bizBuyUrl(scr); return u ? [{ text: txt || '⚡ ¡Lo quiero ya! Pagar y ver al momento', url: u }] : null; };
+function bizHot(chat, from, plan, done) {
+  const x = bizSt()[String(chat)] || (bizSt()[String(chat)] = {}), now = Date.now(); if (x.hotAt && now - x.hotAt < 30 * 60000 && !done) return; x.hotAt = now; saveDb();
+  const f = from || {}, name = [f.first_name, f.last_name].filter(Boolean).join(' ') || 'Alguien', user = f.username ? ' (@' + f.username + ')' : '';
+  const txt = [`🔥 <b>¡Cliente nuevo! ${hEsc(name)}${hEsc(user)} quiere contratar</b>`, '', plan ? `🧾 ${hEsc(plan)}` : '', done ? '🙋 Ha pedido que le escribáis: <b>contéstale cuanto antes</b> para no perderlo.' : (bizBuyUrl() ? '⚡ Le he dado el botón para pagar y tener su cuenta al momento. Si quieres, escríbele ya.' : '⚠️ La compra sola desde el bot no está lista: <b>escríbele cuanto antes</b>.')].filter(Boolean).join('\n');
+  return tg('sendMessage', { chat_id: bizCn(chat).chat, parse_mode: 'HTML', text: txt, ...(f.username ? { reply_markup: { inline_keyboard: [[{ text: '💬 Abrir su chat', url: `https://t.me/${f.username}` }]] } } : {}) }).catch(() => {});
+}
+/** v443: fuera de horario: la atención personal está cerrada, pero el bot le ayuda en todo (para que no dependa de ti) */
+const bizClosedTxt = () => { const hr = bizHours(); return hr && hr.out ? `🌙 La <b>atención personal de ${hEsc(botName())}</b> está cerrada ahora (de <b>${hr.close}</b> a <b>${hr.open}</b>), <b>pero no te preocupes: yo te ayudo en todo</b> y es muy fácil 💙` : ''; };
+const BIZ_NEW = /\b(contrat\w*|darme de alta|dar(me)? de alta|hacerme cliente|quiero (una |la )?cuenta|comprar (una |la )?cuenta|me interesa (el servicio|contratar|emby|jellyfin|plex|iptv)|cuanto cuesta|precio\w*|tarifa\w*)\b/;
+const bizNewText = (t) => { const n = tkNorm(t); return n.length < 160 && BIZ_NEW.test(n) && !/\bno (quiero|voy a) contrat/.test(n) && !/\b(panel|revend\w*|reseller|servidor\w*|montaje|renov\w*)\b/.test(n); };
 /** v341: «Prefiero hablar contigo»: mientras llegas, le preguntamos qué necesita (con botones) y te pasamos el resumen */
 const BIZ_TRI = {
   fix: { l: '🔧 Algo no me funciona', q: '🔧 <b>Vamos a ver qué pasa.</b>\n\n¿En qué aparato lo ves? 👇', a: () => SD_DEV, q2: '¿Y qué te pasa exactamente? 👇', b: [['nc', '⏳ No carga o no abre'], ['sc', '✂️ Se corta o se para'], ['ne', '🔒 No me deja entrar'], ['pn', '⬛ Pantalla negra o sin sonido'], ['ot', '❓ Otra cosa']] },
@@ -10360,6 +10415,18 @@ function bizTell(chat, from, why, note) {
 async function bizHandoff(chat, from, why) {
   const x = bizSt()[String(chat)] || (bizSt()[String(chat)] = {}); x.wait = { k: 'note', exp: Date.now() + 60 * 60000 }; x.muteUntil = Date.now() + 12 * 3600000; saveDb();
   const hr = bizHours();
+  if (x.tri && x.tri.t === 'new' && !bizClient(chat)) { // v442: quiere contratar: no le hacemos esperar a mañana
+    const nm = String((from && from.first_name) || '').split(/\s+/)[0], buy = bizBuyRow(x.tri.a, '⚡ No quiero esperar: pagar y ver ya'), bot = db.settings.notices.telegram.bot, demo = bot && sdCfg().on ? [{ text: `🎁 Probar gratis ${sdHoursText(sdCfg().hours)} mientras`, url: `https://t.me/${bot}?start=demo_chat` }] : null;
+    if (hr && hr.out && buy) { // v443
+      x.newHelp = true; saveDb();
+      await bizSend(chat, '🤗', undefined, null, { fast: true }); await bizWait(700);
+      await bizSend(chat, [`<b>¡Claro que sí${nm ? ', ' + hEsc(nm) : ''}!</b>`, '', bizClosedTxt(), '', '✨ <b>Así de fácil, en 1 minuto:</b>', '1️⃣ Toca <b>«⚡ Pagar y ver ya»</b> aquí abajo', '2️⃣ En el bot pulsa <b>«Iniciar»</b> y luego <b>«💳 Elegir plan y pagar»</b>', '3️⃣ Paga seguro 🔒 con tarjeta o como prefieras', '4️⃣ ¡Listo! <b>Al momento</b> te llegan tu usuario, tu contraseña y cómo ponerlo en tu tele o tu móvil 🍿', '', '💪 No necesitas esperar a nadie: <b>yo te acompaño en cada paso</b>.', '✍️ Si te atascas en algo, escríbemelo aquí y te ayudo.'].join('\n'), { inline_keyboard: [[{ ...buy[0], text: '⚡ Pagar y ver ya' }], ...(demo ? [demo] : [])] });
+      return bizTell(chat, from, why || '🔥 cliente nuevo fuera de horario: el bot le está guiando para que contrate solo');
+    }
+    await bizSend(chat, '🤝', undefined, null, { fast: true }); await bizWait(700);
+    await bizSend(chat, [`🙌 <b>¡Genial${nm ? ', ' + hEsc(nm) : ''}! Ya está avisado el equipo</b> y te atendemos <b>lo antes posible</b> 💙`, '', '✅ No te preocupes: <b>te vamos a ayudar en todo</b>, es muy fácil y lo dejamos listo enseguida.', ...(buy ? ['', '⚡ <b>¿No quieres esperar ni un minuto?</b> Toca el botón: pagas seguro 🔒 y <b>al momento</b> te llegan tu usuario y tu contraseña.'] : []), '', '✍️ Si quieres, escríbeme aquí cualquier duda.'].join('\n'), (buy || demo) ? { inline_keyboard: [...(buy ? [buy] : []), ...(demo ? [demo] : [])] } : undefined);
+    return bizTell(chat, from, why || '🔥 cliente nuevo: quiere contratar');
+  }
   await bizSend(chat, '🤝', undefined, null, { fast: true }); await bizWait(700);
   await bizSend(chat, [`🙌 <b>${tkOn() ? tkPick(['¡Perfecto, gracias por contármelo!', '¡Entendido, gracias!', '¡Vale, te ayudamos!']) : '¡Perfecto, gracias por contármelo!'}</b> Se lo paso ahora mismo al equipo con todo lo que me has dicho.`, '', hr && hr.out ? `🌙 Te escribimos <b>${hr.when} a partir de las ${hr.open}</b>.` : '⏱️ <b>Te escribimos en unos minutos.</b>', '', '✍️ Si quieres, añade cualquier detalle en un mensaje (o una <b>captura</b> 📸).'].join('\n'));
   return bizTell(chat, from, why);
@@ -10388,7 +10455,9 @@ async function bizTri(chat, cq, data) {
   if (t === 'new') {
     const pr = cpCfg().prices || {}, v = Number(pr[`${b}-${a}`]) || 0, mm = { 1: '1 mes', 3: '3 meses', 6: '6 meses', 12: '1 año' }[b] || b + ' meses';
     x.tri.extra = v ? `${v} €` : ''; saveDb();
-    return bizSend(chat, [`🧾 <b>Tu plan</b>`, '', `📺 ${a} pantalla${a > 1 ? 's' : ''} · 📅 ${mm}`, v ? `💶 <b>${String(v).replace('.', ',')} €</b>` : '', '', '¿Cómo seguimos? 👇'].filter((l, i) => l || i !== 3).join('\n'), { inline_keyboard: [...(demo ? [demo] : []), help('💳 ¡Lo quiero! Que me escriban'), [{ text: '💶 Ver todos los precios', callback_data: 'bz:pr' }]] });
+    const buy = !c && bizBuyRow(a); // v442: que pueda contratar al momento, sin esperar a nadie
+    if (!c) bizHot(chat, cq && cq.from, `${a} pantalla${a > 1 ? 's' : ''} · ${mm}${v ? ' · ' + String(v).replace('.', ',') + ' €' : ''}`);
+    return bizSend(chat, [`🧾 <b>Tu plan</b>`, '', `📺 ${a} pantalla${a > 1 ? 's' : ''} · 📅 ${mm}`, v ? `💶 <b>${String(v).replace('.', ',')} €</b>` : '', '', ...(buy && bizClosedTxt() ? [bizClosedTxt(), ''] : []), ...(buy ? ['⚡ <b>Lo tienes en 1 minuto:</b> toca el primer botón, pagas seguro 🔒 y <b>al momento</b> te llegan tu usuario y tu contraseña. ¡Sin esperar a nadie! 🍿', '', bizClosedTxt() ? '🙋 ¿Te surge alguna duda? Toca abajo y te ayudo yo ahora mismo 👇' : '🙋 ¿Prefieres que te atienda una persona? También, ¡enseguida! 👇'] : ['¿Cómo seguimos? 👇'])].filter((l, i) => l || i !== 3).join('\n'), { inline_keyboard: [...(buy ? [buy] : []), ...(demo ? [demo] : []), help(buy ? (bizClosedTxt() ? '🙋 Tengo dudas: ayúdame' : '🙋 Prefiero que me atienda una persona') : '💳 ¡Lo quiero! Atendedme ya'), [{ text: '💶 Ver todos los precios', callback_data: 'bz:pr' }]] });
   }
   if (t === 'pay') {
     if (a === 'ren' && !c) return bizRenAsk(chat, cq && cq.from); // v436: no sabemos su cuenta: se la preguntamos
@@ -10406,6 +10475,12 @@ async function bizTri(chat, cq, data) {
 }
 async function bizNote(chat, from, text) {
   const x = bizSt()[String(chat)] || {}; delete x.wait; const first = !x.told || x.needTell; x.needTell = false; saveDb();
+  if (x.newHelp && x.tri && x.tri.t === 'new' && !bizClient(chat) && bizClosedTxt() && bizBuyRow(x.tri.a)) { // v443: le seguimos ayudando nosotros
+    x.wait = { k: 'note', exp: Date.now() + 60 * 60000 }; saveDb();
+    await bizSend(chat, ['💙 <b>¡Gracias por contármelo!</b>', '', 'Tranquilo, es más fácil de lo que parece 😊 Toca el botón, pulsa <b>«Iniciar»</b> en el bot y sigue los pasos: <b>en 1 minuto lo tienes</b> y te explico cómo ponerlo en tu aparato.', '', '🔒 El pago es seguro y tu cuenta se activa <b>al momento</b>, sin esperar a nadie.', '', '<i>Tu mensaje también queda apuntado para el equipo.</i>'].join('\n'), { inline_keyboard: [bizBuyRow(x.tri.a, '⚡ Pagar y ver ya'), [{ text: '📲 Cómo se instala', callback_data: 'bz:in' }]] });
+    const name = [from && from.first_name, from && from.last_name].filter(Boolean).join(' ') || 'Alguien';
+    return tg('sendMessage', { chat_id: bizCn(chat).chat, parse_mode: 'HTML', text: `📝 <b>${hEsc(name)}</b> (quiere contratar) pregunta:\n<blockquote>${hEsc(String(text).slice(0, 600))}</blockquote>` }).catch(() => {});
+  }
   await bizSend(chat, tkOn() ? tkPick(['💙 <b>¡Muchas gracias!</b> Ya lo tiene el equipo y te escribimos enseguida. Gracias por tu paciencia 🙂', '💙 <b>¡Apuntado!</b> Se lo he pasado al equipo y te escribimos en nada 🙂', '💙 <b>¡Recibido!</b> Ya lo tienen y te contestan enseguida. Gracias por la paciencia 🙂']) : '💙 <b>¡Muchas gracias!</b> Ya lo tiene el equipo y te escribimos enseguida. Gracias por tu paciencia 🙂', undefined, null, { effect: '5159385139981059251' });
   if (first) return bizTell(chat, from, '', text);
   const name = [from && from.first_name, from && from.last_name].filter(Boolean).join(' ') || 'Alguien';
@@ -10475,9 +10550,12 @@ async function bizCallback(cq) {
     const x = bizSt()[String(chat)] || (bizSt()[String(chat)] = {}); x.muteUntil = Date.now() + 12 * 3600000; x.wants = new Date().toISOString(); saveDb();
     { // v337: de día, tarjeta «Te pasamos con una persona del equipo»; de noche, aviso de fuera de horario con la hora
       const hr = bizHours(), nm = String((cq.from && cq.from.first_name) || (c && c.panelName) || '').split(/\s+/)[0], first = nm ? ', ' + hEsc(nm) : '';
-      if (hr && hr.out) {
+      if (hr && hr.out && !c && bizBuyUrl()) { // v443: quien no es cliente: le ayudamos nosotros, sin depender de ti
         await bizSend(chat, '🌙', undefined, null, { fast: true }); await bizWait(800);
-        await bizSend(chat, [`<b>¡Claro que sí${first}!</b> 😊`, '', `Ahora mismo estamos <b>fuera de horario</b>, pero te apuntamos en la lista.`, '', `⏰ <b>Te escribimos ${hr.when} a partir de las ${hr.open}</b>, eres de las primeras personas en la lista ✅`, '', 'Mientras tanto, dime <b>sobre qué es</b> y así mañana vamos directos al grano 🚀 👇'].join('\n'), BIZ_TRI_KB());
+        await bizSend(chat, [`<b>¡Claro que sí${first}!</b> 😊`, '', bizClosedTxt(), '', '⚡ <b>¿Quieres contratar?</b> Lo tienes en 1 minuto con el primer botón: pagas seguro y <b>al momento</b> te llegan tus datos.', '', 'Si es otra cosa, dime <b>sobre qué es</b> y lo vemos juntos 👇'].join('\n'), { inline_keyboard: [bizBuyRow(0, '⚡ Contratar ya · cuenta al momento'), ...BIZ_TRI_KB().inline_keyboard] });
+      } else if (hr && hr.out) {
+        await bizSend(chat, '🌙', undefined, null, { fast: true }); await bizWait(800);
+        await bizSend(chat, [`<b>¡Claro que sí${first}!</b> 😊`, '', `Ahora mismo estamos <b>fuera de horario</b>, pero te apuntamos en la lista.`, '', `⏰ <b>Te escribimos ${hr.when} a partir de las ${hr.open}</b>, eres de las primeras personas en la lista ✅`, '', 'Mientras tanto, dime <b>sobre qué es</b> y así mañana vamos directos al grano 🚀 👇', ...(!c && bizBuyUrl() ? ['', '⚡ <i>¿Quieres contratar? Eso no espera: con el primer botón lo tienes ahora mismo, en 1 minuto.</i>'] : [])].join('\n'), { inline_keyboard: [...(!c && bizBuyRow(0, '⚡ Contratar ya · cuenta al momento') ? [bizBuyRow(0, '⚡ Contratar ya · cuenta al momento')] : []), ...BIZ_TRI_KB().inline_keyboard] }); // v442
       } else {
         const cap = [`<b>¡Perfecto${first}!</b> Enseguida te atiende <b>una persona del equipo</b> 💙`, '', 'Mientras tanto, ayúdame a adelantar (a lo mejor lo solucionamos ya): <b>¿sobre qué es?</b> 👇'].join('\n');
         try { await bizPhoto(chat, bizTalkCard(nm), cap, BIZ_TRI_KB(), 'equipo.png'); } catch (e) { console.error('Asistente (tarjeta):', e.message); await bizSend(chat, '🤝 ' + cap, BIZ_TRI_KB()); }
@@ -10562,14 +10640,14 @@ const srvFull = (s) => !!(srvMax(s) && srvLoad(s) >= srvMax(s)); // v373
 const buyAny = () => { const s = sdPick(), own = ownerUser(); if (!s || !own || !/^https:\/\//.test(siteBase())) return null; const f = { id: 0, ownerId: own.id, serverId: s.id, screens: 1, demo: true }; const ctx = cpCtx(f); return ctx && cpScreens(f, ctx).length ? s : null; };
 const buyOk = () => sdCfg().buyOn !== false && !!db.settings.notices.telegram.token && !!buyAny();
 const buyBusy = new Set();
-async function buyStart(chat, from, extra) {
+async function buyStart(chat, from, extra, scr) {
   if (!licFeat('bot') || !licFeat('pay')) return; // v380
   const uid = String((from && from.id) || chat);
   const mine = db.clients.filter((c) => tkIsMine(c, chat));
   if (mine.length && !extra) return buyExtraAsk(chat); // v373: ya es cliente: ¿otra cuenta? (su menú tiene «Renovar»)
   if (extra) return buyExtra(chat, from, extra.name || '');
   if (!buyOk()) return tg('sendMessage', { chat_id: chat, text: `🛒 Para darte de alta, escríbenos y te la preparamos en un momento:${botContact() ? '\n' + botContact() : ''}`, reply_markup: { inline_keyboard: [[{ text: '💶 Ver precios', callback_data: 'sd:pr' }]] } });
-  const send = (c, again) => tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: `🛒 <b>${again ? 'Aquí tienes otra vez tu enlace' : '¡Genial! Vamos a por tu cuenta'}</b>\n\n1️⃣ Toca <b>«💳 Elegir plan y pagar»</b>\n2️⃣ Elige los meses y las pantallas\n3️⃣ Paga (es seguro 🔒)\n\n⚡ <b>En cuanto pagues</b>, te llegan aquí tu usuario y tu contraseña y ya puedes ver. Sin esperar a nadie.`, reply_markup: { inline_keyboard: [[{ text: '💳 Elegir plan y pagar', url: cpLink(c) }], [{ text: '💶 Ver precios', callback_data: 'sd:pr' }]] } });
+  const send = (c, again) => tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: `🛒 <b>${again ? 'Aquí tienes otra vez tu enlace' : '¡Genial! Vamos a por tu cuenta'}</b>\n\n1️⃣ Toca <b>«💳 Elegir plan y pagar»</b>\n2️⃣ Elige los meses y las pantallas\n3️⃣ Paga (es seguro 🔒)\n\n⚡ <b>En cuanto pagues</b>, te llegan aquí tu usuario y tu contraseña y ya puedes ver. Sin esperar a nadie.`, reply_markup: { inline_keyboard: [[{ text: '💳 Elegir plan y pagar', url: cpLink(c) + ([1, 2, 3, 4].includes(scr) ? '?s=' + scr : '') }], [{ text: '💶 Ver precios', callback_data: 'sd:pr' }]] } });
   // ¿ya tiene una a medias, o una prueba terminada? Se usa esa (con su mismo usuario)
   const prev = db.clients.find((c) => (c.buyPend && c.buyUser === uid && !c.buyExtraOf) || (c.demo && c.selfDemo && c.tgUser === uid && c.status === 'trash'));
   if (prev) { if (prev.buyPend) { prev.buyChat = chat; prev.buyAt = new Date().toISOString(); } else { prev.tgChat = chat; } await lock(async () => { payKeyOf(prev); saveDb(); }); return send(prev, !!prev.buyPend); }

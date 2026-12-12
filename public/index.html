@@ -1995,7 +1995,7 @@ body.lite .newsbtn,body.lite .newsm{display:none!important}
 .fztg-s{display:flex;align-items:center;gap:8px;padding:0 12px;border-radius:12px;border:1px solid var(--line);background:var(--bg2,rgba(255,255,255,.04));margin:0 0 10px;position:sticky;top:0;z-index:2}.fztg-s input{flex:1;border:0;background:transparent;padding:11px 0;font-size:15px;color:inherit;outline:none;min-width:0}.fztg-s small{color:var(--muted);white-space:nowrap}
 .fztg-off{display:inline-flex;align-items:center;gap:4px;margin-top:6px;padding:3px 10px;border-radius:999px;background:rgba(248,113,113,.12);color:#fca5a5;font-size:12.5px;font-weight:600;width:max-content}.fztg-off small{color:var(--muted);font-weight:500}.fztg-r.off b{color:#fca5a5}
 .fztg-t{flex:none;display:flex;flex-direction:column;align-items:flex-end;gap:3px;min-width:110px}.fztg-t b{font-size:26px;line-height:1}.fztg-t small{font-size:11px;color:var(--muted)}
-.fztg-by{display:inline-flex;align-items:center;gap:4px;margin-top:6px;padding:3px 10px;border-radius:999px;background:rgba(42,161,222,.12);color:#7dd3fc;font-size:12.5px;font-weight:600;width:max-content}
+.fztg-by{display:inline-flex;align-items:center;gap:4px;margin-top:6px;padding:3px 10px;border-radius:999px;background:rgba(42,161,222,.12);color:#7dd3fc;font-size:12.5px;font-weight:600;width:max-content;max-width:100%;white-space:normal}
 .tgw{margin:0 0 14px;padding:10px 12px;border-radius:14px;background:var(--raised);border:1px solid var(--line)}.tgw-h{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:0 0 8px}.tgw-h b{font-size:14px}.tgw-h small{color:var(--muted);font-size:12px}
 .tgw-l{display:flex;flex-direction:column;gap:4px}.tgw-r{display:grid;grid-template-columns:30px 1fr auto;align-items:center;gap:2px 10px;padding:7px 8px;border-radius:10px;cursor:pointer;border:1px solid transparent;background:transparent;color:inherit;text-align:left;font:inherit;width:100%}.tgw-r:hover{background:rgba(255,255,255,.04)}.tgw-r.on{border-color:rgba(42,161,222,.55);background:rgba(42,161,222,.1)}
 .tgw-av{grid-column:1;grid-row:1/3;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:13px;background:rgba(42,161,222,.18);color:#7dd3fc}.tgw-r.me .tgw-av{background:rgba(250,204,21,.18);color:#fde68a}
@@ -2770,6 +2770,7 @@ html.look-skel #main .panel > .empty:not(.loading)::before{content:'';display:bl
   .fztg-t{grid-area:t;min-width:0;flex-direction:column;align-items:flex-end;gap:0}.fztg-t small{font-size:10.5px}.fztg-t .fztg-bar,.fztg-t small:last-child{display:none}.fztg-t b{font-size:22px}
   .fztg-k{white-space:nowrap;font-size:11.5px}.fztg-t small{white-space:nowrap}
   .fztg-n{grid-column:1/-1;font-size:13.5px}.fztg-n b{font-size:20px}.fztg-n small{display:block;margin:2px 0 0}
+  .fztg-by{grid-column:1/-1;font-size:12px} /* v441: que la frase del desglose no descoloque la tarjeta */
   .fztg-who{grid-column:1/-1}.fztg-p{font-size:12px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .fztg::after{content:"";grid-column:1/-1;display:block;height:6px;border-radius:9px;background:linear-gradient(90deg,#2aa1de var(--tgp,0%),var(--raised) var(--tgp,0%))}
   .sec-h{flex-direction:column;align-items:flex-start;gap:2px}
@@ -2893,6 +2894,19 @@ html.look-skel #main .panel > .empty:not(.loading)::before{content:'';display:bl
 .fsp-l em{font-style:normal;color:#22c55e;font-weight:700;font-size:12.5px}.fsp-f{margin:12px 0 0;font-size:13px;color:var(--muted)}
 .simplebar{display:flex;align-items:center;gap:8px;margin:0 0 14px;padding:10px 14px;border-radius:14px;background:rgba(34,197,94,.08);border:1px solid rgba(34,197,94,.3);font-size:13.5px}.simplebar span{flex:1}
 .fee-g{display:grid;gap:8px}.fee-r{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.fee-r b{min-width:170px;font-size:14px}@media(max-width:560px){.fee-r b{min-width:100%}}
+/* v445: que el Resumen nunca se salga de la pantalla en el móvil (con letra grande o pantallas estrechas) */
+.fz-today .fzt-b{white-space:normal;min-width:0;text-align:center}
+.fz-today .fzt-c{overflow-wrap:anywhere;line-height:1.25}
+.fz,.fz>*,.fz-today,.fztg{min-width:0;max-width:100%}
+.fztg-off,.fztg-by{max-width:100%;white-space:normal}
+@media (max-width:560px){
+  .fztg{grid-template-columns:auto minmax(0,1fr) auto}
+  .fztg-k{white-space:normal;overflow-wrap:anywhere}
+  .fztg-t small{white-space:normal;text-align:right}
+  .fztg-q{max-width:100%}
+  .fz-hero.sm .fz-ha{grid-template-columns:repeat(2,minmax(0,1fr))}.fz-hero.sm .fz-ha .btn{min-width:0;white-space:normal}
+}
+@media (max-width:900px){html,body{overflow-x:clip}}
 </style>
 </head>
 <body>
@@ -8772,6 +8786,11 @@ document.addEventListener('submit', async (e) => {
 /* ---------- Novedades: lo que ha ido cambiando en el panel (lo más nuevo arriba) ---------- */
 let MAIN_PANEL = true; /* v404: false en los paneles alquilados */
 const NEWS = [
+  { v: 445, d: '2026-12-12', items: ['📱 Arreglado el Resumen en el móvil: la tarjeta del bot de Telegram ya no empuja la pantalla hacia un lado, la barra de abajo vuelve a verse entera y los textos de «Hoy en tu negocio» ya no se montan', '🖥️ En tablet y PC todo sigue igual que antes'], team: ['📱 Arreglado el Resumen en el móvil: ya no se descoloca'] },
+  { v: 444, d: '2026-12-12', items: ['🤖 El bot de Telegram ya contesta solo dos dudas típicas de los clientes, sin pasártelas a ti', '👤 «¿Hay perfiles?», «¿los favoritos son de cada uno?»: le explica con cariño que es <b>un solo usuario</b>, que los favoritos son los mismos en todas sus pantallas y que lo único que cambia es <b>cuántas pantallas pueden ver a la vez</b> (no es como Netflix o Disney+)', '🔀 «¿Puedo cambiar de servidor cuando me caduque?»: le dice que sí, al renovar, que lo hace el equipo y que en el servidor nuevo los favoritos empiezan de cero. Solo si toca <b>«Quiero cambiar de servidor»</b> te llega el aviso'], own: [] },
+  { v: 443, d: '2026-12-12', items: [], own: ['🌙 Fuera de tu horario de atención (el de siempre, el que tienes puesto en el asistente), a quien quiere contratar el bot le dice con cariño que la <b>atención personal está cerrada</b>, pero que <b>él le ayuda en todo y es muy fácil</b>', '✨ Le da los pasos (tocar, «Iniciar», pagar y listo) y el botón para tener su cuenta al momento. Si escribe dudas, le vuelve a animar con el botón y a ti solo te deja la nota apuntada', '👋 También en el saludo y en «Prefiero hablar contigo»: quien no es cliente ve «Contratar ya» y no le dice que espere'] },
+  { v: 442, d: '2026-12-12', items: [], own: ['⚡ Tu chat privado ya no deja escapar a quien quiere contratar: al elegir pantallas y meses le sale el botón <b>«¡Lo quiero ya! Pagar y ver al momento»</b>. Paga y al momento le llegan su usuario y su contraseña, sin esperar a nadie', '🚫 Si quiere contratar, el bot <b>nunca le dice «mañana»</b>: le asegura que el equipo ya está avisado y que le ayudáis enseguida, y le vuelve a ofrecer pagar ya o la prueba gratis', '🔥 Te llega un aviso urgente al momento: «¡Cliente nuevo! Fulano quiere contratar» con su plan y el botón para abrir su chat', '💬 Si escribe «quiero contratar», «cuánto cuesta» o «precios», va directo a elegir su plan (sin preguntarle antes «sobre qué es»)', '🛒 En el menú del chat privado, quien no es cliente ve «⚡ Contratar ya · cuenta al momento»'] },
+  { v: 441, d: '2026-12-11', items: ['📲 Arreglada la tarjeta del bot de Telegram en el móvil: el título, «Buscar» y el total vuelven a quedar dentro y en su sitio'], team: ['📲 Arreglada la tarjeta del bot de Telegram en el móvil'] },
   { v: 439, d: '2026-12-11', items: ['👥 Bot de Telegram en el Resumen: al tocar la tarjeta ves <b>cuántos clientes con el bot tiene cada uno</b> (tú, admins, resellers y subresellers), con su porcentaje. Toca un nombre y la lista muestra solo los suyos'], team: ['👥 Bot de Telegram en el Resumen: si tienes subresellers, al tocar la tarjeta ves cuántos clientes con el bot tiene cada uno de tu equipo'] },
   { v: 438, d: '2026-12-10', items: [], own: ['🔐 Tu chat privado, al pedir renovar: antes de nada pide el usuario y la contraseña de la app para saber que es él. Si no los da, insiste con cariño y le explica dónde encontrarlos; si da solo el usuario, le pide la contraseña; y si falla 4 veces o no los encuentra, te lo pasa (nunca te enseña la contraseña que escribió)', '👣 En cuanto sabe que es él, le lleva paso a paso a renovar (4 pasos, con «😕 No me sale» y aviso a los 15 minutos), igual que en el bot. Y a partir de ahí le reconoce en tu chat privado para todo lo demás'] },
   { v: 437, d: '2026-12-10', items: [], own: ['💬 Tu chat privado habla casi como una persona: «escribiendo…» al ritmo de cada mensaje, mensajes largos en dos trocitos, «déjame que lo miro 🔎» antes de buscar, frases que cambian cada vez y saludo según la hora («buenas noches, Pablo» o «¡hola otra vez!»)', '🙏 Contesta natural a «gracias», «vale» y «adiós» (con un ❤️ o 👍 en su mensaje) en vez de sacar el menú', '⏸️ Si escribe en varios mensajes seguidos («hola», «mira», «que me toca renovar»), espera a que termine y contesta una sola vez a todo junto', '🤫 Sigue callándose cuando escribes tú en ese chat'] },
