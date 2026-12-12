@@ -5466,12 +5466,29 @@ const TK_FAVS = /\b(favorito|favoritos|mi lista|mis listas|lista de favoritos)\b
 const TK_FAVS_BAD = /\b(desaparecid[oa]s?|borrad[oa]s?|perdid[oa]s?|no (me )?(salen|aparecen|sale|aparece|estan|esta)|se (me )?han (ido|borrado|perdido)|no puedo (anadir|poner|guardar|quitar)|no me deja)\b/;
 /** v444: «¿Puedo cambiar de servidor cuando me caduque / al renovar?» */
 const TK_CAMBIOSRV = /\b((cambiar|cambio|cambiarme|cambiarla|cambiarlo|cambias|cambiais|cambiariais|cambiarias|cambiamos|pasar|pasarme|pasarla|pasarlo|pasais|pasariais|mover|moverme|moverla|moverlo|trasladar|trasladarme|elegir|escoger|irme) (me |te |nos )?((de|a|al|el|mi|la|otro|otra|un|una|cuenta|linea) )*(servidor|server|servidores)|(otro|distinto|diferente|nuevo) (servidor|server)|(servidor|server) (distinto|diferente|nuevo))\b/;
+/** v447: peticiones dichas con otras palabras: «¿lo podéis subir?», «me gustaría que pusierais…», «he buscado la serie X y no me sale», «no la tenéis», «falta la temporada 3» */
+const TK_PEDIR2 = /\b((podeis|podriais|podrias|puedes|pueden|podrian|se puede|se podria|seria posible|es posible|hay forma de|hay manera de|hay posibilidad de|habria forma de|habria manera de|si (podeis|puedes|pudierais|se pudiera|se puede))( me| nos)?( (lo|la|los|las))? (subir|poner|anadir|agregar|meter|traer|conseguir|incluir|cargar)(la|lo|las|los)?|(lo|la|los|las|me lo|me la|nos lo|nos la) (podeis|podriais|podrias|puedes|pueden|podrian|pudierais) (subir|poner|anadir|agregar|meter|traer|conseguir|incluir|cargar)|(subais|subierais|subieseis|pusierais|pusieseis|pongais|anadais|anadierais|anadieseis|agregueis|agregarais|metais|metierais|trajerais|traigais|incluyais|incluyerais|consigais|consiguierais|subireis|pondreis|anadireis)|(os|te|les) (pido|pediria|queria pedir|quiero pedir) (una |un |la |el |unas |unos )?(peli|pelis|pelicula|peliculas|serie|series|documental|documentales|temporada|saga|cosa|cosas|contenido|titulo)|(me|nos) (gustaria|encantaria) (que (estuviera|estuviese|tuvierais|tuvieseis|hubiera|subierais|pusierais|anadierais))|(pedir|pido|pedimos|solicitar|solicito) (cosas|contenido|titulos|algo|una cosa)|(peticion|peticiones) (de|para) (pelis?|peliculas?|series?|documentales?|contenido))\b/;
+const TK_REQ_WHAT = /\b(peli|pelis|pelicula|peliculas|serie|series|documental|documentales|docu|temporada|temporadas|capitulos|episodios|saga|anime|programa|reality|titulo)\b/;
+const TK_REQ_MISS = /\b(no (me |la |lo |las |los )?(sale|salen|aparece|aparecen|encuentro|encuentra|veo)|no (la|lo|las|los) (teneis|tienen|tienes|hay|encuentro|veo)|no (esta|estan) (en|disponible|disponibles|subid[oa]s?|puest[oa]s?)|no (esta|estan)$|no (la|lo) habeis (subido|puesto)|falta|faltan|me falta|echo en falta|no hay manera de encontrar)\b/;
+const TK_REQ_CTX = /\b(he buscado|busque|busco|buscando|lo he buscado|la he buscado|en la plataforma|en el catalogo|en la app|en el servidor|en vuestra|en el buscador|teneis|tienen|subir|subid[oa]|esta en (netflix|hbo|max|disney|prime|amazon|movistar|filmin|apple|skyshowtime|atresplayer|rtve)|sale en (netflix|hbo|max|disney|prime|amazon|movistar|filmin|apple|skyshowtime)|(la|las) (siguiente|nueva|ultima|tercera|segunda|cuarta|quinta) temporadas?|temporada \d+)\b/;
+const TK_REQ_FAULT = /\b(no (me )?(va|funciona|carga|arranca|empieza|se ve|se oye|reproduce)|se (me )?(para|queda|congela|traba|cuelga|corta|ve mal)|corta|cortes|tirones|pixelad[oa]|sin (sonido|audio|imagen)|el (audio|sonido)|los subtitulos|subtitulos|pantalla negra|error|en ingles|idioma)\b/;
+/** ¿Quiere pedir algo (aunque lo diga a su manera)? */
+const TK_REQ_MISS2 = /\b(no (la|lo|las|los) (teneis|tienen|habeis subido|habeis puesto)|no (esta|estan) disponibles?|no (esta|estan) (la|el|los|las) .{2,60} en (la plataforma|el catalogo|la app|el servidor)|falta(n)? (la|el|los|las) .{0,20}(temporada|temporadas|capitulos|episodios|parte|entrega))\b/;
+const tkWantsReq = (n) => TK_PEDIR.test(n) || TK_PEDIR2.test(n) || (TK_REQ_WHAT.test(n) && !TK_REQ_FAULT.test(n.replace(/\bno me sale\b/g, '')) && (TK_REQ_MISS2.test(n) || (TK_REQ_MISS.test(n) && TK_REQ_CTX.test(n))));
+/** v447: el título, si lo dice claro («un documental llamado X», «la serie que se llama X», «X» entre comillas) */
+function tkReqTitle(raw) {
+  const t = String(raw || '');
+  let m = /[«"“]([^«»"“”\n]{2,60})[»"”]/.exec(t) || /\b(?:llamad[oa]s?|que se llama|que se llaman|titulad[oa]s?|con el (?:nombre|t[ií]tulo) de|de nombre)\s+([^,.;:!?¿¡()\n]{2,70})/i.exec(t);
+  if (!m) return '';
+  let x = m[1].replace(/\s+(?:y|pero|porque|que|he|lo|la|los|las|si|no s[eé]|me|os|ya|en (?:la|el) (?:plataforma|app|servidor))\s+(?:he|lo|la|las|los|no|me|os|ya|vi|visto|buscado|busqu[eé]|est[aá]|sale|sali[oó]|ten[eé]is|pod[eé]is|se|si)\b.*$/i, '').replace(/\s+(?:y|pero|porque|he|lo|si)\s*$/i, '').trim();
+  return x.length >= 2 && x.length <= 60 ? x : '';
+}
 function tkIntent(raw) {
   const n = tkNorm(raw), w = n.split(' ').filter(Boolean).length;
   if (!n) return { k: 'risa' }; // solo emojis
   if (/^((ja|je|ji|jo|ha|he)+j?|xd+|lol|jaj+a*|jej+e*)( (ja|je|xd)+)*$/.test(n)) return { k: 'risa' };
   if (/\b(hablar|habla|hablo) con (alguien|una persona|una persona real|un humano|vosotros|usted|el equipo|soporte|el jefe|el encargado|el administrador)\b|\b(persona real|un humano|un agente|operador|atencion al cliente|me atienda alguien|que me llamen|llamame|quiero hablar)\b/.test(n)) return { k: 'human' };
-  if (TK_LIO.test(n) && !TK_PEDIR.test(n)) return { k: 'lio' }; // v440: «cómo pido una peli» no es lío: es una petición // v418: «cómo lo hago», «no me aparece», «no me aclaro»… → le enseño paso a paso
+  if (TK_LIO.test(n) && !tkWantsReq(n)) return { k: 'lio' }; // v440: «cómo pido una peli» no es lío: es una petición // v418: «cómo lo hago», «no me aparece», «no me aclaro»… → le enseño paso a paso
   if (/\b(darme de baja|dar de baja|me doy de baja|cancelar|anular|no quiero seguir|no voy a renovar|no renuevo|dejarlo)\b/.test(n)) return { k: 'baja' };
   if (/\b(no me deja entrar|no puedo entrar|no consigo entrar|no entra|contrasena (es )?incorrecta|usuario (es )?incorrecto|(usuario|contrasena|datos) (no valid[oa]s?|incorrect[oa]s?|no (me )?(funciona|vale|sirve)n?)|mi cuenta no (funciona|va)|no (me )?funciona (mi|la) cuenta|arregla(r|me)? (mi |la )?cuenta|reparar|me ha echado|me ha sacado|cerrado (la )?sesion)\b/.test(n)) return { k: 'fix' };
   if (/\b(pago manana|pagar manana|manana (te |os )?(pago|hago (el |un )?bizum|lo pago|pagare|transfiero)|(te |os )?(hago|mando) (el |un )?bizum manana|pago el lunes|cuando cobre|te pago manana|os pago manana|lo pago manana|no puedo pagar (ahora|hoy)|ahora no puedo pagar|bizum manana|mas tiempo|un dia mas|prorroga|cortesia)\b/.test(n)) return { k: 'grace' };
@@ -5481,6 +5498,7 @@ function tkIntent(raw) {
   if (/\b(cuando (me )?(caduca|vence|termina|acaba|se acaba|expira)|cuantos dias|cuanto me queda|cuanto tiempo me queda|hasta cuando|fecha de (caducidad|vencimiento)|me queda(n)? dias|caducado|se me ha caducado|ha caducado|vencid[oa])\b/.test(n)) return { k: 'estado' };
   if (/\b(reportar|reporto|reporte|avisar de (un )?(error|fallo)|aviso de (un )?(error|fallo)|quiero avisar|hay un error|tengo un error|un fallo en|error en (el )?servidor)\b/.test(n)) return { k: 'reporte' };
   if (TK_PEDIR.test(n) && !/\b(poner|subir|anadir|meter|traer) (la |el )?(peli |pelicula |serie )?[a-z0-9]{3,}/.test(n.replace(/\b(algo|contenido|una peli|una serie|una pelicula)\b/g, ''))) return { k: 'pedirsrv' };
+  if (tkWantsReq(n) && !/^(?:podeis|puedes|podriais|podrias|me podeis|me puedes) (?:poner|subir|anadir|añadir|meter|traer)(?: la| el)?(?: peli| pelicula| serie)?\s+(.{2,60})$/.test(n)) return { k: 'pedirsrv' }; // v447: pedido con otras palabras → la petición de siempre (¿para qué servidor?)
   if (/\b(otra cuenta|segunda cuenta|una cuenta (nueva )?para|cuenta (nueva )?para (mi|un|una|el|la)|crear(le)? (una )?cuenta|hacer(le)? (una )?cuenta|abrir(le)? (una )?cuenta|dar de alta a|darle de alta|quiere (una )?cuenta|tambien quiere|quiere apuntarse|para mi (hermano|hermana|madre|padre|amigo|amiga|hijo|hija|primo|prima|novia|novio|mujer|marido|tio|tia|abuelo|abuela|cunado|cunada|suegro|suegra|vecino|vecina|familia|familiar|pareja|compi|companero|companera))\b/.test(n)) return { k: 'otra' };
   if (/\b(cuanto cuesta|cuanto vale|cuanto es|cuanto sale|precio|precios|tarifa|tarifas|planes|ofertas?|descuento)\b/.test(n)) return { k: 'precios' };
   if (/\b(renovar|renuevo|renueva|renovacion|pagar|pago|pagarte|pagaros|bizum|paypal|tarjeta|transferencia|abonar|suscribirme|seguir otro mes|otro mes|un mes mas)\b/.test(n)) return { k: 'renovar' };
@@ -5707,7 +5725,7 @@ async function botTalk(chat, list, text, msg) {
       { const r = tkNight(); if (r) return tkCard(chat, () => tkNightCard(name, r.open), `${tkClosedTxt(r)}\n\n✍️ Si aun así quieres dejarnos un mensaje, escríbemelo y lo vemos ${r.when} a primera hora.`, tkSelfKb()); }
       return tkSay(chat, `¡Claro${name ? ', ' + name : ''}! 🙂 Cuéntame en un mensaje qué necesitas y se lo paso ahora mismo a una persona del equipo.`);
     case 'fix': return tkFix(chat, list);
-    case 'pedirsrv': if (!alive) return botReply(chat, 'pedir', list); tkPendTitle.delete(chat); tkReqSrvMap.delete(chat); return tkAskReqSrv(chat, list);
+    case 'pedirsrv': { if (!alive) return botReply(chat, 'pedir', list); const tt = tkReqTitle(text); if (tt) tkPendTitle.set(chat, { t: tt, at: Date.now() }); else tkPendTitle.delete(chat); tkReqSrvMap.delete(chat); return tkAskReqSrv(chat, list); } // v447: si dijo el título, ya va apuntado
     case 'reporte': { if (!alive) return botReply(chat, 'problemas', list); const r = await tkAskFaultSrv(chat, list, 'otro', ''); if (r === false) { probWait.set(chat, { k: 'otro', dev: '', at: Date.now() }); return tkSay(chat, `🛠️ <b>Cuéntame qué te pasa${name ? ', ' + name : ''}</b> y lo apunto para el equipo. Si puedes, mándame también una foto del error 📸`, null, true); } return r; }
     case 'otra': if (alive && tkInBiz()) { const bot = db.settings.notices.telegram.bot; return tkSay(chat, `🎉 ¡Qué bien${name ? ', ' + name : ''}! La cuenta nueva se crea desde <b>tu bot personal</b>, paso a paso y en un minuto 👇`, bot ? tkKb([[{ text: '🤖 Abrir mi bot y crearla', url: `https://t.me/${bot}?start=${tgCode(bestAcc(list))}`, style: 'success' }]]) : null, true); }
     case 'otra2': if (alive) return buyExtraAsk(chat); await intro(`Para crear otra cuenta, primero tiene que estar activa la tuya${name ? ', ' + name : ''} 🙂 Renuévala y te ayudo al momento 👇`); return botReply(chat, 'renovar', list);
@@ -9490,6 +9508,7 @@ route('PUT', '/api/self-demo', SUPER, ({ me, body }) => lock(async () => {
   const cf = db.settings.selfDemo, b = body || {};
   if (b.on !== undefined) { cf.on = !!b.on; if (cf.on && !db.settings.notices.telegram.token) throw new HttpError(400, 'Primero conecta el bot de Telegram en Bot › Conexión del bot.'); }
   if ([1, 2, 3, 4, 6, 12, 24, 48].includes(Number(b.hours))) cf.hours = Number(b.hours);
+  if (b.quality === '4k') b.quality = 'k4'; // v446: el desplegable mandaba «4k» y no se guardaba
   if (QUALITIES[b.quality]) cf.quality = b.quality;
   if (Number.isInteger(Number(b.perDay)) && Number(b.perDay) >= 0 && Number(b.perDay) <= 500) cf.perDay = Number(b.perDay);
   if (Array.isArray(b.servers)) { const ok = new Set(db.servers.map((x) => x.id)); cf.servers = b.servers.map(Number).filter((x) => ok.has(x)); }
@@ -9525,8 +9544,12 @@ route('PUT', '/api/self-demo', SUPER, ({ me, body }) => lock(async () => {
       if (x.remove) cf.links = L.filter((y) => y !== l); else if (x.on !== undefined) l.on = !!x.on;
     }
   }
-  addLog('ajustes', null, `Demo automática: ${cf.on ? 'encendida' : 'apagada'}, ${sdHoursText(cf.hours)}, máx. ${cf.perDay || 'sin límite'} al día`, me);
-  saveDb(); return { ok: true };
+  addLog('ajustes', null, `Demo automática: ${cf.on ? 'encendida' : 'apagada'}, ${sdHoursText(cf.hours)}, ${QUALITIES[cf.quality] || 'Básico'}, máx. ${cf.perDay || 'sin límite'} al día`, me);
+  saveDb();
+  // v446: aviso si ninguno de los servidores elegidos tiene ese contenido configurado
+  const qq = QUALITIES[cf.quality] ? cf.quality : 'basico', sl = sdServers();
+  const warn = sl.length && !sl.some((x) => packageReady(x, qq)) ? `Ojo: el contenido ${QUALITIES[qq]} no está configurado en tus servidores de demo (Servidores › Contenido). Hasta que lo esté, las demos no se podrán crear.` : '';
+  return { ok: true, quality: qq, ...(warn ? { warn } : {}) };
 }));
 /* v291: «Uso del bot» y «Lo que buscan y no tenemos» (solo el superadministrador) */
 route('GET', '/api/bot-stats', SUPER, () => {
@@ -9900,7 +9923,9 @@ function sdServers() {
   return db.servers.filter((s) => !s.off && ['emby', 'jellyfin'].includes(kindOf(s)) && (!allow.length || allow.includes(s.id)));
 }
 function sdPick() {
-  const list = sdServers().map((s) => ({ s, free: srvMax(s) ? srvMax(s) - srvLoad(s) : 1e6 })).filter((x) => x.free > 0).sort((a, b) => b.free - a.free);
+  const all = sdServers().map((s) => ({ s, free: srvMax(s) ? srvMax(s) - srvLoad(s) : 1e6 })).filter((x) => x.free > 0).sort((a, b) => b.free - a.free);
+  // v446: primero los servidores que tienen configurado el contenido elegido (Básico o 4K)
+  const q = QUALITIES[sdCfg().quality] ? sdCfg().quality : 'basico', ready = all.filter((x) => packageReady(x.s, q)), list = ready.length ? ready : all;
   return list.length ? list[0].s : null;
 }
 const sdToday = () => db.clients.filter((c) => c.selfDemo && String(c.createdAt) === today()).length;
@@ -10071,6 +10096,10 @@ function bizMsg(m, jobs, again, held) {
       void mm0;
       const it = tkIntent(tkSplitHello(text) || text);
       if (tkNight() || TK_BIZ_DAY.has(it.k) || (CF_CONTENT.test(tkNorm(text)) && CF_BAD.test(tkNorm(text)))) { /* v419: también «me falla la serie X» → ficha del fallo */ x.menuAt = now; botStat('bizTalk'); const bc = cn.id, mm = m, ll = tb.list; jobs.push(() => { bizSeq(mm.chat.id, () => tkBizRun(bc, mm.chat.id, ll, () => botTalk(mm.chat.id, ll, text, mm))); }); return; }
+    } else if (['pedirsrv', 'pedir'].includes(tkIntent(tkSplitHello(text) || text).k) && !(x.petAt && now - x.petAt < 10 * 60000)) { // v447: pide una peli o serie y aún no sabemos qué cuenta es: primero le identificamos y luego la petición de siempre
+      x.petAt = now; x.menuAt = now; botStat('bizpet'); if (tkOn()) bizReact(m.chat.id, m.message_id, '👍');
+      const it1 = tkIntent(tkSplitHello(text) || text), tt = tkReqTitle(text) || (it1.k === 'pedir' && it1.q) || '', fr1 = m.from;
+      jobs.push(() => { bizSeq(m.chat.id, () => bizPetAsk(m.chat.id, fr1, tt)); }); return;
     }
   }
   { const sk = tkOn() && text && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000) && x.menuAt && bizSmall(text); // v437: «gracias», «vale», «adiós»: le contestamos natural (sin sacar el menú)
@@ -10125,6 +10154,25 @@ async function bizRenAsk(chat, from, again) {
     '🔐 Primero necesito saber <b>que eres tú</b>, así nadie más puede tocar tu cuenta.', '',
     'Escríbeme tu <b>usuario</b> y tu <b>contraseña</b> de la app <i>(los que pones para entrar a ver las pelis)</i>, en un mensaje, así:', '', '<code>usuario contraseña</code>'].join('\n'), BIZ_RNKB());
 }
+/* v447: pide contenido en tu chat privado y no sabemos qué cuenta es: le pedimos usuario y contraseña (como al renovar) y seguimos con la petición de siempre */
+async function bizPetAsk(chat, from, title) {
+  const x = bizSt()[String(chat)] || (bizSt()[String(chat)] = {}); x.wait = { k: 'ren', pet: true, t: String(title || '').slice(0, 80), exp: Date.now() + 45 * 60000, tries: 0, user: '' }; x.menuAt = Date.now(); saveDb();
+  const f = bizF(from), t = x.wait.t;
+  return bizSend(chat, [tkPick([`🙋 <b>¡Claro que sí${f}! Puedes pedirnos pelis, series y documentales por aquí</b> 😊`, `🙋 <b>¡Pues claro${f}! Por aquí puedes pedirnos lo que quieras ver</b> 😊`]), t ? `\n📝 Me apunto «<b>${hEsc(t)}</b>».` : '', '',
+    '🔐 Primero necesito saber <b>cuál es tu cuenta</b>, para ver en qué servidor estás y que la petición vaya al sitio bueno.', '',
+    'Escríbeme tu <b>usuario</b> y tu <b>contraseña</b> de la app <i>(los que pones para entrar a ver las pelis)</i>, en un mensaje, así:', '', '<code>usuario contraseña</code>'].filter((l, i) => l || i !== 1).join('\n'), BIZ_RNKB());
+}
+async function bizPetGo(chat, from, c, title) {
+  const cn = bizCn(chat);
+  await bizSend(chat, `✅ <b>${tkPick(['¡Perfecto, eres tú!', '¡Ya está, eres tú!', '¡Comprobado!'])}</b> Vamos con tu petición 🍿`, undefined, null, { whole: true });
+  if (!cn) return;
+  await bizWait(500);
+  return tkBizRun(cn.id, chat, [c], () => { // la petición de siempre: ¿para qué servidor? y paso a paso
+    if (!botAlive([c])) return botReply(chat, 'pedir', [c]);
+    if (title) tkPendTitle.set(chat, { t: title, at: Date.now() }); else tkPendTitle.delete(chat);
+    tkReqSrvMap.delete(chat); return tkAskReqSrv(chat, [c]);
+  });
+}
 /** cuando ya sabemos que es él: le decimos cómo está su cuenta y le llevamos paso a paso */
 async function bizRenGo(chat, from, c) {
   const x = bizSt()[String(chat)] || (bizSt()[String(chat)] = {});
@@ -10147,13 +10195,13 @@ async function bizRenTry(chat, from, text) {
   const kb = BIZ_RNKB(), helpTxt = '<i>Lo tienes en el mensaje que te mandamos al contratar, o en la app: es lo que escribes para entrar.</i>';
   const fail = async (msg) => {
     w.tries = (w.tries || 0) + 1; saveDb();
-    if (w.tries >= 4) { delete x.wait; x.tri = { t: 'pay', a: 'ren', b: '', extra: `No consiguió darnos su usuario y contraseña (usuario que probó: ${String(w.user || toks[0] || '?').slice(0, 30)})`, at: new Date().toISOString() }; saveDb(); return bizHandoff(chat, from, '🔄 quiere renovar'); }
+    if (w.tries >= 4) { delete x.wait; x.tri = w.pet ? { t: 'ot', a: '', b: '', extra: `Quiere pedir contenido${w.t ? ` («${w.t}»)` : ''}, pero no consiguió darnos su usuario y contraseña (usuario que probó: ${String(w.user || toks[0] || '?').slice(0, 30)})`, at: new Date().toISOString() } : { t: 'pay', a: 'ren', b: '', extra: `No consiguió darnos su usuario y contraseña (usuario que probó: ${String(w.user || toks[0] || '?').slice(0, 30)})`, at: new Date().toISOString() }; saveDb(); return bizHandoff(chat, from, w.pet ? '🙋 quiere pedir una peli o serie' : '🔄 quiere renovar'); }
     return bizSend(chat, msg + `\n\n<i>${4 - w.tries === 1 ? 'Te queda 1 intento y luego te ayuda una persona 🙂' : ''}</i>`.replace(/\n\n<i><\/i>$/, ''), kb);
   };
   // no nos da los datos (escribe otra cosa): insistimos con cariño
   if (!toks.length || toks.length > 3 || /\b(no se|ni idea|no lo se|no me acuerdo|no recuerdo|que es eso|para que|no tengo)\b/.test(words.join(' '))) {
     if (/\b(no me acuerdo|no recuerdo|no lo se|no se|ni idea|no tengo)\b/.test(words.join(' '))) return bizCallback({ message: { chat: { id: chat }, message_id: 0 }, from, data: 'bz:rnx', id: '' });
-    return fail(['😊 Te entiendo. Lo necesito para <b>encontrar tu cuenta</b> y que <b>nadie más pueda renovarla ni tocarla</b> 🔒', '', 'Escríbeme solo tu <b>usuario</b> y tu <b>contraseña</b>, así:', '<code>usuario contraseña</code>', '', helpTxt].join('\n'));
+    return fail([w.pet ? '😊 Te entiendo. Lo necesito para <b>encontrar tu cuenta</b> y saber <b>en qué servidor estás</b> 🔒' : '😊 Te entiendo. Lo necesito para <b>encontrar tu cuenta</b> y que <b>nadie más pueda renovarla ni tocarla</b> 🔒', '', 'Escríbeme solo tu <b>usuario</b> y tu <b>contraseña</b>, así:', '<code>usuario contraseña</code>', '', helpTxt].join('\n'));
   }
   if (tkOn()) { await bizSend(chat, tkPick(['Un segundito, lo compruebo 🔎', 'Déjame que lo miro… 🔎', 'Vale, lo miro ahora mismo 🔎', 'A ver… 🔎']), undefined, null, { whole: true }); await bizWait(800 + Math.random() * 900); }
   let user = '', pass = '';
@@ -10171,6 +10219,7 @@ async function bizRenTry(chat, from, text) {
     w.user = ''; return fail(['😅 <b>No me coincide ese usuario.</b>', '', 'Revísalo con calma y escríbemelo otra vez, así:', '<code>usuario contraseña</code>', '', helpTxt].join('\n'));
   }
   delete x.wait; x.acc = c.id; x.accOk = true; x.accAt = Date.now(); saveDb();
+  if (w.pet) { addLog('aviso', c, 'Quiere pedir contenido desde tu chat privado de Telegram (comprobado con su contraseña)', null); return bizPetGo(chat, from, c, w.t); } // v447
   addLog('aviso', c, 'Ha pedido renovar desde tu chat privado de Telegram (comprobado con su contraseña)', null);
   return bizRenGo(chat, from, c);
 }
@@ -10538,7 +10587,7 @@ async function bizCallback(cq) {
     const x = bizSt()[String(chat)] || (bizSt()[String(chat)] = {}); if (x.wait && x.wait.k === 'ren') x.wait.exp = Date.now() + 45 * 60000; else x.wait = { k: 'ren', exp: Date.now() + 45 * 60000, tries: 0, user: '' }; saveDb();
     return bizSend(chat, ['😊 <b>No pasa nada, es muy normal.</b> Mira aquí:', '', '1️⃣ En el <b>mensaje que te mandamos al contratar</b>: busca en este chat o en WhatsApp la palabra <b>«usuario»</b>.', '2️⃣ En la <b>app de la tele o del móvil</b>: a veces sale tu usuario en la pantalla de entrar.', '3️⃣ Si lo apuntaste en un <b>papel o en notas</b> del móvil 📝', '', 'Cuando lo tengas, escríbemelo así:', '<code>usuario contraseña</code>'].join('\n'), { inline_keyboard: [[{ text: '🙋 No lo encuentro: que me ayuden', callback_data: 'bz:rnh' }]] });
   }
-  if (data === 'bz:rnh') { const x = bizSt()[String(chat)] || (bizSt()[String(chat)] = {}); const u = x.wait && x.wait.user; delete x.wait; x.tri = { t: 'pay', a: 'ren', b: '', extra: u ? `No recuerda su contraseña (usuario: ${u})` : 'No recuerda su usuario ni su contraseña', at: new Date().toISOString() }; saveDb(); return bizHandoff(chat, cq.from, '🔄 quiere renovar'); }
+  if (data === 'bz:rnh') { const x = bizSt()[String(chat)] || (bizSt()[String(chat)] = {}); const u = x.wait && x.wait.user, pet = x.wait && x.wait.pet, pt = x.wait && x.wait.t; delete x.wait; x.tri = pet ? { t: 'ot', a: '', b: '', extra: `Quiere pedir contenido${pt ? ` («${pt}»)` : ''}. ${u ? `No recuerda su contraseña (usuario: ${u})` : 'No recuerda su usuario ni su contraseña'}`, at: new Date().toISOString() } : { t: 'pay', a: 'ren', b: '', extra: u ? `No recuerda su contraseña (usuario: ${u})` : 'No recuerda su usuario ni su contraseña', at: new Date().toISOString() }; saveDb(); return bizHandoff(chat, cq.from, pet ? '🙋 quiere pedir una peli o serie' : '🔄 quiere renovar'); }
   if (data === 'bz:ok') return bizSend(chat, '🎉 <b>¡Qué bien, me alegro mucho!</b> Que lo disfrutes 🍿\n\nSi alguna vez vuelve a fallar, escríbeme y lo miramos juntos. ¡Aquí estamos! 💙', undefined, null, { effect: '5107584321108051014' });
   if (data === 'bz:link') { // v330: pedir su bot personal (antes comprobamos que es él con su usuario y contraseña)
     const x = bizSt()[String(chat)] || (bizSt()[String(chat)] = {});
