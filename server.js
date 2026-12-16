@@ -48,6 +48,14 @@ const DEFAULT_NOTICES = {
 };
 const TG_API = process.env.TG_API || 'https://api.telegram.org';
 const MONTHS = [1, 3, 6, 12];
+/* v449: lo máximo que se ofrece al contratar o renovar (6 meses por defecto en el panel principal) y el plan recomendado (3 meses).
+   Se cambia en Ajustes › Ventas. Las cuentas que ya tienen 1 año se respetan: solo cambia lo que se ofrece de aquí en adelante. */
+const salesCfg = () => (db && db.settings && db.settings.sales) || {};
+const OFFER_M = (c) => { const a = salesCfg().months; let ok = Array.isArray(a) ? MONTHS.filter((m) => a.map(Number).includes(m)) : []; if (!ok.length) ok = LIC_CLIENT ? MONTHS.slice() : [1, 3, 6]; return c && c.allow12 && !ok.includes(12) ? [...ok, 12] : ok; }; // c.allow12: a ese cliente sí se le ofrece 1 año
+const maxM = () => Math.max(...OFFER_M());
+const recM = () => { const s0 = salesCfg(); if (s0.recMonths === 0) return 0; const v = Number(s0.recMonths); return OFFER_M().includes(v) ? v : (LIC_CLIENT ? 0 : OFFER_M().includes(3) ? 3 : 0); };
+const mTxt = (m) => (m === 12 ? '1 año' : m === 1 ? '1 mes' : m + ' meses');
+const mListTxt = (arr) => { const a = arr.map(String); return a.length > 1 ? a.slice(0, -1).join(', ') + ' o ' + a[a.length - 1] : a[0]; };
 const SCREENS = [1, 2, 4];
 /** 3 pantallas: desde la v412, para todos (precio a mitad de camino entre 2 y 4 si no tiene precio propio) */
 const scrOk3 = (me, n, cur) => SCREENS.includes(n) || n === 3; // v412: 3 pantallas para todos (antes solo el superadministrador)
@@ -158,8 +166,9 @@ function loadDb() {
       outage: { on: false, chat: '', thread: 0, delay: 3, name: true, ...(g.outage || {}) }, survey: { on: false, days: 30, since: '', ...(g.survey || {}) },
       epAlert: { on: true, ...(g.epAlert || {}) }, wrap: { on: true, days: 5, ...(g.wrap || {}) },
       demoFollow: { on: true, d1: true, d3: true, ...(g.demoFollow || {}) }, bye: { on: true, ...(g.bye || {}) },
-      reviews: { on: true, ...(g.reviews || {}) }, upsell: { on: true, ...(g.upsell || {}) }, anniv: { on: true, days: 3, ...(g.anniv || {}) }, talk: { on: true, ...(g.talk || {}) }, autoReq: { on: true, ...(g.autoReq || {}) }, sleepy: { on: true, days: 7, ...(g.sleepy || {}) }, // v357
+      reviews: { on: true, ...(g.reviews || {}) }, upsell: { on: true, ...(g.upsell || {}) }, anniv: { on: true, days: 3, ...(g.anniv || {}) }, foro: { on: true, url: '', days: 7, since: '', ...(g.foro || {}) }, talk: { on: true, ...(g.talk || {}) }, autoReq: { on: true, ...(g.autoReq || {}) }, sleepy: { on: true, days: 7, ...(g.sleepy || {}) }, // v357
       biz: { on: true, group: '', quiet: 3, hours: '10-22', fix: true, rsOn: true, rs: BIZ_RS_DEF, pnOn: true, pn: BIZ_PN_DEF, pnPrices: [25, 40, 55, 70], pnDays: '24 horas', smOn: true, sm: BIZ_SM_DEF, smSetup: 60, smMaint: 30, ...(g.biz || {}) } }; } // v309 · v324: asistente en tu chat privado
+  if (!db.settings.grow.foro.since) db.settings.grow.foro.since = new Date().toISOString().slice(0, 10); // v448: solo a los clientes nuevos desde hoy
   if (!db.botStats || typeof db.botStats !== 'object') db.botStats = { days: {}, miss: {} };
   db.settings.selfDemo = { on: false, hours: 4, servers: [], quality: 'basico', perDay: 20, perHour: 5, userPrefix: 'prueba', userSuffix: '', passMode: 'random', links: [{ code: 'forobeta', name: 'Forobeta', on: true }, { code: 'canal', name: 'Mi canal de Telegram', on: true }], ...(db.settings.selfDemo || {}) }; // v295/v296
   if (!db.selfDemoUsed || typeof db.selfDemoUsed !== 'object') db.selfDemoUsed = {};
@@ -1230,6 +1239,7 @@ async function grantAccess(client) {
   const qc = db.quality && db.quality.servers[s.id];
   if (qc && qc.auto && 'AutoRemoteQuality' in pol && !(qc.exclude || []).includes(client.embyId)) pol.AutoRemoteQuality = Math.round((qc.mbps || 100) * 1e6);
   await emby(s, 'POST', `/Users/${client.embyId}/Policy`, pol);
+  await profApply(client, pol, true); // v452: perfiles, igual que el principal
   const now = await readPolicy(s, client.embyId);
   if (now.IsAdministrator) throw new Error('Emby sigue marcando la cuenta como administrador. Revísala en Emby.');
   if (now.EnableVideoPlaybackTranscoding === true) throw new Error('Emby no ha desactivado la transcodificación de vídeo de la cuenta. Revísala en Emby.');
@@ -1252,15 +1262,97 @@ async function removeAccess(client, disable) {
   if (disable) pol.IsDisabled = true;
   await emby(s, 'POST', `/Users/${client.embyId}/Policy`, pol);
   if (polHasLibs(await readPolicy(s, client.embyId))) throw new Error('Emby no ha retirado las bibliotecas de la cuenta. Se volverá a intentar en la próxima revisión.');
+  await profApply(client, null, false, disable); // v452: a los perfiles también
   return true;
 }
 async function deleteEmbyUser(client) {
   try { await emby(serverOf(client), 'DELETE', `/Users/${client.embyId}`); }
   catch (e) { if (e.embyStatus !== 404) throw e; }
+  for (const p of client.profiles || []) { // v452: y sus perfiles
+    try { await emby(serverOf(client), 'DELETE', `/Users/${p.embyId}`); } catch (e) { if (e.embyStatus !== 404) throw e; }
+  }
 }
 async function setEmbyPassword(server, embyId, password, isNew) {
   if (!isNew) await emby(server, 'POST', `/Users/${embyId}/Password`, { Id: embyId, ResetPassword: true });
   await emby(server, 'POST', `/Users/${embyId}/Password`, { Id: embyId, CurrentPw: '', NewPw: password });
+}
+/* ---------- v452: Perfiles (EN PRUEBAS). Usuarios extra de la misma cuenta (juan-2, juan-3) con la misma contraseña.
+ * Se crean, renuevan, caducan y borran junto al usuario principal. Nunca admin ni transcodificación (lockDown).
+ * Solo Emby y Jellyfin. Se encienden en Ajustes (interruptor general, apagado por defecto). ---------- */
+const PROF_KINDS = ['emby', 'jellyfin'];
+const embyKeys = (c) => (c ? [c.embyId, ...(c.profiles || []).map((p) => p.embyId)].filter(Boolean) : []);
+const ownsEmby = (c, uid) => !!c && !!uid && (c.embyId === uid || (c.profiles || []).some((p) => p.embyId === uid));
+const ownsName = (c, name) => { const n = String(name || '').toLowerCase(); return String(c.embyName || '').toLowerCase() === n || (c.profiles || []).some((p) => String(p.embyName || '').toLowerCase() === n); };
+function profCfg() { const p = db.settings.profiles || {}; return { on: !!p.on, who: p.who === 'all' ? 'all' : 'super' }; }
+function profAllowed(me) { const p = profCfg(); return p.on && !!me && (p.who === 'all' || me.role === 'super'); }
+const profMax = (c) => Math.max(1, Math.min(3, Number(c.screens) || 1));
+/** Aplica a los perfiles lo mismo que al principal: con acceso (pol = política ya puesta al principal) o sin él */
+async function profApply(client, pol, grant, disable) {
+  if (!(client.profiles || []).length) return;
+  const s = serverOf(client);
+  for (const p of client.profiles) {
+    let pp;
+    try { pp = await readPolicy(s, p.embyId); }
+    catch (e) {
+      if (e.embyStatus !== 404) throw e;
+      if (!grant || !client.password) continue; // borrado a mano en Emby: se vuelve a crear al dar acceso
+      const created = await emby(s, 'POST', '/Users/New', { Name: p.embyName });
+      p.embyId = created.Id; p.embyName = created.Name || p.embyName;
+      await setEmbyPassword(s, p.embyId, client.password, true);
+      pp = await readPolicy(s, p.embyId);
+    }
+    pp = lockDown(pp, client);
+    if (grant) {
+      pp.IsDisabled = false; pp.EnableAllFolders = !!pol.EnableAllFolders; pp.EnabledFolders = pol.EnabledFolders || [];
+      if (pol.SimultaneousStreamLimit !== undefined) pp.SimultaneousStreamLimit = pol.SimultaneousStreamLimit;
+      if ('AutoRemoteQuality' in pol && 'AutoRemoteQuality' in pp) pp.AutoRemoteQuality = pol.AutoRemoteQuality;
+    } else { pp.EnableAllFolders = false; pp.EnabledFolders = []; if (disable) pp.IsDisabled = true; }
+    await emby(s, 'POST', `/Users/${p.embyId}/Policy`, pp);
+    const now = await readPolicy(s, p.embyId);
+    if (now.IsAdministrator) throw new Error(`Emby sigue marcando el perfil ${p.embyName} como administrador. Revísalo en Emby.`);
+    if (now.EnableVideoPlaybackTranscoding === true) throw new Error(`Emby no ha desactivado la transcodificación del perfil ${p.embyName}. Revísalo en Emby.`);
+    if (!grant && polHasLibs(now)) throw new Error(`Emby no ha retirado las bibliotecas del perfil ${p.embyName}. Se volverá a intentar en la próxima revisión.`);
+  }
+}
+function profNameFor(c, i, s) {
+  for (const suf of ['', 'b', 'c', 'd', 'e']) {
+    const name = `${c.embyName}-${i}${suf}`.slice(0, 60);
+    if (!db.clients.some((x) => x.serverId === s.id && ownsName(x, name))) return name;
+  }
+  throw new HttpError(409, 'No encuentro un nombre libre para el perfil. Prueba otra vez.');
+}
+/** Deja la cuenta con «want» perfiles en total (1 = solo el principal). Borra los últimos o crea los que falten */
+async function profSet(c, want) {
+  const s = serverOf(c);
+  want = Math.round(Number(want));
+  if (!(want >= 1 && want <= 3)) throw new HttpError(400, 'Elige 1, 2 o 3 perfiles.');
+  const have = (c.profiles || []).length + 1;
+  if (want === have) return { added: [], removed: [] };
+  if (want > 1) {
+    if (!PROF_KINDS.includes(kindOf(s))) throw new HttpError(400, 'Los perfiles, de momento, solo van en Emby y Jellyfin.');
+    if (c.demo) throw new HttpError(400, 'Las demos no llevan perfiles. Conviértela en cuenta primero.');
+    if (c.status === 'trash') throw new HttpError(400, 'Está en la papelera: renuévala o restáurala antes.');
+    if (want > profMax(c)) throw new HttpError(400, `Con ${c.screens || 1} ${Number(c.screens) === 1 ? 'pantalla' : 'pantallas'} puede tener como máximo ${profMax(c)} ${profMax(c) === 1 ? 'perfil' : 'perfiles'}. Sube las pantallas al renovar.`);
+    if (!c.password) throw new HttpError(400, 'El panel no tiene guardada la contraseña de esta cuenta. Cámbiala primero en «Contraseña» y vuelve a intentarlo.');
+  }
+  c.profiles = c.profiles || [];
+  const added = [], removed = [];
+  while (c.profiles.length > want - 1) {
+    const p = c.profiles[c.profiles.length - 1];
+    try { await emby(s, 'DELETE', `/Users/${p.embyId}`); } catch (e) { if (e.embyStatus !== 404) throw e; }
+    c.profiles.pop(); removed.push(p.embyName);
+  }
+  for (let i = c.profiles.length + 2; i <= want; i++) {
+    const name = profNameFor(c, i, s);
+    const created = await emby(s, 'POST', '/Users/New', { Name: name });
+    try { await setEmbyPassword(s, created.Id, c.password, true); }
+    catch (e) { await emby(s, 'DELETE', `/Users/${created.Id}`).catch(() => {}); throw e; }
+    c.profiles.push({ embyId: created.Id, embyName: created.Name || name, at: today() });
+    added.push(created.Name || name);
+  }
+  if (!c.profiles.length) delete c.profiles;
+  if (added.length) await applyState(c); // bibliotecas, pantallas y bloqueos iguales que el principal
+  return { added, removed };
 }
 
 /* ---------- Cola: los cambios van de uno en uno ---------- */
@@ -2558,7 +2650,7 @@ function readPlan(body, current, me) {
   const screens = body.screens === undefined && current ? (current.screens || 1) : Number(body.screens);
   let quality = body.quality === undefined && current ? current.quality : body.quality;
   if (quality === '' || quality === 'custom') quality = null;
-  if (!MONTHS.includes(months)) throw new HttpError(400, 'Elige una duración de 1, 3, 6 o 12 meses.');
+  if (!OFFER_M(current).includes(months)) throw new HttpError(400, `Elige una duración de ${mListTxt(OFFER_M(current))} meses.`); // v449: con el tope de meses
   if (!scrOk3(me, screens, current && current.screens)) throw new HttpError(400, SCR_ERR(me));
   if (quality !== null && !QUALITIES[quality]) throw new HttpError(400, 'Elige el contenido: Básico o 4K.');
   if (quality === null && !(current && current.quality === null)) throw new HttpError(400, 'Elige el contenido: Básico o 4K.');
@@ -2595,7 +2687,7 @@ function readNewPassword(v, min = 8) {
   return p;
 }
 function assertEmbyNameFree(server, embyName) {
-  if (db.clients.some((c) => c.serverId === server.id && c.embyName.toLowerCase() === embyName.toLowerCase())) {
+  if (db.clients.some((c) => c.serverId === server.id && ownsName(c, embyName))) {
     throw new HttpError(409, `Ya hay una cuenta con ese usuario de ${srvKind(server)} en el panel.`);
   }
 }
@@ -2781,6 +2873,7 @@ function publicData(me) {
   const seeClients = !adm || P.clients || P.support, seeServers = me.role === 'super' || (adm && P.viewServers);
   return {
     today: today(), now: new Date().toISOString(), mainPanel: !LIC_CLIENT, /* v404 */
+    sales: { maxMonths: maxM(), recMonths: recM(), offer: OFFER_M(), ...(me.role === 'super' && db.settings.pricesBeforeRaise ? { lastRaise: { at: db.settings.pricesBeforeRaise.at, pct: db.settings.pricesBeforeRaise.pct } } : {}), ...(me.role === 'super' && db.settings.creditsBeforeRaise ? { lastCredRaise: { at: db.settings.creditsBeforeRaise.at, pct: db.settings.creditsBeforeRaise.pct } } : {}) }, /* v449 */
     me: pubUser(me),
     myTemplates: tplLocked() ? {} : me.templates || {}, // con «mismos mensajes para todos» se guardan, pero no se usan
     myPayOffer: me.payOffer || null,
@@ -2805,6 +2898,7 @@ function publicData(me) {
     expDue: me.role === 'super' ? expDueCount() : 0,
     socios: me.role === 'super' && socOn() && socCfg().auto.accounts ? { members: socCfg().members.map((m) => ({ id: m.id, name: m.name })), mine: socWho(me) } : null,
     ...(DEMO ? { demoMode: true } : {}),
+    profOk: profAllowed(me), /* v452 */
     settings: { ...(isStaff(me) ? db.settings : resellerSettings()), ...logoRefs(), look: lookCfg(), tgGift: tgGiftCfg(), notices: { ...db.settings.notices, telegram: { on: db.settings.notices.telegram.on, bot: db.settings.notices.telegram.bot, hasToken: !!db.settings.notices.telegram.token } },
       // La app de clientes: mientras el superadministrador no la publique, el resto del equipo no la ve
       app: me.role === 'super' || (db.settings.app || {}).public ? db.settings.app : { ...db.settings.app, file: false, tag: false, inMsg: false },
@@ -3068,6 +3162,66 @@ Si no has sido tú, avisa al superadministrador.`);
 route('GET', '/api/data', '*', ({ me, req }) => { if (LIC_CLIENT && me && me.role === 'super' && Date.now() - licTry > 5 * 60000) licCheck().catch(() => {}); /* v286: al abrir el panel, mira si el dueño ha cambiado las plataformas */ try { const b = panelBase(req); if (/^https?:\/\/[\w.-]+(:\d+)?$/.test(b) && db.settings.siteBase !== b) db.settings.siteBase = b; } catch { /* nada */ } return publicData(me); });
 
 /* Ajustes (solo superadministrador) */
+/* v449: Ajustes › Ventas: hasta cuántos meses se ofrecen y cuál va recomendado */
+route('PUT', '/api/sales', SUPER, ({ me, body }) => lock(async () => {
+  const ms = MONTHS.filter((m) => Array.isArray(body.months) && body.months.map(Number).includes(m)), rc = Number(body.recMonths) || 0;
+  if (!ms.length) throw new HttpError(400, 'Deja encendida al menos una duración.');
+  if (rc && !ms.includes(rc)) throw new HttpError(400, 'La recomendada tiene que estar encendida.');
+  db.settings.sales = { months: ms, recMonths: rc };
+  addLog('ajustes', null, `Ventas: se ofrece ${ms.map(mTxt).join(', ')}${rc ? ` · recomendado ${mTxt(rc)}` : ' · sin recomendado'}`, me);
+  saveDb();
+  return { ok: true, sales: { maxMonths: maxM(), recMonths: recM(), offer: OFFER_M() } };
+}));
+/* v450: calculadora de subida de precios: el dueño pone el %, ve la vista previa en el panel y solo sube al pulsar «Aplicar».
+   Sube por igual sus precios a clientes (no los créditos ni los precios propios de los resellers). Redondeo a 10 céntimos. Se puede deshacer */
+const raisePrice = (v, pct) => Math.round(Number(v) * (1 + pct / 100) * 10) / 10;
+route('POST', '/api/sales/raise', SUPER, ({ me, body }) => lock(async () => {
+  const pct = Math.round(Number(String(body.pct ?? '').replace(',', '.')) * 100) / 100;
+  if (!(pct > 0 && pct <= 50)) throw new HttpError(400, 'Escribe un porcentaje entre 0,1 y 50.');
+  const g = db.settings, cp = g.clientPay;
+  if (!cp || !cp.prices || !Object.keys(cp.prices).length) throw new HttpError(400, 'Todavía no tienes precios puestos.');
+  const skip = body.keep1 ? ['1-1', '1-2'] : [], out = {};
+  for (const [k, v] of Object.entries(cp.prices)) out[k] = skip.includes(k) || !(Number(v) > 0) ? v : raisePrice(v, pct);
+  g.pricesBeforeRaise = { at: new Date().toISOString(), pct, prices: { ...cp.prices } };
+  cp.prices = out;
+  addLog('ajustes', null, `Precios a clientes subidos un ${String(pct).replace('.', ',')} %${skip.length ? ' (menos 1 mes con 1 y 2 pantallas)' : ''}`, me);
+  saveDb();
+  return { ok: true, prices: out };
+}));
+/* v451: la misma calculadora para lo que pagan los vendedores por crédito: precio general, escalera, paquetes con precio fijo
+   y el precio propio de cada vendedor (lo ponen solo los administradores). Todos a la vez. Redondeo a céntimos. Se puede deshacer */
+const raiseCent = (v, pct) => Math.round(Number(v) * (1 + pct / 100) * 100) / 100;
+route('POST', '/api/sales/raise-credits', SUPER, ({ me, body }) => lock(async () => {
+  const pct = Math.round(Number(String(body.pct ?? '').replace(',', '.')) * 100) / 100;
+  if (!(pct > 0 && pct <= 50)) throw new HttpError(400, 'Escribe un porcentaje entre 0,1 y 50.');
+  const g = db.settings, users = db.users.filter((u) => u.role !== 'super' && Number(u.creditPrice) > 0);
+  g.creditsBeforeRaise = { at: new Date().toISOString(), pct, general: g.creditPrice || 0, tiers: JSON.parse(JSON.stringify(g.priceTiers || [])), packs: JSON.parse(JSON.stringify(g.creditPacks || [])), users: Object.fromEntries(users.map((u) => [u.id, u.creditPrice])) };
+  if (Number(g.creditPrice) > 0) g.creditPrice = raiseCent(g.creditPrice, pct);
+  if (Array.isArray(g.priceTiers)) for (const t of g.priceTiers) if (t && Number(t.price) > 0) t.price = raiseCent(t.price, pct);
+  if (Array.isArray(g.creditPacks)) for (const p of g.creditPacks) if (p && Number(p.price) > 0) p.price = raiseCent(p.price, pct);
+  for (const u of users) u.creditPrice = raiseCent(u.creditPrice, pct);
+  addLog('ajustes', null, `Precio del crédito para vendedores subido un ${String(pct).replace('.', ',')} % (general, escalera, paquetes y ${users.length} con precio propio)`, me);
+  saveDb();
+  return { ok: true };
+}));
+route('POST', '/api/sales/undo-raise-credits', SUPER, ({ me }) => lock(async () => {
+  const g = db.settings, old = g.creditsBeforeRaise;
+  if (!old) throw new HttpError(400, 'No hay nada que deshacer.');
+  g.creditPrice = old.general; g.priceTiers = old.tiers; g.creditPacks = old.packs;
+  for (const [id, v] of Object.entries(old.users || {})) { const u = db.users.find((x) => String(x.id) === id); if (u) u.creditPrice = v; }
+  delete g.creditsBeforeRaise;
+  addLog('ajustes', null, `Deshecha la subida del ${String(old.pct).replace('.', ',')} % del crédito: vuelven los precios de antes`, me);
+  saveDb();
+  return { ok: true };
+}));
+route('POST', '/api/sales/undo-raise', SUPER, ({ me }) => lock(async () => {
+  const g = db.settings, old = g.pricesBeforeRaise;
+  if (!old || !g.clientPay) throw new HttpError(400, 'No hay nada que deshacer.');
+  g.clientPay.prices = { ...old.prices }; delete g.pricesBeforeRaise;
+  addLog('ajustes', null, `Deshecha la subida del ${String(old.pct).replace('.', ',')} %: vuelven los precios a clientes de antes`, me);
+  saveDb();
+  return { ok: true };
+}));
 route('PUT', '/api/settings', SUPER, ({ me, body }) => lock(async () => {
   const num = (v, min, max, label) => {
     const n = Number(v);
@@ -3234,7 +3388,7 @@ async function screenNotices() {
   try {
     let sent = 0;
     for (const s of db.servers) {
-      const mine = new Map(due.filter((c) => c.serverId === s.id).map((c) => [c.embyId, c]));
+      const mine = new Map(due.filter((c) => c.serverId === s.id).flatMap((c) => embyKeys(c).map((k) => [k, c])));
       if (!mine.size) continue;
       let list;
       try { list = await emby(s, 'GET', '/Sessions?ActiveWithinSeconds=180'); } catch { continue; }
@@ -3525,7 +3679,7 @@ function upsellTip(c) {
   if (db.settings.grow.upsell.on === false || (Number(c.lastMonths) || 1) > 1) return '';
   const ctx = cpCtx(c), op = cpOptions(c, ctx), p1 = (op.find((x) => x.m === 1) || {}).price; if (!p1) return '';
   const cur = db.settings.currency || 'EUR', money = (n) => Number(n).toLocaleString('es-ES', { style: 'currency', currency: cur });
-  const best = op.filter((x) => x.m === 6 || x.m === 12 || x.m === 3).map((x) => ({ ...x, save: p1 * x.m - x.price })).filter((x) => x.save >= 1).sort((a, b) => (a.m === 6 ? -1 : b.m === 6 ? 1 : b.save - a.save))[0];
+  const rk = recM() || 6, best = op.filter((x) => x.m > 1).map((x) => ({ ...x, save: p1 * x.m - x.price })).filter((x) => x.save >= 1).sort((a, b) => (a.m === rk ? -1 : b.m === rk ? 1 : b.save - a.save))[0]; // v449: primero el recomendado
   if (!best) return '';
   return `💡 Consejo: si renuevas ${best.m === 12 ? '1 año' : best.m + ' meses'} de golpe, te ahorras ${money(best.save)} (te sale a ${money(best.price / best.m)} al mes en vez de ${money(p1)}).`;
 }
@@ -4352,16 +4506,16 @@ function pricesCard(c) {
   const ctx = c && c.id ? cpCtx(c) : null, o = c && db.users.find((u) => u.id === c.ownerId);
   const pr = (ctx && ctx.cfg.prices) || (!o || ['super', 'admin'].includes(o.role) ? cpCfg().prices : (o.clientPay || {}).prices) || {};
   const P = (m, sc) => Number(pr[`${m}-${sc}`]) || 0;
-  const scs = [1, 2, 3, 4].filter((sc) => [1, 3, 6, 12].some((m) => P(m, sc) >= 0.5)); if (!scs.length) return null;
+  const scs = [1, 2, 3, 4].filter((sc) => OFFER_M(c).some((m) => P(m, sc) >= 0.5)); if (!scs.length) return null;
   const eur = (n) => cardTxt(`${(Math.round(n * 100) / 100).toLocaleString('es-ES', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 })} €`);
   const NAME = { 1: '1 mes', 3: '3 meses', 6: '6 meses', 12: '1 año' }, cols = [[56, 189, 248], [139, 92, 246], [236, 72, 153], [249, 115, 22]], green = [34, 197, 94], amber = [250, 204, 21];
   const mine = c && c.id && !c.demo ? Number(c.screens) || 1 : 0;
-  const rowsN = Math.max(...scs.map((sc) => [1, 3, 6, 12].filter((m) => P(m, sc) >= 0.5).length)), boxH = 92 + rowsN * 62 + 14;
+  const rowsN = Math.max(...scs.map((sc) => OFFER_M(c).filter((m) => P(m, sc) >= 0.5).length)), boxH = 92 + rowsN * 62 + 14;
   const W = 1000, gap = 20, perRow = scs.length === 1 ? 1 : 2, bw = (W - 120 - gap * (perRow - 1)) / perRow, gridY = 236, lines = Math.ceil(scs.length / perRow);
   const H = gridY + lines * boxH + (lines - 1) * gap + 96;
   const { cv, white, soft } = cardBase(W, H, [139, 92, 246], `Cuentas ${bizPlat()} · Elige tu plan`, 'TARIFAS', amber);
   cv.glow(W * 0.5, H * 0.55, 420, [56, 189, 248], 0.12); cv.glow(W - 60, H - 40, 360, [249, 115, 22], 0.16);
-  cv.text('Precios', 60, 150, 'b40', white); cv.text(cardTxt('Cuanto más tiempo, más ahorras'), 62, 198, 'r22', cardMix(amber, white, 0.45), 1);
+  cv.text('Precios', 60, 150, 'b40', white); cv.text(cardTxt(recM() ? `Recomendado: ${mTxt(recM())} (lo verás resaltado)` : 'Cuanto más tiempo, más ahorras'), 62, 198, 'r22', cardMix(amber, white, 0.45), 1);
   scs.forEach((sc, i) => {
     const col = cols[(sc - 1) % 4], x = 60 + (i % perRow) * (bw + gap), y = gridY + Math.floor(i / perRow) * (boxH + gap);
     cv.rect(x, y, bw, boxH, (xx) => cardMix(col, [11, 16, 32], 0.55 + 0.25 * Math.min(1, (xx - x) / bw)), 0.55, 26);
@@ -4369,8 +4523,8 @@ function pricesCard(c) {
     cv.text(sc === 1 ? '1 pantalla' : `${sc} pantallas`, x + 28, y + 20, 'b28', white);
     if (sc === mine) { const t = 'tu plan', tw = cv.measure(t, 'r22') + 30; cv.rect(x + bw - 24 - tw, y + 20, tw, 36, white, 0.18, 18); cv.text(t, x + bw - 24 - tw / 2, y + 26, 'r22', white, 1, 'center'); }
     const base = P(1, sc); let yy = y + 92;
-    for (const m of [1, 3, 6, 12].filter((mm) => P(mm, sc) >= 0.5)) {
-      const v = P(m, sc), off = base >= 0.5 && m > 1 ? Math.round((1 - v / (base * m)) * 100) : 0, best = m === 12;
+    for (const m of OFFER_M(c).filter((mm) => P(mm, sc) >= 0.5)) {
+      const v = P(m, sc), off = base >= 0.5 && m > 1 ? Math.round((1 - v / (base * m)) * 100) : 0, best = m === recM();
       if (best) cv.rect(x + 14, yy - 6, bw - 28, 56, amber, 0.12, 16);
       cv.text(cardTxt(NAME[m]), x + 30, yy + 8, 'r22', best ? cardMix(amber, white, 0.35) : soft, 1);
       cv.text(eur(v), x + bw - 30, yy, 'b28', best ? cardMix(amber, white, 0.2) : white, 1, 'right');
@@ -4823,7 +4977,7 @@ async function probDiag(c) {
   if (!stop && s && c.embyId && !cliPx(c)) {
     try {
       const ses = await Promise.race([emby(s, 'GET', '/Sessions'), new Promise((_, r) => setTimeout(() => r(new Error('t')), 5000))]);
-      const w = new Set((ses || []).filter((x) => x.UserId === c.embyId && x.NowPlayingItem).map((x) => x.DeviceId)).size, scr = Number(c.screens) || 1;
+      const w = new Set((ses || []).filter((x) => ownsEmby(c, x.UserId) && x.NowPlayingItem).map((x) => x.DeviceId)).size, scr = Number(c.screens) || 1;
       if (w > scr) { L.push(`⚠️ <b>Estás viendo en ${w} pantallas y tu plan es de ${scr}.</b> Cierra alguna y vuelve a probar.`); kb.push([{ text: '📺 Ver y cerrar mis aparatos', callback_data: 'bm:aparatos' }]); }
       else L.push(`📺 Ahora ves en ${w} de ${scr} ${scr === 1 ? 'pantalla' : 'pantallas'}`);
     } catch { /* si no contesta, seguimos sin ese dato */ }
@@ -5583,7 +5737,7 @@ function tkRenewAcc(list) {
 const TK_GSTEP = [null,
   { t: (c) => `👣 <b>Paso 1 de 4</b>\n\nToca el botón verde de aquí abajo que pone <b>«💳 Abrir mi página de pago»</b>.\n\nSe abrirá una página con tu nombre 🙂`,
     h: '😊 Sin prisa. Mira justo <b>debajo de este mensaje</b>: hay un botón con una tarjeta 💳.\n\n<b>Tócalo una sola vez</b> con el dedo.\n\n📱 Si el teléfono te pregunta <i>«¿Abrir enlace?»</i>, toca <b>«Abrir»</b>.', ok: '✅ Ya la tengo abierta' },
-  { t: () => `👣 <b>Paso 2 de 4</b>\n\nEn esa página, busca donde pone <b>«¿Cuánto tiempo?»</b>.\n\nToca el tiempo que quieras:\n• <b>1 mes</b>\n• <b>3 meses</b>\n• <b>6 meses</b>\n• <b>1 año</b>\n\n💡 Cuanto más tiempo, más barato te sale cada mes.\n📺 Las pantallas ya vienen puestas con las tuyas: <b>no hace falta tocarlas</b>.`,
+  { t: (c) => `👣 <b>Paso 2 de 4</b>\n\nEn esa página, busca donde pone <b>«¿Cuánto tiempo?»</b>.\n\nToca el tiempo que quieras:\n${OFFER_M(c).map((m) => `• <b>${mTxt(m)}</b>${m === recM() ? ' ⭐ <i>recomendado</i>' : ''}`).join('\n')}\n\n💡 Cuanto más tiempo, más barato te sale cada mes.\n📺 Las pantallas ya vienen puestas con las tuyas: <b>no hace falta tocarlas</b>.`,
     h: '😊 No pasa nada. Si no ves <b>«¿Cuánto tiempo?»</b>, <b>baja la página con el dedo</b> (desliza hacia arriba).\n\nVerás unos <b>botones grandes</b> con los meses y el precio. <b>Toca uno</b> y listo.', ok: '✅ Ya lo he elegido' },
   { t: () => `👣 <b>Paso 3 de 4</b>\n\nAhora sale la página para pagar 💳. Coge tu tarjeta del banco y escribe:\n\n1️⃣ El <b>número largo</b> de delante (16 números)\n2️⃣ La <b>fecha</b> que pone en la tarjeta (mes/año, por ejemplo <b>08/28</b>)\n3️⃣ Los <b>3 números de detrás</b>, al lado de la firma\n\n🍏 Si te sale <b>Apple Pay</b> o <b>Google Pay</b>, puedes tocarlo: es aún más fácil.\n🔒 Es una página segura: nosotros <b>nunca vemos tu tarjeta</b>.`,
     h: '😊 Vamos despacio. Escribe los números <b>sin espacios</b>, tal cual salen en la tarjeta.\n\n• El número largo está <b>por delante</b>.\n• La fecha también está <b>por delante</b>, pequeñita (por ejemplo 08/28).\n• Los 3 números están <b>por detrás</b>.\n\nSi el nombre te lo pide, pon el que sale en la tarjeta.', ok: '✅ Ya los he escrito' },
@@ -5942,7 +6096,7 @@ function expPrice(c) {
   try {
     const ctx = cpCtx(c), o = db.users.find((u) => u.id === c.ownerId);
     const pr = (ctx && ctx.cfg.prices) || (!o || ['super', 'admin'].includes(o.role) ? cpCfg().prices : (o.clientPay || {}).prices) || {}, cur = (db.settings.currency || 'EUR').toUpperCase();
-    const sc = c.screens || 1, m = [1, 3, 6, 12].find((x) => Number(pr[`${x}-${sc}`]) >= 0.5);
+    const sc = c.screens || 1, m = OFFER_M(c).find((x) => Number(pr[`${x}-${sc}`]) >= 0.5);
     if (!m) return '';
     const money = Number(pr[`${m}-${sc}`]).toLocaleString('es-ES', { style: 'currency', currency: cur });
     return `Renovar ${m === 12 ? '1 año' : m === 1 ? '1 mes' : m + ' meses'}${sc > 1 ? ` (${sc} pantallas)` : ''}: ${money}`;
@@ -6139,12 +6293,12 @@ function priceCard(c, chat) {
   const cur = (db.settings.currency || 'EUR').toUpperCase();
   const money = (n) => n.toLocaleString('es-ES', { style: 'currency', currency: cur, minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 });
   const P = (m, sc) => Number(pr[`${m}-${sc}`]) || 0;
-  const scs = [1, 2, 3, 4].filter((sc) => [1, 3, 6, 12].some((m) => P(m, sc) >= 0.5));
+  const scs = [1, 2, 3, 4].filter((sc) => OFFER_M(c).some((m) => P(m, sc) >= 0.5));
   if (!scs.length) return null;
   const NAME = { 1: '1 mes', 3: '3 meses', 6: '6 meses', 12: '12 meses' }, mine = c.id && !c.demo ? Number(c.screens) || 1 : 0;
   const L = [`💎 <b>TARIFAS ${hEsc(botName()).toUpperCase()}</b>`, '', '📺 <b>Elige cuántas pantallas necesitas</b>', '<i>Pantallas = aparatos viendo a la vez</i>', '━━━━━━━━━━━━━━━'];
   for (const sc of scs) {
-    const ms = [1, 3, 6, 12].filter((m) => P(m, sc) >= 0.5), it = ms.map((m) => `${NAME[m]} → <b>${money(P(m, sc))}</b>${m === 12 ? ' 🏆' : ''}`);
+    const ms = OFFER_M(c).filter((m) => P(m, sc) >= 0.5), it = ms.map((m) => `${NAME[m]} → <b>${money(P(m, sc))}</b>${m === recM() ? ' ⭐' : ''}`);
     L.push('', `📺 <b>${sc === 1 ? '1 PANTALLA' : sc + ' PANTALLAS'}</b>${sc === mine ? '  <i>· tu plan</i>' : ''}`);
     for (let k = 0; k < it.length; k += 2) L.push('      ' + it.slice(k, k + 2).join('   ·   '));
   }
@@ -6222,7 +6376,7 @@ async function botReply(chat, kind, list) {
     for (const c of accs) {
       const s = db.servers.find((x) => x.id === c.serverId);
       let live = [], ok = true;
-      if (s && c.embyId) { try { live = ((await emby(s, 'GET', '/Sessions')) || []).filter((x) => x.UserId === c.embyId); } catch { ok = false; } }
+      if (s && c.embyId) { try { live = ((await emby(s, 'GET', '/Sessions')) || []).filter((x) => ownsEmby(c, x.UserId)); } catch { ok = false; } }
       const now = new Map(); for (const x of live) if (x.DeviceId && x.NowPlayingItem && !now.has(x.DeviceId)) now.set(x.DeviceId, x);
       const watching = [...now.values()], scr = Number(c.screens) || 1;
       const recent = new Map();
@@ -6305,6 +6459,19 @@ async function reqAutoTick() {
     }
   } finally { rqBusy = false; lock(async () => saveDb()).catch(() => {}); }
 }
+/* v448: reseña en Forobeta. Viene de Forobeta si su demo salió del enlace «forobeta» (Demo automática) */
+const foroCode = (src) => /forobeta/i.test(String(src || '')) || /forobeta/i.test(String(((db.settings.selfDemo.links || []).find((l) => l.code === src) || {}).name || ''));
+function foroFrom(c) {
+  if (c.sdSrc && foroCode(c.sdSrc)) return true;
+  const u = db.selfDemoUsed || {}, k = [c.tgUser, c.tgChat].filter((x) => x != null).map(String).find((x) => u[x]);
+  return !!(k && foroCode(u[k].src));
+}
+/** el día en que pasó a ser cliente (primer pago); si no hay pago online, el alta */
+function foroPaidDay(c) {
+  const ps = (db.orders || []).filter((o) => o.clientId === c.id && o.kind === 'client' && o.status === 'paid' && o.paidAt).map((o) => String(o.paidAt).slice(0, 10)).sort();
+  return ps[0] || String(c.createdAt || '').slice(0, 10);
+}
+const foroText = (first) => `💜 ¡Hola${first && first !== 'Cliente' ? ', ' + hEsc(first) : ''}!\n\nYa llevas unos días con ${hEsc(botName())} y esperamos que lo estés disfrutando 🍿\n\nNos conociste por <b>Forobeta</b>, y allí la opinión de los clientes es <b>muy importante para nosotros</b>: es lo que ayuda a otras personas a confiar y animarse a probar.\n\n🙏 Si estás contento, ¿nos dejas unas palabras en el hilo? Con una o dos frases es más que suficiente.\n\nY si algo no va como esperabas, cuéntanoslo aquí mismo y lo arreglamos contigo.`;
 /* v357: paga pero no ve nada: el bot le pregunta si necesita ayuda (una vez al mes como mucho) */
 const SL_KB = { inline_keyboard: [[{ text: '📲 No sé instalarlo', callback_data: 'bm:guia' }], [{ text: '🔑 No sé entrar (usuario y contraseña)', callback_data: 'bm:datos' }], [{ text: '🛠️ Me da problemas', callback_data: 'pb:cortes' }], [{ text: '😊 Todo bien, no he tenido tiempo', callback_data: 'sl:ok' }]] };
 async function sleepyTick() {
@@ -6325,6 +6492,26 @@ async function sleepyTick() {
       await tg('sendMessage', { chat_id: c.tgChat, parse_mode: 'HTML', text, message_effect_id: TG_PARTY }).catch(() => tg('sendMessage', { chat_id: c.tgChat, parse_mode: 'HTML', text }).catch(() => {}));
     }
   }
+  // v448: a los clientes nuevos que llegaron por Forobeta, unos días después de pagar, una sola vez: ¿nos dejas una reseña?
+  { const gf = db.settings.grow.foro || {}, url = String(gf.url || '').trim();
+    if (gf.on !== false && /^https:\/\//.test(url)) {
+      const days = [3, 5, 7, 10, 15].includes(Number(gf.days)) ? Number(gf.days) : 7, t0 = today();
+      for (const c of db.clients.filter((x) => x.tgChat && !x.demo && x.status === 'active' && !x.off && !x.foroAsked && foroFrom(x)).slice(0, 40)) {
+        const since = foroPaidDay(c);
+        if (!since || since < (gf.since || '') || diffDays(t0, since) < days || diffDays(t0, since) > 60) continue; // solo clientes nuevos
+        if (c.survey && c.survey.n <= 3) continue; // si no está contento, no se le pide
+        if (!c.seenAt && !cliTv(c) && !cliPx(c)) continue; // solo a quien ya lo está usando
+        if (c.sleepAt && Date.now() - Date.parse(c.sleepAt) < 3 * 86400000) continue; // ni junto a otro mensaje del bot
+        if (c.expires && diffDays(c.expires, t0) < 3) continue; // no justo cuando le toca renovar
+        if ((db.faults || []).some((f) => f.clientId === c.id && f.status === 'pending' && Date.now() - Date.parse(f.at || 0) < 7 * 86400000)) continue; // ni si tiene un fallo abierto
+        c.foroAsked = new Date().toISOString();
+        await lock(async () => { addLog('aviso', c, '💬 El bot le ha pedido una reseña en Forobeta', null); saveDb(); });
+        const first = String(c.panelName || '').split(/\s+/)[0];
+        await tg('sendMessage', { chat_id: c.tgChat, parse_mode: 'HTML', disable_web_page_preview: true, text: foroText(first), reply_markup: { inline_keyboard: [[{ text: '✍️ Dejar mi opinión en Forobeta', url }], [{ text: '💜 ¡Ya la he dejado!', callback_data: 'fo:ok' }], [{ text: 'Ahora no, gracias', callback_data: 'fo:no' }]] } })
+          .catch((e) => { if (/blocked|chat not found|deactivated/i.test(e.message)) delete c.tgChat; });
+        break; // de uno en uno, con calma
+      }
+    } }
   // v359: a quien compró solo desde el bot, al día siguiente: «¿Ya lo tienes funcionando?»
   for (const c of db.clients.filter((x) => x.selfBuy && !x.buyFollow && x.tgChat && x.status === 'active' && x.tgAt && Date.now() - Date.parse(x.tgAt) > (Number(process.env.BUY_FOLLOW_MS) || 20 * 3600000) && Date.now() - Date.parse(x.tgAt) < 7 * 86400000).slice(0, 15)) {
     c.buyFollow = new Date().toISOString(); const first = String(c.panelName || '').split(/\s+/)[0];
@@ -6502,6 +6689,17 @@ async function botCallback(cq) {
     await lock(async () => { r.status = data.startsWith('rvok:') ? 'ok' : 'no'; saveDb(); });
     if (cq.message && cq.message.message_id) tg('editMessageReplyMarkup', { chat_id: chat, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [[{ text: r.status === 'ok' ? '✅ Publicada' : '🗑️ No se publica', callback_data: 'noop' }]] } }).catch(() => {});
     return;
+  }
+  if (data === 'fo:ok' || data === 'fo:no') { // v448: reseña en Forobeta
+    const mine = db.clients.filter((x) => String(x.tgChat) === String(chat) && x.foroAsked);
+    if (!mine.length) return;
+    const ok = data === 'fo:ok';
+    if (cq.message && cq.message.message_id) tg('editMessageReplyMarkup', { chat_id: chat, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+    if (!mine[0].foroAns) {
+      await lock(async () => { for (const c of mine) c.foroAns = { ok, at: new Date().toISOString() }; addLog('aviso', mine[0], ok ? '💬 Dice que ha dejado su reseña en Forobeta' : '💬 Prefiere no dejar reseña en Forobeta ahora', null); saveDb(); });
+      if (ok && licFeat('notifs')) { const txt = `💬 ${mine[0].panelName} (${mine[0].embyName}) dice que ha dejado su reseña en Forobeta. ¡Échale un ojo al hilo!`; for (const u of db.users.filter((x) => x.role === 'super' && !x.disabled)) for (const ch of userChats(u)) tg('sendMessage', { chat_id: ch, text: txt, disable_web_page_preview: true }).catch(() => {}); }
+    }
+    return tg('sendMessage', { chat_id: chat, text: ok ? '🥰 ¡Muchísimas gracias! De verdad, nos ayuda un montón.\n\nCualquier cosa que necesites, aquí estamos.' : '😊 ¡Sin problema! Gracias igualmente por estar con nosotros.\n\nSi necesitas algo, escríbenos aquí cuando quieras.', reply_markup: { inline_keyboard: [[{ text: '🏠 Menú', callback_data: 'bm:menu' }]] } }).catch(() => {});
   }
   if (data.startsWith('sv:')) { // v263: encuesta
     const [, cid, n] = data.split(':'), c = db.clients.find((x) => x.id === Number(cid)), k = Number(n);
@@ -7080,7 +7278,7 @@ route('GET', '/api/servers/:id/details', STAFF, async ({ params }) => {
     out.scan = { running: task.State === 'Running', progress: task.CurrentProgressPercentage != null ? Math.round(task.CurrentProgressPercentage) : null, last: last.EndTimeUtc || null, status: last.Status || '' };
   }
   if (Array.isArray(users)) {
-    const known = new Set(db.clients.filter((c) => c.serverId === s.id).map((c) => c.embyId));
+    const known = new Set(db.clients.filter((c) => c.serverId === s.id).flatMap(embyKeys));
     const normal = users.filter((u) => !(u.Policy && u.Policy.IsAdministrator));
     out.emby = { users: normal.length, admins: users.length - normal.length, notInPanel: normal.filter((u) => !known.has(u.Id)).length };
     // al revés: cuentas del panel en este servidor que Emby ya no tiene
@@ -7178,7 +7376,7 @@ route('POST', '/api/servers/:id/reimport', STAFF, async ({ me, params, body }) =
 route('GET', '/api/servers/:id/emby-users', STAFF, async ({ params }) => {
   const s = serverById(params.id);
   const users = await emby(s, 'GET', '/Users');
-  const known = new Set(db.clients.filter((c) => c.serverId === s.id).map((c) => c.embyId));
+  const known = new Set(db.clients.filter((c) => c.serverId === s.id).flatMap(embyKeys));
   return { users: (users || []).filter((u) => !known.has(u.Id)).map((u) => ({ id: u.Id, name: u.Name, admin: !!(u.Policy && u.Policy.IsAdministrator), disabled: !!(u.Policy && u.Policy.IsDisabled) })) };
 });
 route('POST', '/api/import', STAFF, ({ me, body }) => lock(async () => {
@@ -7190,7 +7388,7 @@ route('POST', '/api/import', STAFF, ({ me, body }) => lock(async () => {
   if (!ids.length) throw new HttpError(400, 'Marca al menos un usuario.');
   let count = 0;
   for (const id of ids) {
-    if (db.clients.some((c) => c.serverId === s.id && c.embyId === id)) continue;
+    if (db.clients.some((c) => c.serverId === s.id && ownsEmby(c, id))) continue;
     const u = await emby(s, 'GET', `/Users/${id}`);
     const pol = u.Policy || {};
     if (pol.IsAdministrator) continue; // nunca se gestionan administradores de Emby
@@ -7240,7 +7438,7 @@ route('POST', '/api/import/probe', STAFF, async ({ me, body }) => {
     for (const s of cand) {
       const eu = name ? (await usersOf(s)).get(name) : null;
       if (!eu) continue;
-      const inPanel = db.clients.some((c) => c.serverId === s.id && (c.embyId === eu.Id || c.embyName.toLowerCase() === name));
+      const inPanel = db.clients.some((c) => c.serverId === s.id && (ownsEmby(c, eu.Id) || ownsName(c, name)));
       let pol = eu.Policy;
       if (!pol && !inPanel) { try { pol = await readPolicy(s, eu.Id); } catch { pol = null; } }
       const pl = embyPlanOf(s, pol);
@@ -7291,7 +7489,7 @@ route('POST', '/api/import/rows', STAFF, ({ me, body }) => lock(async () => {
       const eu = users.get(embyName.toLowerCase());
       // La cuenta ya existe en Emby: se copia lo que tiene allí (bibliotecas y pantallas), que es lo que le puso el panel antiguo
       let copied = '';
-      const inPanel = db.clients.some((c) => c.serverId === s.id && ((eu && c.embyId === eu.Id) || c.embyName.toLowerCase() === embyName.toLowerCase()));
+      const inPanel = db.clients.some((c) => c.serverId === s.id && ((eu && ownsEmby(c, eu.Id)) || ownsName(c, embyName)));
       if (fromEmby && eu && !inPanel) {
         let pol = eu.Policy;
         if (!pol) { try { pol = await readPolicy(s, eu.Id); } catch { pol = null; } }
@@ -7300,7 +7498,7 @@ route('POST', '/api/import/rows', STAFF, ({ me, body }) => lock(async () => {
         if (pl.screens) { screens = pl.screens; copied = copied ? 'contenido y pantallas' : 'pantallas'; }
       }
       if (!packageReady(s, quality)) throw new HttpError(400, `El contenido ${QUALITIES[quality]} aún no está configurado en ${s.name}.`);
-      const have = db.clients.find((c) => c.serverId === s.id && ((eu && c.embyId === eu.Id) || c.embyName.toLowerCase() === embyName.toLowerCase()));
+      const have = db.clients.find((c) => c.serverId === s.id && ((eu && ownsEmby(c, eu.Id)) || ownsName(c, embyName)));
       if (have) {
         if (!fixOwner) { res.status = 'skip'; res.text = 'Ya está en el panel'; continue; }
         const fx = [];
@@ -7380,6 +7578,8 @@ route('POST', '/api/clients', '*', ({ me, body }) => lock(async () => {
   await createInEmby(c, password);
   c.password = password;
   db.clients.push(c);
+  let profErr = ''; // v452: perfiles al crear (si falla, la cuenta se queda creada igual)
+  if (Number(body.profiles) > 1 && profAllowed(me)) { try { await profSet(c, body.profiles); } catch (e) { profErr = e.message; } }
   const what = `${plan.months} ${plan.months === 1 ? 'mes' : 'meses'}, ${plan.screens} ${plan.screens === 1 ? 'pantalla' : 'pantallas'}, ${QUALITIES[plan.quality]}`;
   spend(me, cost, `Alta de ${c.embyName} (${what})`);
   if (cost > 0) c.charges = [{ ts: new Date().toISOString(), userId: me.id, credits: cost, from: c.createdAt, to: c.expires, kind: 'alta' }];
@@ -7391,7 +7591,8 @@ route('POST', '/api/clients', '*', ({ me, body }) => lock(async () => {
   libCheckLater(c);
   saveDb();
   if (me.role === 'super' && socOn()) c.madeBy = soc && soc.who ? soc.who : body && socMember(body.socWho) ? body.socWho : c.madeBy;
-  return { ok: true, id: c.id, ...(me.role === 'super' && socOn() ? { socMade: { members: socCfg().members.map((m) => ({ id: m.id, name: m.name })) } } : {}), ...(soc && !soc.ask ? { soc: { amount: soc.amount, who: (socMember(soc.who) || {}).name } } : c.socPend ? { socPend: true } : {}), ...socAskOut(soc) };
+  if (c.profiles) addLog('edicion', c, `Perfiles: ${c.profiles.length + 1} (${[c.embyName, ...c.profiles.map((x) => x.embyName)].join(', ')})`, me);
+  return { ok: true, id: c.id, ...(profErr ? { profErr } : {}), ...(me.role === 'super' && socOn() ? { socMade: { members: socCfg().members.map((m) => ({ id: m.id, name: m.name })) } } : {}), ...(soc && !soc.ask ? { soc: { amount: soc.amount, who: (socMember(soc.who) || {}).name } } : c.socPend ? { socPend: true } : {}), ...socAskOut(soc) };
 }));
 
 /* Demos: gratis, por horas */
@@ -7484,7 +7685,7 @@ route('PUT', '/api/clients/:id', '*', ({ me, params, body }) => lock(async () =>
   const stillValid = c.demo ? Date.now() < Date.parse(c.expiresAt) : diffDays(c.expires, today()) >= 0;
   if (stillValid && isStaff(me)) { await grantAccess(c); c.status = 'active'; }
   else if (contentChanged && c.status === 'active') { try { await grantAccess(c); } catch (e) { c.quality = prevQuality; throw e; } }
-  if (newPassword) { await setEmbyPassword(s, c.embyId, newPassword, false); c.password = newPassword; changes.push('contraseña'); }
+  if (newPassword) { await setEmbyPassword(s, c.embyId, newPassword, false); for (const p of c.profiles || []) await setEmbyPassword(s, p.embyId, newPassword, false).catch(() => {}); c.password = newPassword; changes.push('contraseña'); }
   const panelName = str(body.panelName, 80);
   if (panelName && panelName !== c.panelName) { c.panelName = panelName; changes.push('nombre'); }
   const contact = readContact(body, c);
@@ -7785,6 +7986,22 @@ async function repairClient(me, c) {
   addLog('reparada', c, recreated ? 'Reparada: usuario creado de nuevo en Emby' : fixed ? `Reparada: ${fixed} ${fixed === 1 ? 'cosa corregida' : 'cosas corregidas'} en Emby` : 'Reparada: todo estaba correcto en Emby', me);
   return { recreated, report };
 }
+/* v452: Perfiles de una cuenta (1, 2 o 3) y el interruptor general */
+route('POST', '/api/clients/:id/profiles', '*', ({ me, params, body }) => lock(async () => {
+  if (!profAllowed(me)) throw new HttpError(403, 'Los perfiles están apagados. Se encienden en Servidores › «Perfiles en las cuentas».');
+  const c = clientFor(me, params.id);
+  const r = await profSet(c, body.count);
+  if (r.added.length || r.removed.length) addLog('edicion', c, `Perfiles: ${(c.profiles || []).length + 1}${r.added.length ? ` · creados ${r.added.join(', ')}` : ''}${r.removed.length ? ` · borrados ${r.removed.join(', ')}` : ''}`, me);
+  saveDb();
+  return { ok: true, ...r, profiles: c.profiles || [] };
+}));
+route('GET', '/api/profiles', SUPER, () => ({ ...profCfg(), used: db.clients.filter((c) => (c.profiles || []).length).length }));
+route('PUT', '/api/profiles', SUPER, ({ me, body }) => lock(async () => {
+  db.settings.profiles = { on: !!body.on, who: body.who === 'all' ? 'all' : 'super' };
+  addLog('ajustes', null, `Perfiles: ${body.on ? 'encendidos' : 'apagados'}${body.on ? (body.who === 'all' ? ' para todos' : ' solo para el superadministrador') : ''}`, me);
+  saveDb();
+  return { ok: true, ...profCfg() };
+}));
 route('POST', '/api/clients/:id/repair', '*', ({ me, params }) => lock(async () => {
   const r = await repairClient(me, clientFor(me, params.id));
   saveDb();
@@ -7796,6 +8013,7 @@ async function moveClient(me, c, to, passwordIn) {
   if (c.serverId !== to.id && c.status !== 'trash') assertRoom(to);
   const from = serverOf(c);
   if (to.id === from.id) throw new HttpError(400, 'La cuenta ya está en ese servidor.');
+  if ((c.profiles || []).length) throw new HttpError(400, 'Esta cuenta tiene perfiles. Déjala en 1 perfil antes de cambiarla de servidor.'); // v452
   if ((from.kind === 'iptv') !== (to.kind === 'iptv')) throw new HttpError(400, 'Una línea de IPTV solo se puede pasar a otro servidor IPTV.');
   if ((from.kind === 'plex') !== (to.kind === 'plex')) throw new HttpError(400, 'Una cuenta de Plex solo se puede pasar a otro servidor Plex (y una de Emby o Jellyfin, a uno que no sea Plex).');
   if (!c.quality) throw new HttpError(400, 'Usa bibliotecas propias del servidor actual. Asígnale contenido Básico o 4K antes de transferirla.');
@@ -7978,7 +8196,7 @@ route('GET', '/api/audit', STAFF, async () => {
     catch (e) { out.errors.push(e.message); continue; }
     const byId = new Map((users || []).map((u) => [u.Id, u]));
     const mine = db.clients.filter((c) => c.serverId === s.id);
-    const known = new Set(mine.map((c) => c.embyId));
+    const known = new Set(mine.flatMap(embyKeys));
     let admins = 0;
     for (const u of users || []) {
       const pol = u.Policy || {};
@@ -8052,7 +8270,7 @@ route('POST', '/api/audit/emby-users', STAFF, ({ me, body }) => lock(async () =>
     const id = String(it.embyId || '');
     if (!s || !/^[A-Za-z0-9-]{1,64}$/.test(id)) { out.skipped++; continue; }
     // Nunca se toca a un administrador de Emby ni a una cuenta que si esta en el panel
-    if (db.clients.some((c) => c.serverId === s.id && c.embyId === id)) { out.skipped++; continue; }
+    if (db.clients.some((c) => c.serverId === s.id && ownsEmby(c, id))) { out.skipped++; continue; }
     let u;
     try { u = await emby(s, 'GET', `/Users/${id}`); } catch (e) { if (e.embyStatus === 404) { out.skipped++; continue; } out.failed.push({ name: id, emby: s.name, error: e.message }); continue; }
     const pol = u.Policy || {};
@@ -8557,7 +8775,7 @@ async function monitor() {
       }
       if (cfg.transcode.on) { try { tcLoadCheck(s, list || []); } catch { /* nada */ } }
       for (const [uid, sess] of byUser) {
-        const c = db.clients.find((k) => k.serverId === s.id && k.embyId === uid);
+        const c = db.clients.find((k) => k.serverId === s.id && ownsEmby(k, uid));
         if (!c) continue; // solo se vigilan las cuentas del panel
         let live = sess;
         if (cfg.transcode.on) {
@@ -8750,7 +8968,7 @@ route('GET', '/api/alerts/:id/live', '*', async ({ me, params }) => {
   const s = serverById(c.serverId);
   let list;
   try { list = await emby(s, 'GET', '/Sessions'); } catch { throw new HttpError(502, `No se pudo consultar ${s.name}.`); }
-  const sessions = (list || []).filter((x) => x.UserId === c.embyId && x.NowPlayingItem).map((x) => {
+  const sessions = (list || []).filter((x) => ownsEmby(c, x.UserId) && x.NowPlayingItem).map((x) => {
     const it = x.NowPlayingItem, caps = sessionCaps(x), ti = x.TranscodingInfo;
     return { serverId: s.id, id: String(x.Id), itemId: String(it.Id || ''), client: c.panelName, user: x.UserName || '', device: x.DeviceName || '', app: x.Client || '', title: sessionTitle(x),
       same: !!(a.dev && x.DeviceId === a.dev), remote: x.SupportsRemoteControl !== false, canMsg: caps.canMsg, paused: !!(x.PlayState || {}).IsPaused,
@@ -8784,8 +9002,8 @@ route('GET', '/api/sessions', '*', async ({ me }) => {
   const errors = [];
   await Promise.all(serversFor(me).map(async (s) => {
     try {
-      const mine = vis ? new Set(db.clients.filter((c) => c.serverId === s.id && vis.has(c.ownerId)).map((c) => c.embyId)) : null;
-      const byEmby = new Map(db.clients.filter((c) => c.serverId === s.id).map((c) => [c.embyId, c.id]));
+      const mine = vis ? new Set(db.clients.filter((c) => c.serverId === s.id && vis.has(c.ownerId)).flatMap(embyKeys)) : null;
+      const byEmby = new Map(db.clients.filter((c) => c.serverId === s.id).flatMap((c) => embyKeys(c).map((k) => [k, c.id])));
       const list = await emby(s, 'GET', '/Sessions');
       for (const x of list || []) {
         const it = x.NowPlayingItem;
@@ -8812,7 +9030,7 @@ route('POST', '/api/monitor/broadcast', '*', async ({ me, body }) => {
   for (const s of serversFor(me)) {
     if (only && s.id !== only) continue;
     if (!kindMatch(body.tab, s)) continue;
-    const mine = new Map(db.clients.filter((c) => c.serverId === s.id && c.status !== 'trash' && (!vis || vis.has(c.ownerId))).map((c) => [c.embyId, c]));
+    const mine = new Map(db.clients.filter((c) => c.serverId === s.id && c.status !== 'trash' && (!vis || vis.has(c.ownerId))).flatMap((c) => embyKeys(c).map((k) => [k, c])));
     let list;
     try { list = await emby(s, 'GET', '/Sessions?ActiveWithinSeconds=600'); } catch { failed++; continue; }
     for (const x of list || []) {
@@ -9632,7 +9850,9 @@ route('GET', '/api/grow', SUPER, () => {
   const live = db.clients.filter((c) => !c.demo && c.status === 'active');
   const sleepy = live.filter(sleepyC).length;
   const expired = db.clients.filter((c) => !c.demo && (c.status === 'expired' || (c.status === 'trash' && c.trashReason === 'Sin renovar'))).length;
-  return { cfg: g, conv: convStats(), bot: !!db.settings.notices.telegram.token, winback: { d7: sent('w7'), d30: sent('w30'), back, want, expired }, survey: { dist, total: votes.length, asked, low, avg: votes.length ? votes.reduce((n, c) => n + c.survey.n, 0) / votes.length : 0 },
+  const foroC = db.clients.filter((c) => !c.demo && foroFrom(c)), foro = { from: foroC.length, asked: foroC.filter((c) => c.foroAsked).length, ok: foroC.filter((c) => c.foroAns && c.foroAns.ok).length,
+    list: foroC.filter((c) => c.foroAsked).sort((a, b) => b.foroAsked.localeCompare(a.foroAsked)).slice(0, 15).map((c) => ({ id: c.id, name: c.panelName, emby: c.embyName, at: c.foroAsked, ok: c.foroAns ? c.foroAns.ok : null })) }; // v448
+  return { cfg: g, foro, conv: convStats(), bot: !!db.settings.notices.telegram.token, winback: { d7: sent('w7'), d30: sent('w30'), back, want, expired }, survey: { dist, total: votes.length, asked, low, avg: votes.length ? votes.reduce((n, c) => n + c.survey.n, 0) / votes.length : 0 },
     df: { f1: db.clients.filter((c) => (c.dfSent || []).includes('f1')).length, f3: db.clients.filter((c) => (c.dfSent || []).includes('f3')).length, back: db.clients.filter((c) => (c.dfSent || []).length && !c.demo).length },
     bye: BYE.map(([k, t]) => [t, db.clients.filter((c) => c.leftWhy && c.leftWhy.k === k).length]), byeList: db.clients.filter((c) => c.leftWhy).sort((a, b) => b.leftWhy.at.localeCompare(a.leftWhy.at)).slice(0, 20).map((c) => ({ id: c.id, name: c.panelName, emby: c.embyName, why: (BYE.find((x) => x[0] === c.leftWhy.k) || [])[1] || '', at: c.leftWhy.at, how: c.leftWhy.how, whatsapp: c.whatsapp || '', telegram: c.telegram || '' })),
     tgLinked, rooms, sleepy, talkOk: !LIC_CLIENT, night: db.settings.nightReport !== false, talkSrv: LIC_CLIENT ? [] : db.servers.map((x) => ({ id: x.id, name: x.name, off: tkReqOff(x) })), talk: { ...botStatSum(['talk', 'talkMiss', 'talkHuman'], 30), huh: ((db.botStats || {}).huh || []).slice(0, 12) }, live: live.length, outage: growChat(), ep: botStatSum(['ep'], 30).ep, wrapN: botStatSum(['wrap'], 30).wrap, reviews: db.reviews.slice(0, 60).map((r) => ({ id: r.id, name: r.name, text: r.text, at: r.at, status: r.status })), areqN: botStatSum(['areq'], 30).areq || 0, areqPend: db.requests.filter((r) => r.status === 'pending').length, slN: botStatSum(['sleepy'], 30).sleepy || 0, slBack: botStatSum(['slback'], 30).slback || 0, watching: Object.keys(watchLoad()).length,
@@ -9654,6 +9874,7 @@ route('PUT', '/api/grow', SUPER, ({ me, body }) => lock(async () => {
   if (b.biz) { g.biz.on = !!b.biz.on; if (typeof b.biz.group === 'string') { const gl = b.biz.group.trim().slice(0, 200); if (gl && !/^https:\/\/t\.me\/[\w+\-/]+$/.test(gl)) throw new HttpError(400, 'El enlace del grupo tiene que empezar por https://t.me/'); g.biz.group = gl; } if ([1, 3, 6, 12, 24].includes(Number(b.biz.quiet))) g.biz.quiet = Number(b.biz.quiet); if (typeof b.biz.hours === 'string' && /^(|\d{1,2}-\d{1,2})$/.test(b.biz.hours)) g.biz.hours = b.biz.hours; if (b.biz.fix != null) g.biz.fix = !!b.biz.fix; if (b.biz.talk !== undefined && !LIC_CLIENT) g.biz.talk = !!b.biz.talk; /* v404 */ if (b.biz.rsOn != null) g.biz.rsOn = !!b.biz.rsOn; if (typeof b.biz.rs === 'string') g.biz.rs = b.biz.rs.replace(/\r/g, '').trim().slice(0, 3800) || BIZ_RS_DEF; if (b.biz.pnOn != null) g.biz.pnOn = !!b.biz.pnOn; if (typeof b.biz.pn === 'string') g.biz.pn = b.biz.pn.replace(/\r/g, '').trim().slice(0, 3000) || BIZ_PN_DEF; if (Array.isArray(b.biz.pnPrices) && b.biz.pnPrices.length === 4 && b.biz.pnPrices.every((v) => Number(v) > 0 && Number(v) < 10000)) g.biz.pnPrices = b.biz.pnPrices.map((v) => Math.round(Number(v) * 100) / 100); if (typeof b.biz.pnDays === 'string' && b.biz.pnDays.trim()) g.biz.pnDays = b.biz.pnDays.trim().slice(0, 40); if (b.biz.smOn != null) g.biz.smOn = !!b.biz.smOn; if (typeof b.biz.sm === 'string') g.biz.sm = b.biz.sm.replace(/\r/g, '').trim().slice(0, 3000) || BIZ_SM_DEF; if (Number(b.biz.smSetup) > 0 && Number(b.biz.smSetup) < 10000) g.biz.smSetup = Number(b.biz.smSetup); if (Number(b.biz.smMaint) >= 0 && Number(b.biz.smMaint) < 10000 && b.biz.smMaint !== '') g.biz.smMaint = Number(b.biz.smMaint); } // v324 · v331 · v332
   if (b.reviews) g.reviews.on = !!b.reviews.on; // v368
   if (b.upsell) g.upsell.on = !!b.upsell.on; // v370
+  if (b.foro) { const f = b.foro; g.foro.on = !!f.on; if (typeof f.url === 'string') { const u = f.url.trim().slice(0, 300); if (u && !/^https:\/\/[^\s]+$/.test(u)) throw new HttpError(400, 'El enlace del hilo de Forobeta tiene que empezar por https://'); g.foro.url = u; } if ([3, 5, 7, 10, 15].includes(Number(f.days))) g.foro.days = Number(f.days); } // v448
   if (b.anniv) { g.anniv.on = !!b.anniv.on; if ([0, 1, 2, 3, 5, 7].includes(Number(b.anniv.days))) g.anniv.days = Number(b.anniv.days); }
   if (b.autoReq) g.autoReq.on = !!b.autoReq.on; // v357
   if (b.talk && !LIC_CLIENT && Array.isArray(b.talk.reqOff)) g.talk.reqOff = b.talk.reqOff.map(Number).filter((id) => db.servers.some((x) => x.id === id));
@@ -9738,7 +9959,7 @@ async function recordUsage() {
     for (const s of db.servers) {
       let list;
       try { list = await emby(s, 'GET', '/Sessions'); } catch { continue; }
-      const byEmby = new Map(db.clients.filter((c) => c.serverId === s.id).map((c) => [c.embyId, c]));
+      const byEmby = new Map(db.clients.filter((c) => c.serverId === s.id).flatMap((c) => embyKeys(c).map((k) => [k, c])));
       const playing = new Map(); // cuenta -> aparatos reproduciendo ahora mismo
       // Solo cuenta lo que se está viendo de verdad: una película en pausa en otro aparato no suma
       for (const x of list || []) if (x.NowPlayingItem && !(x.PlayState || {}).IsPaused && byEmby.has(x.UserId)) { const c = byEmby.get(x.UserId); if (!playing.has(c)) playing.set(c, new Set()); playing.get(c).add(x.DeviceId || x.Id); }
@@ -10440,7 +10661,7 @@ const bizNewText = (t) => { const n = tkNorm(t); return n.length < 160 && BIZ_NE
 const BIZ_TRI = {
   fix: { l: '🔧 Algo no me funciona', q: '🔧 <b>Vamos a ver qué pasa.</b>\n\n¿En qué aparato lo ves? 👇', a: () => SD_DEV, q2: '¿Y qué te pasa exactamente? 👇', b: [['nc', '⏳ No carga o no abre'], ['sc', '✂️ Se corta o se para'], ['ne', '🔒 No me deja entrar'], ['pn', '⬛ Pantalla negra o sin sonido'], ['ot', '❓ Otra cosa']] },
   pay: { l: '💳 Pagos o renovación', q: '💳 <b>Pagos y renovación.</b>\n\n¿Qué necesitas? 👇', a: () => [['ren', '🔄 Renovar mi cuenta'], ['paid', '⌛ He pagado y no se activa'], ['scr', '📺 Cambiar de pantallas'], ['rec', '🧾 Un recibo o justificante'], ['ot', '❓ Otra cosa']] },
-  new: { l: '🆕 Quiero contratar', q: '🆕 <b>¡Genial!</b>\n\n¿Cuántas <b>pantallas</b> quieres? <i>(aparatos viendo a la vez)</i> 👇', a: () => [['1', '1 pantalla'], ['2', '2 pantallas'], ['3', '3 pantallas'], ['4', '4 pantallas']], q2: '¿Por cuánto <b>tiempo</b>? 👇', b: [['1', '📅 1 mes'], ['3', '🗓️ 3 meses'], ['6', '⭐ 6 meses'], ['12', '🏆 1 año']] },
+  new: { l: '🆕 Quiero contratar', q: '🆕 <b>¡Genial!</b>\n\n¿Cuántas <b>pantallas</b> quieres? <i>(aparatos viendo a la vez)</i> 👇', a: () => [['1', '1 pantalla'], ['2', '2 pantallas'], ['3', '3 pantallas'], ['4', '4 pantallas']], q2: '¿Por cuánto <b>tiempo</b>? 👇', get b() { const ic = { 1: '📅', 3: '🗓️', 6: '📆', 12: '📆' }; return OFFER_M().map((m) => [String(m), `${m === recM() ? '⭐' : ic[m]} ${mTxt(m)}${m === recM() ? ' (recomendado)' : ''}`]); } }, // v449
   ins: { l: '📲 Ayuda para instalar', q: '📲 <b>Te ayudamos a instalarlo.</b>\n\n¿En qué aparato? 👇', a: () => SD_DEV },
   biz: { l: '💼 Revendedor o negocio', q: '💼 <b>¡Hablemos de negocio!</b>\n\n¿Qué te interesa? 👇', a: () => [['rs', '💼 Ser revendedor'], ['pn', '⚙️ Alquilar un panel'], ['sm', '🛠️ Montaje de servidores'], ['ot', '❓ Otra cosa']] },
   ot: { l: '✍️ Otra cosa' },
@@ -10502,6 +10723,7 @@ async function bizTri(chat, cq, data) {
   }
   if (t === 'ins') return bizSend(chat, sdDevText(a, c || { serverId: ((sdCfg().servers || [])[0]) || (db.servers[0] || {}).id, embyName: 'tu usuario', password: '' }, !c), { inline_keyboard: [[{ text: '✅ ¡Ya lo tengo!', callback_data: 'bz:ok' }], help('❌ No me aclaro: que me ayuden'), ...(demo ? [demo] : [])] });
   if (t === 'new') {
+    if (b && !OFFER_M().includes(Number(b))) return bizSend(chat, T.q2, { inline_keyboard: rows(T.b, `bz:t:${t}:${a}:`) }); // v449: botón viejo (p. ej. 1 año): se vuelve a preguntar
     const pr = cpCfg().prices || {}, v = Number(pr[`${b}-${a}`]) || 0, mm = { 1: '1 mes', 3: '3 meses', 6: '6 meses', 12: '1 año' }[b] || b + ' meses';
     x.tri.extra = v ? `${v} €` : ''; saveDb();
     const buy = !c && bizBuyRow(a); // v442: que pueda contratar al momento, sin esperar a nadie
@@ -10732,7 +10954,7 @@ async function buyStart(chat, from, extra, scr) {
 }
 function promoMigrate() { if (db.settings.promo378) return; db.settings.promo378 = true; db.settings.grow.upsell.on = false; saveDb(); } // v378: nada de publicidad automática por defecto
 /* v377: el regalo de amigo solo cuenta si el amigo contrata X meses o más (por defecto 3) */
-const refMin = () => { const r = db.settings.referral || {}; const m = Number(r.minMonths ?? 3); return [1, 3, 6, 12].includes(m) ? m : 3; };
+const refMin = () => { const r = db.settings.referral || {}; const m = Number(r.minMonths ?? 3); return Math.min([1, 3, 6, 12].includes(m) ? m : 3, maxM()); }; // v449: nunca más que el tope
 const refMinTxt = () => { const m = refMin(); return m === 1 ? '' : m === 12 ? '1 año o más' : `${m} meses o más`; };
 /* v376: «👥 Mis cuentas»: ver cada cuenta, sus datos, renovarla, cambiarle el nombre o pasársela a su Telegram */
 const mcName = new Map(); // chat -> { id, at }: esperando el nombre nuevo
@@ -11727,7 +11949,7 @@ function mpCloseButtons(o, note) {
 const cpEligible = (c) => !!cpCtx(c);
 function cpOptions(c, ctx, scr) {
   const pr = ((ctx || cpCtx(c) || {}).cfg || {}).prices || {}, sc = scr || c.screens || 1;
-  return [1, 3, 6, 12].map((m) => ({ m, sc, price: Number(pr[`${m}-${sc}`]) || 0 })).filter((x) => x.price >= 0.5);
+  return OFFER_M(c).map((m) => ({ m, sc, price: Number(pr[`${m}-${sc}`]) || 0 })).filter((x) => x.price >= 0.5); // v449: solo hasta el tope de meses
 }
 /** Pantallas que el cliente puede elegir al pagar: las que tienen algún precio (y, si es de un vendedor, las que tienen precio en créditos) */
 function cpScreens(c, ctx) {
@@ -12204,13 +12426,14 @@ async function cpRoute(req, res, pathname) {
     const scrs = cpScreens(c, ctx), cur0 = c.screens || 1;
     let sel = Number(q.get('s')) || cur0; if (!scrs.includes(sel)) sel = scrs.includes(cur0) ? cur0 : scrs[0];
     const sopts = sel ? cpOptions(c, ctx, sel) : [];
-    const best = sopts.length > 1 ? sopts.reduce((a, b) => (b.price / b.m < a.price / a.m ? b : a)) : null;
+    const rec = sopts.length > 1 && recM() ? sopts.find((x) => x.m === recM()) : null; // v449: el recomendado (3 meses) va marcado
+    const best = rec || (sopts.length > 1 ? sopts.reduce((a, b) => (b.price / b.m < a.price / a.m ? b : a)) : null);
     const MT = { 1: '1 mes', 3: '3 meses', 6: '6 meses', 12: '1 año' };
     const subOn = c.sub && c.sub.status === 'active';
     const tabs = scrs.length > 1 ? `<p class="lbl">¿Cuántas pantallas a la vez?</p><div class="tabs">${scrs.map((n) => `<a class="tab${n === sel ? ' on' : ''}" href="/pagar/${c.id}-${H(c.payKey)}?s=${n}"><b>${n}</b><small>${n === 1 ? 'pantalla' : 'pantallas'}${n === cur0 && !c.buyPend ? ' · la tuya' : ''}</small></a>`).join('')}</div>` : '';
     const change = sel && sel !== cur0 ? `<p class="note">Al pagar, tu cuenta pasa de ${cur0} a <b>${sel} ${sel === 1 ? 'pantalla' : 'pantallas'}</b>.</p>` : '';
     const autoBox = ctx.cfg.subs && ctx.key && !c.demo && !(subOn && !c.sub.cancelAt) ? `<label class="auto"><input type="checkbox" name="auto" value="1"><span><b>🔁 Renovar automáticamente</b><small>Se cobra solo cada periodo y nunca te quedas sin servicio. Lo cancelas cuando quieras desde aquí.</small></span></label>` : '';
-    const list = sopts.length ? `<p class="lbl">¿Cuánto tiempo?</p><input type="hidden" name="s" value="${sel}">${autoBox}` + sopts.map((x) => `<button class="op${best && x === best && x.m > 1 ? ' best' : ''}" name="m" value="${x.m}"><span><b>${MT[x.m]}${best && x === best && x.m > 1 ? '<span class="tag">MEJOR PRECIO</span>' : ''}</b><small>${sel} ${sel === 1 ? 'pantalla' : 'pantallas'}${x.m > 1 ? ' · ' + money(x.price / x.m) + ' al mes' : ''}</small></span><span class="p">${money(x.price)}</span></button>`).join('')
+    const list = sopts.length ? `<p class="lbl">¿Cuánto tiempo?</p><input type="hidden" name="s" value="${sel}">${autoBox}` + sopts.map((x) => `<button class="op${best && x === best && x.m > 1 ? ' best' : ''}" name="m" value="${x.m}"><span><b>${MT[x.m]}${best && x === best && x.m > 1 ? `<span class="tag">${rec ? 'RECOMENDADO' : 'MEJOR PRECIO'}</span>` : ''}</b><small>${sel} ${sel === 1 ? 'pantalla' : 'pantallas'}${x.m > 1 ? ' · ' + money(x.price / x.m) + ' al mes' : ''}</small></span><span class="p">${money(x.price)}</span></button>`).join('')
       : '<p class="sub">Todavía no hay precios para tu plan. Habla con tu proveedor.</p>';
     const subBox = subOn ? `<div class="subbox">🔁 <b>Renovación automática ${c.sub.cancelAt ? 'cancelada' : 'activa'}</b><br><small>${c.sub.cancelAt ? `No se te cobrará más. Tu cuenta sigue hasta el ${H(fmtD(c.expires))}.` : `Cada ${c.sub.months === 1 ? 'mes' : c.sub.months + ' meses'}, ${c.sub.screens || cur0} ${c.sub.screens === 1 ? 'pantalla' : 'pantallas'}. Se cobra sola cuando toca.`}</small>${c.sub.cancelAt ? '' : `<form method="post" action="/pagar/${c.id}-${H(c.payKey)}/cancelar"><button class="lnk">Cancelar la renovación automática</button></form>`}</div>` : '';
     renew = `<h2>${c.buyPend ? '🛒 Elige tu plan' : c.demo ? '🚀 Activa tu cuenta' : '💳 Renovar'}</h2>${subBox}${tabs}${change}<form method="post" action="/pagar/${c.id}-${H(c.payKey)}/checkout">${list}</form><p class="foot">🔒 ${[ctx.key ? 'Tarjeta, Apple Pay, Google Pay' : '', ctx.pp ? 'PayPal' : '', ctx.usdc ? 'USDC (Polygon)' : '', ...cpManual(ctx.cfg).filter((k) => !(k === 'paypal' && ctx.pp)).map((k) => MANUAL[k].t)].filter(Boolean).join(' · ')}<br>Tu cuenta se ${c.demo ? 'activa' : 'renueva'} sola en cuanto se confirma el pago.</p>`;
@@ -12701,7 +12924,7 @@ route('GET', '/api/monitor', '*', async ({ me }) => {
   const out = [], errors = [], servers = [];
   await Promise.all(serversFor(me).map(async (s) => {
     const cl = db.clients.filter((c) => c.serverId === s.id && c.status !== 'trash');
-    const byEmby = new Map(cl.map((c) => [c.embyId, c]));
+    const byEmby = new Map(cl.flatMap((c) => embyKeys(c).map((k) => [k, c])));
     try {
       const list = await emby(s, 'GET', '/Sessions');
       let n = 0;
@@ -12784,7 +13007,7 @@ async function findSession(me, body) {
   const x = (list || []).find((y) => String(y.Id) === sid);
   if (!x || !x.NowPlayingItem) throw new HttpError(404, 'Esa reproducción ya ha terminado.');
   if (body.itemId && String(x.NowPlayingItem.Id) !== String(body.itemId)) throw new HttpError(409, 'Ese aparato ya está viendo otra cosa. Actualiza el monitor antes de actuar.');
-  const c = db.clients.find((k) => k.serverId === s.id && k.embyId === x.UserId && k.status !== 'trash') || null;
+  const c = db.clients.find((k) => k.serverId === s.id && ownsEmby(k, x.UserId) && k.status !== 'trash') || null;
   const vis = visibleOwners(me);
   if (vis && (!c || !vis.has(c.ownerId))) throw new HttpError(403, 'Esa reproducción no es de una cuenta tuya.');
   return { s, x, c };
@@ -12889,7 +13112,7 @@ function qStatus(u, cfg, bps) {
 }
 async function qPreview(s) {
   const cfg = qCfg(s.id), bps = mbpsToBps(cfg.mbps);
-  const panel = new Map(db.clients.filter((c) => c.serverId === s.id).map((c) => [c.embyId, c]));
+  const panel = new Map(db.clients.filter((c) => c.serverId === s.id).flatMap((c) => embyKeys(c).map((k) => [k, c])));
   const { users, paged } = await embyAllUsers(s);
   const known = new Set(cfg.known);
   const rows = users.map((u) => {
@@ -13151,7 +13374,7 @@ async function saturationCheck() {
     const st = satState.get(x.id) || { high: false, at: 0 };
     if (conv.length >= g.limit) {
       if (!st.high || Date.now() - st.at >= g.cooldown * 60000) {
-        const who = conv.slice(0, 10).map((y) => { const c = db.clients.find((k) => k.serverId === x.id && k.embyId === y.UserId); return `• ${c ? c.panelName : (y.UserName || '?')} — ${y.DeviceName || 'aparato'} (${sessionTitle(y)})`; });
+        const who = conv.slice(0, 10).map((y) => { const c = db.clients.find((k) => k.serverId === x.id && ownsEmby(k, y.UserId)); return `• ${c ? c.panelName : (y.UserName || '?')} — ${y.DeviceName || 'aparato'} (${sessionTitle(y)})`; });
         notifyStaff('quality', `🔥 «${x.name}» está convirtiendo ${conv.length} vídeos a la vez (tu límite de aviso es ${g.limit}).\n${who.join('\n')}${conv.length > 10 ? `\n…y ${conv.length - 10} más` : ''}\n\nMíralo en el Monitor del panel.`);
         await lock(async () => { addLog('calidad', null, `Saturación en "${x.name}": ${conv.length} vídeos convirtiéndose a la vez`, null); saveDb(); });
         satState.set(x.id, { high: true, at: Date.now() });
@@ -13492,6 +13715,7 @@ function migPlan(me, body) {
 }
 /** Pasa una cuenta a Plex. Se llama dentro de lock() */
 async function migrateOne(me, c, to, opts) {
+  if ((c.profiles || []).length) throw new HttpError(400, 'Esta cuenta tiene perfiles. Déjala en 1 perfil antes de migrarla.'); // v452
   const from = serverOf(c);
   if (!from || from.kind === 'plex') throw new HttpError(400, 'Ya está en Plex.');
   const email = migEmail(c); if (!email) throw new HttpError(400, 'No tiene email.');
@@ -13530,6 +13754,7 @@ function migUserName(c, to) {
 }
 /** Pasa una cuenta a otra plataforma (Emby, Jellyfin o Plex). Se llama dentro de lock() */
 async function migrateAny(me, c, to, opts) {
+  if ((c.profiles || []).length) throw new HttpError(400, 'Esta cuenta tiene perfiles. Déjala en 1 perfil antes de migrarla.'); // v452
   if (to.kind === 'plex') return migrateOne(me, c, to, opts);
   const from = serverOf(c);
   if (!from || from.id === to.id) throw new HttpError(400, 'Ya está en ese servidor.');
@@ -15336,6 +15561,14 @@ route('POST', '/api/app-delete', SUPER, ({ me }) => lock(async () => {
   Object.assign(db.settings.app, { file: false, size: 0 });
   db.settings.app.only.on = false; // sin app para descargar, no tiene sentido obligar a usarla
   addLog('ajustes', null, 'App de clientes quitada del panel', me);
+  saveDb();
+  return { ok: true };
+}));
+/* v449: a este cliente sí se le ofrece 1 año aunque esté apagado en general (solo el superadministrador) */
+route('POST', '/api/clients/:id/allow12', SUPER, ({ me, params, body }) => lock(async () => {
+  const c = clientFor(me, params.id);
+  if (body.on) c.allow12 = true; else delete c.allow12;
+  addLog('edicion', c, body.on ? 'Se le permite contratar 1 año' : 'Ya no se le ofrece 1 año (como a todos)', me);
   saveDb();
   return { ok: true };
 }));

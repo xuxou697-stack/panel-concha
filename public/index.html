@@ -3004,6 +3004,8 @@ const refLive = () => { const r = S.d.settings.referral || {}, p = r.promo || {}
 const plural = (n, one, many) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
 const options = (list, sel) => list.map(([v, t]) => `<option value="${esc(v)}"${String(v) === String(sel) ? ' selected' : ''}>${esc(t)}</option>`).join('');
 const MONTH_OPTS = [[1, '1 mes'], [3, '3 meses'], [6, '6 meses'], [12, '12 meses']];
+/* v449: al crear o renovar solo salen los meses que se ofrecen (por defecto hasta 6) y el recomendado lleva ⭐. Las tablas de precios siguen con todos */
+const offerOpts = (c) => { const sl = (S.d && S.d.sales) || {}, off0 = sl.offer || MONTH_OPTS.map(([m]) => m), off = c && c.allow12 && !off0.includes(12) ? [...off0, 12] : off0; return MONTH_OPTS.filter(([m]) => off.includes(m)).map(([m, t]) => [m, m === sl.recMonths ? `${t} ⭐ recomendado` : t]); };
 const SCREEN_OPTS = [[1, '1 pantalla'], [2, '2 pantallas'], [4, '4 pantallas']];
 /** Pantallas al crear o cambiar una cuenta: 1, 2, 3 o 4 para todos (v412) */
 const scrOpts = () => [[1, '1 pantalla'], [2, '2 pantallas'], [3, '3 pantallas'], [4, '4 pantallas']]; // v412: 3 pantallas para todos
@@ -4156,6 +4158,7 @@ function clientCard(c) {
     </header>
     <div class="kv">${ic('mail')}<em>Email:</em><span>${c.email ? esc(c.email) : '—'}</span></div>
     <div class="kv">${ic('lock')}<em>Pass:</em><span>${c.password ? (shown ? esc(c.password) : '••••••••') : (S.d.servers.find((x) => x.id === c.serverId) || {}).kind === 'plex' ? 'La de su cuenta de Plex' : 'Contraseña no guardada'}</span>${c.password ? `<button type="button" class="linkbtn" data-act="pw" data-id="${c.id}" aria-label="${shown ? 'Ocultar contraseña' : 'Ver contraseña'}" title="${shown ? 'Ocultar contraseña' : 'Ver contraseña'}">${ic('eye')}</button>` : ''}</div>
+    ${(c.profiles || []).length ? `<div class="kv"><span aria-hidden="true">👥</span><em>Perfiles:</em><span>${[c.embyName, ...c.profiles.map((p) => p.embyName)].map((n) => esc(n)).join(' · ')}</span></div>` : ''}
     ${wBox}
     <div class="cfx">${cfx('Pantallas', tpTag(c, 'scr', `${c.screens ? plural(c.screens, 'pantalla', 'pantallas') : 'Sin límite'}`, 'cfv'))}${cfx('Servidor', (multiKind() ? kIco(kindOfSrv(c.serverId)) : '') + tpTag(c, 'srv', esc(serverName(c.serverId)), 'cfv'))}${cfx('Contenido', tpTag(c, 'q', c.quality ? Q[c.quality] : 'Bibliotecas propias', 'cfv q'))}</div>
     ${quick}
@@ -4815,7 +4818,7 @@ function vNuevo(demo) {
   const srvs = S.d.servers.filter((x) => x.usable !== false).sort((a, b) => !!a.full - !!b.full);
   const plan = demo
     ? `<label class="f">Duración de la demo *<select name="hours" data-chip="dur">${options(hours, hours[0][0])}</select></label>`
-    : `<label class="f">Duración *<select name="months">${options(MONTH_OPTS, 1)}</select></label>
+    : `<label class="f">Duración *<select name="months">${options(offerOpts(), 1)}</select></label>
       <label class="f">Pantallas *<select name="screens">${options(scrOpts(), 1)}</select></label>`;
   const kpick = multiKind() ? `<div class="nwk nojf" role="group" aria-label="Plataforma">${['emby', 'jellyfin', 'plex', 'iptv'].filter((k) => kindsHere().has(k)).map((k) => `<button type="button" class="${KIND_CLS[k]}" data-act="nw-kind" data-k="${k}" aria-pressed="${kindTab() === k}">${kIco(k)}<span>${KIND_NAME[k]}<small>${k === 'plex' ? 'con su cuenta de Plex' : 'usuario y contraseña'}</small></span></button>`).join('')}</div>` : '';
   return head(title, demo ? 'Crea una cuenta de prueba gratuita. Al cumplirse sus horas se desactiva sola.' : 'Crea la cuenta en el servidor Emby y la deja activa al momento.') + kpick + `
@@ -4842,6 +4845,7 @@ function vNuevo(demo) {
     })()}</select></label>
     <label class="f">Contenido *<select name="quality" data-chip="big">${qualityOpts('basico', false)}</select></label>
     <div class="row2">${plan}</div>
+    ${!demo && S.d.profOk && ['emby', 'jellyfin'].includes(kindTab()) ? `<label class="f">👥 Perfiles <span class="muted small" style="font-weight:500">(en pruebas · uno por persona, misma contraseña, como máximo uno por pantalla)</span><select name="profiles">${options([[1, '1 perfil'], [2, '2 perfiles'], [3, '3 perfiles']], 1)}</select></label>` : ''}
     <p class="preview" id="cost"></p>
     ${demo ? '' : `<h2>El cobro</h2><div class="row2">${paidSelect(true)}${ownerSelect(me().id)}</div>${socFields(1, 1)}`}
     <h2>Contacto <span class="muted small" style="font-weight:500">(opcional)</span></h2>
@@ -5882,7 +5886,7 @@ function vCrecer(mode = 'crecer') {
   // v278: «Crecer» (para ti: resumen semanal, plazas, quién no ve) y «Mensajes automáticos» del Bot (para tus clientes)
   const isBot = mode === 'bot', TT = isBot ? 'Mensajes automáticos' : 'Crecer';
   const sub = isBot ? 'Mensajes que el bot manda solo a tus clientes para no perderlos. Enciende los que quieras.' : 'Lo que te ayuda a ver cómo va el negocio y a tener sitio para clientes nuevos.';
-  const show = (k) => (isBot ? ['biz', 'talk', 'winback', 'demoFollow', 'bye', 'epAlert', 'wrap', 'survey', 'outage', 'autoReq', 'sleepy', 'reviews', 'upsell', 'anniv'] : ['weekly']).includes(k);
+  const show = (k) => (isBot ? ['biz', 'talk', 'winback', 'demoFollow', 'bye', 'epAlert', 'wrap', 'survey', 'outage', 'autoReq', 'sleepy', 'reviews', 'upsell', 'anniv', 'foro'] : ['weekly']).includes(k);
   const g = S.grow;
   if (!g || (g.at && Date.now() - g.at > 20000)) { loadGrow(); return head(TT, sub) + '<div class="panel"><div class="empty loading">Cargando…</div></div>'; }
   if (g.busy) return head(TT, sub) + '<div class="panel"><div class="empty loading">Cargando…</div></div>';
@@ -5985,6 +5989,15 @@ Ayer terminó tu prueba en ${esc(BRAND.name)}. Tu usuario sigue guardado, con to
       ${(g.reviews || []).length ? (g.reviews || []).map((r) => `<div class="ap-h" style="align-items:flex-start;gap:10px"><div style="flex:1"><b>«${esc(r.text)}»</b><br><small class="muted">— ${esc(r.name)} · ${fmtTs(r.at, true)} · ${r.status === 'ok' ? '✅ publicada' : r.status === 'no' ? '🚫 no publicada' : '⏳ esperando tu respuesta'}</small></div><div style="display:flex;gap:6px">${r.status !== 'ok' ? `<button type="button" class="btn sm primary" data-act="rv-set" data-id="${r.id}" data-st="ok">✅ Publicar</button>` : `<button type="button" class="btn sm ghost" data-act="rv-set" data-id="${r.id}" data-st="no">Quitar</button>`}<button type="button" class="btn sm ghost" data-act="rv-set" data-id="${r.id}" data-st="delete" title="Borrar">🗑️</button></div></div>`).join('') : '<p class="muted small">Todavía no hay opiniones. Llegarán cuando los clientes contesten la encuesta (se activa en «Encuesta de satisfacción»).</p>'}
       <p class="gr-note">ℹ️ Solo se publican las que tú apruebes. Nunca se inventan ni se cambian.</p>
       ${save('reviews')}`)}
+    ${(() => { const fo = c.foro || { on: true, url: '', days: 7 }, st = g.foro || { from: 0, asked: 0, ok: 0, list: [] }, on = fo.on !== false; return card('foro', 'c2', '💬', 'Reseña en Forobeta', '<span class="aud c">👥 Le llega a tus clientes nuevos de Forobeta</span> A quien llegó por tu enlace de demo de <b>Forobeta</b> y ya es cliente, unos días después de pagar el bot le pide, con cariño y <b>una sola vez</b>, que deje su opinión en tu hilo. No se le ofrece nada a cambio.', on && !!fo.url, `${noBot}
+      ${sw('on', on, 'Pedir la reseña a los clientes nuevos de Forobeta')}
+      <label class="f">Enlace de tu hilo en Forobeta<input name="url" type="url" placeholder="https://forobeta.com/…" value="${esc(fo.url || '')}"><small class="muted">Abre tu hilo en Forobeta, copia la dirección de arriba y pégala aquí. Sin enlace no se manda nada.</small></label>
+      <label class="f">Cuándo pedirla<select name="days">${options([[3, 'A los 3 días de pagar'], [5, 'A los 5 días'], [7, 'A la semana (recomendado)'], [10, 'A los 10 días'], [15, 'A los 15 días']], fo.days || 7)}</select></label>
+      <div class="gr-prev"><small>Así le llega (con botón a tu hilo):</small><pre>💜 ¡Hola, Laura!\n\nYa llevas unos días con ${esc(BRAND.name)} y esperamos que lo estés disfrutando 🍿\n\nNos conociste por Forobeta, y allí la opinión de los clientes es muy importante para nosotros: es lo que ayuda a otras personas a confiar y animarse a probar.\n\n🙏 Si estás contento, ¿nos dejas unas palabras en el hilo? Con una o dos frases es más que suficiente.\n\nY si algo no va como esperabas, cuéntanoslo aquí mismo y lo arreglamos contigo.\n\n[✍️ Dejar mi opinión en Forobeta]\n[💜 ¡Ya la he dejado!]\n[Ahora no, gracias]</pre></div>
+      <p class="gr-note">📊 De Forobeta: <b>${st.from}</b> ${st.from === 1 ? 'cliente' : 'clientes'} · se lo ha pedido a <b>${st.asked}</b> · <b>${st.ok}</b> ${st.ok === 1 ? 'dice' : 'dicen'} que ya la ${st.ok === 1 ? 'ha' : 'han'} dejado (te avisa por Telegram).</p>
+      ${st.list.length ? `<div class="gr-list"><h4>Últimos a los que se les pidió</h4>${st.list.map((x) => `<div class="gr-li"><div><b>${esc(x.name)}</b><small>@${esc(x.emby)} · ${fmtTs(x.at, true)} · ${x.ok === true ? '💜 ya la dejó' : x.ok === false ? '🙂 ahora no' : '⏳ sin respuesta'}</small></div></div>`).join('')}</div>` : ''}
+      <p class="gr-note">ℹ️ Solo a clientes nuevos (desde que pusiste esta versión), con la cuenta activa y el bot enlazado, de 11:00 a 21:00. No se pide si puso 3 estrellas o menos en la encuesta, si tiene un fallo abierto o si le toca renovar. Nunca se repite.</p>
+      ${save('foro')}`); })()}
     ${!g.talkOk ? '' : (() => { const tk = g.talk || {}, on = (c.talk || {}).on !== false, tot = (tk.talk || 0) + (tk.talkMiss || 0); return card('talk', 'c1', '🧠', 'El bot entiende lo que le escriben', '<span class="aud c">👥 Para tus clientes</span> Si un cliente escribe con sus palabras («no me va», «cuándo caduca», «gracias», «¿tenéis Dune?»), el bot lo entiende y contesta como una persona: saluda según la hora, contesta los audios y, si no lo entiende, ofrece pasárselo a una persona del equipo.', on, `
       ${sw('on', on, 'Entender lo que escriben los clientes')}
       ${sw('night', g.night !== false, '🌙 Resumen de la noche: a las 10:00 te llega a tu Telegram lo que pasó mientras la tienda estaba cerrada (pagos, cuentas, reparaciones, peticiones)')}
@@ -7455,7 +7468,7 @@ function vServidores() {
     </div>`;
   };
   const legend = `<div class="sv-legend"><span>${ic('power')}ON/OFF: admite cuentas nuevas o está pausado</span><span>${ic('refresh')}Comprobar</span>${sup ? `<span>${ic('bolt')}Reiniciar Emby</span><span>${ic('power')}Reiniciar VPS (con agente)</span>` : ''}<span>${ic('info')}Detalles</span>${can ? `<span>${ic('trash')}Quitar</span>` : ''}</div>`;
-  return head('Servidores Emby', 'Tus servidores de un vistazo. En «Contenido» eliges qué bibliotecas incluye el paquete Básico y cuáles el 4K.', can ? `<button class="btn primary" data-act="server-new">${ic('plus')}Conectar otro servidor</button>` : '') + tiles + svDlBox() + svHideBox() + legend + `<div class="sv-list">${rows.map(card).join('')}</div>`;
+  return head('Servidores Emby', 'Tus servidores de un vistazo. En «Contenido» eliges qué bibliotecas incluye el paquete Básico y cuáles el 4K.', can ? `<button class="btn primary" data-act="server-new">${ic('plus')}Conectar otro servidor</button>` : '') + tiles + svDlBox() + svHideBox() + svProfBox() + legend + `<div class="sv-list">${rows.map(card).join('')}</div>`;
 }
 /** Descargas de los clientes: un interruptor para bloquearlas en todas las cuentas (Emby, Jellyfin y Plex) */
 function svDlBox() {
@@ -7470,6 +7483,33 @@ function svHideBox() {
   const on = !S.d.settings || S.d.settings.hideUsers !== false;
   return `<div class="dlbox${on ? ' on' : ''}"><span class="dl-ic" aria-hidden="true">${on ? '🙈' : '👀'}</span><div class="dl-t"><b>Usuarios en la pantalla de entrada</b><small>${on ? 'Ocultos: quien abre tu servidor no ve la lista de usuarios; cada cliente escribe su usuario y contraseña. Las cuentas nuevas y renovadas ya salen así.' : 'Visibles: en la pantalla de entrada de Emby y Jellyfin se ve la lista de usuarios con sus nombres.'}</small></div>
     <button type="button" class="ap-big${on ? ' on' : ''}" data-act="hide-tog" aria-pressed="${on}" aria-label="Ocultar usuarios"><i></i></button></div>`;
+}
+/** v452: Perfiles (en pruebas): interruptor general y para quién */
+function svProfBox() {
+  if (!isSuper()) return '';
+  const p = (S.d.settings && S.d.settings.profiles) || {}, on = !!p.on, all = p.who === 'all';
+  const used = S.d.clients.filter((c) => (c.profiles || []).length).length;
+  return `<div class="dlbox${on ? ' on' : ''}"><span class="dl-ic" aria-hidden="true">👥</span><div class="dl-t"><b>Perfiles en las cuentas <span class="muted small" style="font-weight:500">(en pruebas)</span></b><small>${on ? `Encendidos ${all ? '<b>para todos</b> (también vendedores, cada uno en sus cuentas)' : '<b>solo para ti</b>'}: al crear una cuenta, o en su menú «Perfiles», le das 2 o 3 usuarios (juan, juan-2, juan-3) con la misma contraseña. Se renuevan y caducan juntos, sin admin ni transcodificación.` : 'Apagados: nadie ve la opción.'}${used ? ` Ahora hay ${plural(used, 'cuenta', 'cuentas')} con perfiles (siguen funcionando aunque lo apagues).` : ''}</small>${on ? `<div style="display:flex;gap:6px;margin-top:8px"><button type="button" class="btn sm${all ? '' : ' primary'}" data-act="prof-who" data-w="super">Solo yo</button><button type="button" class="btn sm${all ? ' primary' : ''}" data-act="prof-who" data-w="all">Todos</button></div>` : ''}</div>
+    <button type="button" class="ap-big${on ? ' on' : ''}" data-act="prof-tog" aria-pressed="${on}" aria-label="Perfiles en las cuentas"><i></i></button></div>`;
+}
+const profKind = (sid) => ['emby', 'jellyfin'].includes(kindOfSrv(sid));
+/** Ventana «Perfiles» de una cuenta */
+function dProf(c) {
+  const have = (c.profiles || []).length + 1, max = Math.max(1, Math.min(3, c.screens || 1));
+  const names = [c.embyName, ...(c.profiles || []).map((p) => p.embyName)];
+  openDlg({
+    title: `Perfiles de ${c.panelName}`, submit: 'Guardar perfiles',
+    body: `<p class="muted" style="margin:0 0 10px">Cada perfil es un usuario más en ${kindOfSrv(c.serverId) === 'jellyfin' ? 'Jellyfin' : 'Emby'}, con <b>la misma contraseña</b>, sus favoritos y su «Seguir viendo». Se renuevan y caducan con la cuenta. Las pantallas (${c.screens || 1}) se comparten entre todos.</p>
+      <label class="f">👥 Perfiles<select name="count">${options([1, 2, 3].map((n) => [n, n === 1 ? '1 perfil' : `${n} perfiles`]).filter(([n]) => n <= Math.max(max, have)), have)}</select></label>
+      ${max < 3 ? `<p class="small muted">Con ${plural(c.screens || 1, 'pantalla', 'pantallas')} puede tener como máximo ${plural(max, 'perfil', 'perfiles')}.</p>` : ''}
+      <div class="lnew" style="display:block"><span>Usuarios ahora</span><b style="display:block;margin-top:4px">${names.map((n) => esc(n)).join(' · ')}</b></div>
+      <p class="small muted">Si bajas el número, se borran los últimos (y su historial). Para entrar, cada persona escribe su usuario (por ejemplo <b>${esc(c.embyName)}-2</b>) y la misma contraseña.</p>`,
+    onOpen: () => { dlgForm.querySelectorAll('select').forEach(bzChips); },
+    onSubmit: async (fd) => {
+      const r = await api('POST', `/api/clients/${c.id}/profiles`, { count: +fd.get('count') });
+      return r.added.length ? `Perfiles creados: ${r.added.join(', ')} 👥` : r.removed.length ? `Perfiles borrados: ${r.removed.join(', ')}` : 'Sin cambios';
+    },
+  });
 }
 /** Máximo de clientes de un servidor: chip con la ocupación (se pulsa para cambiarlo) */
 function svMaxChip(s, can) {
@@ -7834,7 +7874,7 @@ function vPrecios2() {
         ${p.credits ? `<small class="pz-pv">${p.price ? `Precio fijo: <b>${eur(p.price)}</b>` : base ? `Sale a <b>${eur(packCost(p.credits, t, g.creditPrice || 0))}</b>` : ''}</small>` : ''}</div>`).join('')}</div>
       <div class="pz-acts"><button class="btn primary" type="submit">💾 Guardar paquetes</button></div>
     </form></section>`;
-  return head('Precios y paquetes', 'Lo que cuesta cada alta y renovación, y los paquetes de créditos. Los plazos y límites están en Ajustes, Tiempos.') + hero + prices + tiers + packsH;
+  return head('Precios y paquetes', 'Lo que cuesta cada alta y renovación, y los paquetes de créditos. Los plazos y límites están en Ajustes, Tiempos.') + hero + prices + tiers + packsH + (isSuper() ? credRaiseCard() : '');
 }
 /** Lo que costaría un paquete con los precios por cantidad (o el general) */
 function packCost(n, tiers, general) {
@@ -8575,6 +8615,48 @@ function cpPendingCard(orders, money) {
       <span style="display:flex;gap:6px;margin-left:auto"><button type="button" class="btn sm primary" data-act="cp-dec" data-id="${esc(o.id)}" data-ok="1">✅ Ha llegado</button><button type="button" class="btn sm ghost" data-act="cp-dec" data-id="${esc(o.id)}" data-ok="0">❌ No ha llegado</button><button type="button" class="btn sm ghost" data-act="cp-drop" data-id="${esc(o.id)}" title="Quitar de la lista" aria-label="Quitar de la lista">🗑️</button></span></div>`).join('')}</section>`;
 }
 const cpSt = (o) => (o.status === 'pending' && o.manual ? (o.claimed ? ['⏳', 'Por confirmar'] : ['🕐', 'Sin confirmar']) : ({ paid: ['✅', 'Pagado'], pending: ['⏳', 'Sin terminar'], expired: ['⌛', 'Caducado'], failed: ['❌', 'Fallido'], rejected: ['❌', 'No recibido'], cancelled: ['🗑️', 'Quitado'] }[o.status] || ['•', o.status]));
+/* v449: hasta cuántos meses se ofrecen y cuál va recomendado (panel, página de pago y bot). Solo el superadministrador */
+function salesCard(pr) {
+  const sl = S.d.sales || {}, off = sl.offer || [1, 3, 6, 12], rc = sl.recMonths || 0;
+  return `<section class="ap-card" id="salesCard"><h2>🗓️ Tiempo que ofreces</h2><p class="muted small" style="margin:-4px 0 12px">Enciende lo que se puede contratar o renovar (en el panel, la página de pago y el bot). Los precios se guardan aunque lo apagues. Las cuentas que ya tienen 1 año se respetan hasta que caduquen.</p>
+    <div style="display:flex;flex-wrap:wrap;gap:8px 18px;margin:0 0 12px">${[[1, '1 mes'], [3, '3 meses'], [6, '6 meses'], [12, '1 año']].map(([m, t]) => `<label class="check" style="margin:0"><input type="checkbox" name="salesM" value="${m}"${off.includes(m) ? ' checked' : ''}> ${t}</label>`).join('')}</div>
+    <label class="f">Recomendado (sale con ⭐)<select name="recMonths">${options([[0, 'Ninguno'], [1, '1 mes'], [3, '3 meses'], [6, '6 meses'], [12, '1 año']], rc)}</select></label>
+    <div class="ap-save"><button class="btn primary" type="button" data-act="sales-save">💾 Guardar</button></div></section>${raiseCard(pr || {})}`;
+}
+/* v450: calculadora para subir los precios: pones el %, ves cómo quedan y solo cambian al pulsar «Aplicar» */
+const raiseCalc = (v, pct) => Math.round(Number(v) * (1 + pct / 100) * 10) / 10;
+function raisePreview(pr, pct, keep1) {
+  const M = [[1, '1 mes'], [3, '3 meses'], [6, '6 meses'], [12, '1 año']], SC = [1, 2, 3, 4], e = (n) => String(n).replace('.', ',') + ' €';
+  if (!(pct > 0)) return '<p class="muted small">Escribe el porcentaje y toca «Calcular».</p>';
+  const rows = M.filter(([m]) => SC.some((x) => pr[`${m}-${x}`] != null)).map(([m, t]) => `<tr><td><b>${t}</b></td>${SC.map((x) => { const k = `${m}-${x}`, v = pr[k]; if (v == null) return '<td class="muted">—</td>'; const same = keep1 && (k === '1-1' || k === '1-2'); return `<td>${same ? e(v) + ' <small class="muted">(igual)</small>' : `<small class="muted" style="text-decoration:line-through">${e(v)}</small><br><b>${e(raiseCalc(v, pct))}</b>`}</td>`; }).join('')}</tr>`).join('');
+  return `<div style="overflow-x:auto"><table class="prices" style="width:100%;font-size:13px"><thead><tr><th></th>${SC.map((x) => `<th>${x} ${x === 1 ? 'pant.' : 'pant.'}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+/* v451: calculadora para subir lo que pagan los vendedores por crédito, a todos a la vez */
+function credRaiseCard() {
+  const g = S.d.settings, sl = S.d.sales || {}, lr = sl.lastCredRaise, st = S.craise || { pct: '', shown: false }, e = (n) => eur(Number(n));
+  const cc = (v) => Math.round(Number(v) * (1 + st.pct / 100) * 100) / 100, row = (t, v) => `<tr><td>${t}</td><td><small class="muted" style="text-decoration:line-through">${e(v)}</small></td><td><b>${e(cc(v))}</b></td></tr>`;
+  const list = [];
+  if (Number(g.creditPrice) > 0) list.push(row('Precio general del crédito', g.creditPrice));
+  for (const t of g.priceTiers || []) if (t && Number(t.price) > 0) list.push(row(`Escalera: desde ${t.from} créditos`, t.price));
+  for (const p of g.creditPacks || []) if (p && Number(p.price) > 0) list.push(row(`Paquete «${esc(p.name)}» (${p.credits} créditos)`, p.price));
+  for (const u of S.d.users || []) if (u.role !== 'super' && Number(u.creditPrice) > 0) list.push(row(`Precio propio de ${esc(u.name)}`, u.creditPrice));
+  const prev = !st.shown ? '' : list.length ? `<div style="overflow-x:auto"><table class="prices" style="width:100%;font-size:13px"><thead><tr><th></th><th>Ahora</th><th>Nuevo</th></tr></thead><tbody>${list.join('')}</tbody></table></div><p class="muted small">Los paquetes sin precio fijo se calculan solos con el precio del crédito.</p>` : '<p class="muted small">No tienes precios del crédito puestos todavía.</p>';
+  return `<section class="bzs c3" id="credRaiseCard"><h2>🧮 Subir el precio a los vendedores</h2><p class="pz-hint">Escribe cuánto quieres subir y toca «Calcular». <b>No cambia nada hasta que pulses «Aplicar».</b> Sube a la vez el precio del crédito para todos los resellers y subresellers: el general, la escalera, los paquetes con precio fijo y los que tienen precio propio. Los créditos que cuesta cada cuenta no cambian.</p>
+    <label class="f">¿Cuánto subir? (%)<input name="cpct" inputmode="decimal" placeholder="Por ejemplo 3" value="${esc(String(st.pct))}"></label>
+    <div class="pz-acts"><button class="btn" type="button" data-act="craise-calc">🧮 Calcular</button>${st.shown && st.pct > 0 && list.length ? '<button class="btn primary" type="button" data-act="craise-apply">✅ Aplicar la subida</button>' : ''}</div>
+    <div style="margin-top:12px">${prev}</div>
+    ${lr ? `<p class="muted small" style="margin-top:12px">Última subida: ${String(lr.pct).replace('.', ',')} % el ${new Date(lr.at).toLocaleDateString('es-ES')}. <button type="button" class="linkbtn" data-act="craise-undo">↩️ Deshacer</button></p>` : ''}</section>`;
+}
+function raiseCard(pr) {
+  const sl = S.d.sales || {}, lr = sl.lastRaise, st = S.raise || { pct: '', keep1: true, shown: false };
+  return `<section class="ap-card" id="raiseCard"><h2>🧮 Subir precios</h2><p class="muted small" style="margin:-4px 0 12px">Escribe cuánto quieres subir y toca «Calcular» para ver cómo quedan. <b>No cambia nada hasta que pulses «Aplicar».</b> Sube tus precios a clientes por igual, redondeados a 10 céntimos.</p>
+    <label class="f">¿Cuánto subir? (%)<input name="pct" inputmode="decimal" placeholder="Por ejemplo 3,5" value="${esc(String(st.pct))}"></label>
+    <label class="check" style="margin:0 0 12px"><input type="checkbox" name="keep1"${st.keep1 ? ' checked' : ''}> No subir 1 mes con 1 y 2 pantallas</label>
+    <div class="ap-save"><button class="btn" type="button" data-act="raise-calc">🧮 Calcular</button></div>
+    <div id="raisePrev" style="margin-top:12px">${st.shown ? raisePreview(pr, st.pct, st.keep1) : ''}</div>
+    ${st.shown && st.pct > 0 ? '<div class="ap-save"><button class="btn primary" type="button" data-act="raise-apply">✅ Aplicar la subida</button></div>' : ''}
+    ${lr ? `<p class="muted small" style="margin-top:12px">Última subida: ${String(lr.pct).replace('.', ',')} % el ${new Date(lr.at).toLocaleDateString('es-ES')}. <button type="button" class="linkbtn" data-act="raise-undo">↩️ Deshacer</button></p>` : ''}</section>`;
+}
 function vCobroCli() {
   const hero = `<section class="ap-hero" style="background:radial-gradient(120% 140% at 0% 0%,#6366f1 0%,transparent 55%),radial-gradient(120% 140% at 100% 100%,#ec4899 0%,transparent 55%),linear-gradient(135deg,#1e1b4b,#3b0764)"><span class="ap-ic">💳</span><div><h1>Cobro a clientes</h1><p>Tus clientes pagan desde su enlace (tarjeta, Bizum, PayPal o Revolut) y su cuenta se renueva sola.</p></div></section>`;
   if (!isSuper()) return vCobroVend(hero);
@@ -8603,7 +8685,7 @@ function vCobroCli() {
     <label class="f">Correo de contacto (opcional)<input name="email" type="email" value="${esc(lg.email || '')}" placeholder="hola@tudominio.com"></label>
     <label class="f">Algo más que quieras añadir (opcional)<textarea name="extra" rows="3" placeholder="Por ejemplo, tu dirección de empresa o una norma propia">${esc(lg.extra || '')}</textarea></label>
     <button type="button" class="btn primary" data-act="legal-save">Guardar</button></form></section>`;
-  return hero + `<div class="ap-grid">${cpPendingCard(d.orders, money)}${warn}${pub}<form id="cpForm" class="ap-form">${table}</form>${cpPayPalCard(d.pp)}${cpUsdcCard(d.usdc)}${cpManualCard(c.manual)}${cpRemindCard(c.remind)}${subs}${vend}${legal}${how}${list}</div>`;
+  return hero + `<div class="ap-grid">${cpPendingCard(d.orders, money)}${salesCard(pr)}${warn}${pub}<form id="cpForm" class="ap-form">${table}</form>${cpPayPalCard(d.pp)}${cpUsdcCard(d.usdc)}${cpManualCard(c.manual)}${cpRemindCard(c.remind)}${subs}${vend}${legal}${how}${list}</div>`;
 }
 function cpTable(pr, desc, note) {
   const M = [[1, '1 mes'], [3, '3 meses'], [6, '6 meses'], [12, '1 año']], SC = [1, 2, 3, 4];
@@ -8786,6 +8868,11 @@ document.addEventListener('submit', async (e) => {
 /* ---------- Novedades: lo que ha ido cambiando en el panel (lo más nuevo arriba) ---------- */
 let MAIN_PANEL = true; /* v404: false en los paneles alquilados */
 const NEWS = [
+  { v: 452, d: '2026-12-15', items: ['👥 Nuevo (en pruebas): <b>Perfiles</b>. Una cuenta de Emby o Jellyfin puede tener 2 o 3 usuarios (juan, juan-2, juan-3), uno por persona, con la misma contraseña y su propio «Seguir viendo» y favoritos. Se crean, renuevan, caducan y borran juntos, sin admin ni transcodificación. Se enciende en <b>Servidores › Perfiles en las cuentas</b> (apagado por defecto, «Solo yo» o «Todos»). En cada cuenta: menú › Cuenta › Perfiles'] },
+  { v: 451, d: '2026-12-15', items: ['🧮 Nuevo en <b>Precios y paquetes</b>: «Subir el precio a los vendedores». Escribes el % y ves cómo queda el precio del crédito para todos (general, escalera, paquetes y precios propios). Solo cambia al pulsar «Aplicar», a todos a la vez, y se puede deshacer'] },
+  { v: 450, d: '2026-12-15', items: ['🧮 Nuevo en <b>Dinero › Cobro a clientes</b>: «Subir precios». Escribes el % (por ejemplo 3,5), tocas «Calcular» y ves cómo quedan todos. Solo cambian cuando pulsas «Aplicar». Puedes dejar igual 1 mes con 1 y 2 pantallas, y deshacerlo después', '🙅 Ya no se suben los precios solos: lo decides tú'] },
+  { v: 449, d: '2026-12-15', items: ['🗓️ Nuevo en <b>Dinero › Cobro a clientes</b>: «Tiempo que ofreces». Enciendes qué duraciones se pueden contratar o renovar (1, 3, 6 meses o 1 año) y cuál va recomendada con ⭐. Desde hoy: 1, 3 y 6 meses, con 3 meses recomendado. Vale para el panel, la página de pago y el bot', '🙋 Si un cliente quiere 1 año: en su ficha, en «Su plan», toca «Cambiar» al lado de «1 año» y a ese cliente sí le sale', '✅ Las cuentas que ya tienen 1 año se respetan hasta que caduquen. No se manda ningún aviso a los clientes'] },
+  { v: 448, d: '2026-12-14', items: ['💬 Nuevo en <b>Bot › Mensajes automáticos</b>: «Reseña en Forobeta». A los clientes nuevos que llegaron por tu enlace de demo de Forobeta, a los pocos días de pagar, el bot les pide con cariño (y una sola vez) que dejen su opinión en tu hilo', '💜 Si el cliente pulsa «Ya la he dejado», te llega un aviso a tu Telegram. No se pide a quien no está contento ni a quien tiene un fallo abierto'] },
   { v: 447, d: '2026-12-12', items: ['🙋 El bot de Telegram ya reconoce las <b>peticiones dichas a su manera</b>: «¿lo podéis subir?», «me gustaría que pusierais…», «he buscado la serie y no me sale», «no la tenéis», «falta la temporada 3»…', '🖥️ Les contesta con la <b>petición de siempre</b>: ¿para qué servidor? y paso a paso. Si dicen el título («un documental llamado…»), ya va apuntado'], own: ['🔐 En tu chat privado, si quien pide algo aún no está identificado, el bot le pide su usuario y contraseña (como al renovar) y sigue con la petición de siempre, en vez de sacar solo el saludo'] },
   { v: 445, d: '2026-12-12', items: ['📱 Arreglado el Resumen en el móvil: la tarjeta del bot de Telegram ya no empuja la pantalla hacia un lado, la barra de abajo vuelve a verse entera y los textos de «Hoy en tu negocio» ya no se montan', '🖥️ En tablet y PC todo sigue igual que antes'], team: ['📱 Arreglado el Resumen en el móvil: ya no se descoloca'] },
   { v: 444, d: '2026-12-12', items: ['🤖 El bot de Telegram ya contesta solo dos dudas típicas de los clientes, sin pasártelas a ti', '👤 «¿Hay perfiles?», «¿los favoritos son de cada uno?»: le explica con cariño que es <b>un solo usuario</b>, que los favoritos son los mismos en todas sus pantallas y que lo único que cambia es <b>cuántas pantallas pueden ver a la vez</b> (no es como Netflix o Disney+)', '🔀 «¿Puedo cambiar de servidor cuando me caduque?»: le dice que sí, al renovar, que lo hace el equipo y que en el servidor nuevo los favoritos empiezan de cero. Solo si toca <b>«Quiero cambiar de servidor»</b> te llega el aviso'], own: [] },
@@ -9169,6 +9256,7 @@ function vCFicha() {
     ${row('🎬', 'Contenido', c.quality ? esc(Q[c.quality] || c.quality) : 'Bibliotecas propias')}${row('🖥️', 'Pantallas', c.screens ? plural(c.screens, 'pantalla', 'pantallas') : 'Sin límite')}${row('🛰️', 'Servidor', esc(serverName(c.serverId)))}
     ${row('👤', 'Usuario', '@' + esc(c.embyName))}${row('🔒', 'Contraseña', c.password ? (S.pw.has(c.id) ? esc(c.password) : '••••••••') + ` <button type="button" class="linkbtn" data-act="pw" data-id="${c.id}" aria-label="Ver contraseña">${ic('eye')}</button>` : 'No guardada')}
     ${row('💶', 'Cobro', c.paid === false ? '<span class="bad">Pendiente</span>' : 'Cobrado')}
+    ${isSuper() && !c.demo && S.d.sales && !(S.d.sales.offer || []).includes(12) ? row('🗓️', '1 año', `${c.allow12 ? 'Se le ofrece' : 'No (como a todos)'} <button type="button" class="linkbtn" data-act="allow12" data-id="${c.id}">Cambiar</button>`) : ''}
     ${appHas() && (S.d.settings.app.only.on || c.appFree) ? row('📲', 'App', `${c.appFree ? 'Cualquier app' : 'Solo ' + esc(appName())} <button type="button" class="linkbtn" data-act="app-free" data-id="${c.id}">Cambiar</button>`) : ''}</div>`;
   const ch = [];
   if (c.whatsapp) { const w = waNum(c.whatsapp); ch.push(w ? `<a class="cf-c wa" href="https://wa.me/${w}" target="_blank" rel="noopener">🟢 WhatsApp<small>${esc(c.whatsapp)}</small></a>` : `<span class="cf-c wa">🟢 WhatsApp<small>${esc(c.whatsapp)}</small></span>`); }
@@ -10499,7 +10587,7 @@ const ownerSelect = (sel) => (staff() && S.d.users.length > 1
   ? (ptOn() ? `<div class="pt-for" role="group" aria-label="Para quién">${[ownerUserF(), ...ptList()].filter(Boolean).map((u) => `<button type="button" class="pt-chip${u.id === sel ? ' on' : ''}${u.partner ? ' pp' : ''}" data-act="pt-for" data-id="${u.id}">👤 Para ${esc(u.name)}</button>`).join('')}</div>` : '') + `<label class="f">Pertenece a<select name="ownerId">${[...S.d.users].sort((a, b) => RANK[a.role] - RANK[b.role] || a.name.localeCompare(b.name)).map((u) => `<option value="${u.id}"${u.id === sel ? ' selected' : ''}>${esc(u.name)} (${ROLE[u.role]})</option>`).join('')}</select></label>` : '');
 const qualityOpts = (sel, custom) => options([...(custom ? [['custom', 'Bibliotecas actuales']] : []), ['basico', 'Básico'], ['k4', '4K']], sel);
 const planFields = (m, s, q, custom) => `<div class="row3">
-    <label class="f">Duración<select name="months">${options(MONTH_OPTS, m)}</select></label>
+    <label class="f">Duración<select name="months">${options(offerOpts(), m)}</select></label>
     <label class="f">Pantallas<select name="screens">${options(scrOpts(+s), s)}</select></label>
     <label class="f">Contenido<select name="quality">${qualityOpts(q, custom)}</select></label>
   </div><p class="preview" id="cost"></p>`;
@@ -10592,7 +10680,7 @@ function dDemo() {
 function lastPlan(c) {
   let m = +c.lastMonths || 0;
   if (!m) { const ch = (c.charges || []).filter((x) => x.kind === 'alta' || x.kind === 'renovacion').pop(); if (ch && ch.from && ch.to) { const [y1, m1] = ch.from.split('-').map(Number), [y2, m2] = ch.to.split('-').map(Number); m = (y2 - y1) * 12 + (m2 - m1); } }
-  if (!MONTH_OPTS.some(([x]) => x === m)) m = 1;
+  if (!offerOpts(c).some(([x]) => x === m)) m = offerOpts(c).reduce((a, [x]) => (x <= m ? x : a), 1); // v449: si renovó 1 año y ya no se ofrece, lo más largo que haya
   const sc = [1, 2, 3, 4].includes(c.screens) ? c.screens : 1;
   const q = c.quality === null ? 'custom' : (c.quality || 'basico');
   return { m, sc, q };
@@ -10640,7 +10728,7 @@ function dRenew(c) {
   openDlg({
     title: c.demo ? 'Convertir demo en cuenta' : 'Renovar cuenta Emby', submit: c.demo ? 'Convertir en cuenta ✨' : 'Renovar ✨',
     body: `<div class="bzhero rnhero"><div class="bztk" id="rnTk"></div></div>
-      <div class="rnf"><span class="rnl">⏳ Duración</span><select name="months">${options(MONTH_OPTS, 1)}</select></div>
+      <div class="rnf"><span class="rnl">⏳ Duración</span><select name="months">${options(offerOpts(c), 1)}</select></div>
       <div class="rnf"><span class="rnl">📺 Pantallas</span><select name="screens">${options(scrOpts(c.screens), c.screens || 1)}</select></div>
       <div class="rnf"><span class="rnl">🎬 Contenido</span><select name="quality" data-chip="big">${qualityOpts(c.quality || 'custom', c.quality === null)}</select></div>
       <div class="rnf"><span class="rnl">💶 Cobro</span>${paidSelect(true).replace(/<label class="f">Cobro al cliente/, '<label class="f rnhide">Cobro al cliente')}</div>
@@ -10735,7 +10823,7 @@ function dMore(c) {
     <button type="button" class="cf-open" data-act="ficha" data-id="${c.id}">📇 <b>Ver ficha completa</b><small>Plan, historial, aparatos y contacto en una pantalla</small></button>
     ${grp('⚡ Renovar', [c.demo ? '' : it('renew-same', 'Renovar igual', `${plural(lastPlan(c).m, 'mes', 'meses')} · ${plural(lastPlan(c).sc, 'pantalla', 'pantallas')}`), it('renew', c.demo ? 'Convertir en cuenta' : 'Elegir plan')])}
     ${grp('💬 Enviar al cliente', [it('m-tgmsg', c.tgLinked ? 'Telegram ✓' : 'Telegram'), it('msg', 'Copiar info'), it('m-guide', 'Guía calidad'), c.payLink ? it('m-paylink', 'Enlace de pago') : ''])}
-    ${grp('⚙️ Cuenta', [...(kindOfSrv(c.serverId) === 'iptv' ? [it('m-iptv', 'Datos IPTV y lista M3U')] : []), it('m-pass', 'Contraseña'), it('m-quality', 'Paquete'), c.demo ? '' : it('m-screens', 'Pantallas'), it('m-notes', 'Notas'), staff() && S.d.users.length > 1 ? it('m-owner', 'Vendedor') : '', others && (staff() || c.status !== 'trash') ? it('m-move', 'Servidor') : '', isSuper() && !c.demo && kindOfSrv(c.serverId) !== 'iptv' && allSrv().some((x) => x.kind !== 'iptv' && KIND_OF(x) !== kindOfSrv(c.serverId)) ? it('m-plex', 'Migrar plataforma') : ''])}
+    ${grp('⚙️ Cuenta', [...(kindOfSrv(c.serverId) === 'iptv' ? [it('m-iptv', 'Datos IPTV y lista M3U')] : []), it('m-pass', 'Contraseña'), S.d.profOk && !c.demo && profKind(c.serverId) ? it('m-prof', 'Perfiles', (c.profiles || []).length ? plural(c.profiles.length + 1, 'perfil', 'perfiles') : 'Uno por persona') : '', it('m-quality', 'Paquete'), c.demo ? '' : it('m-screens', 'Pantallas'), it('m-notes', 'Notas'), staff() && S.d.users.length > 1 ? it('m-owner', 'Vendedor') : '', others && (staff() || c.status !== 'trash') ? it('m-move', 'Servidor') : '', isSuper() && !c.demo && kindOfSrv(c.serverId) !== 'iptv' && allSrv().some((x) => x.kind !== 'iptv' && KIND_OF(x) !== kindOfSrv(c.serverId)) ? it('m-plex', 'Migrar plataforma') : ''])}
     ${grp('🔎 Revisar', [it('m-hist', 'Historial'), it('m-conn', 'Conexiones'), it('m-repair', 'Reparar')])}
     ${grp('⚠️ Bloquear o borrar', [c.status === 'trash' || c.demo ? '' : c.hold ? it('c-unhold', 'Ya ha pagado', 'Quita la pausa y vuelve a ver') : c.off ? '' : it('c-hold', 'Pausar hasta que pague', 'Sin acceso hasta que pague'),
       c.status === 'trash' || c.hold ? '' : c.off ? it('c-on', 'Activar', 'Vuelve a darle acceso') : it('c-off', c.demo ? 'Desactivar demo' : 'Desactivar', 'Sin borrar nada'),
@@ -11212,10 +11300,13 @@ function fillTpl(key, c, password) {
   };
   const alias = { contrasena: 'contraseña', 'dirección': 'direccion', fecha: 'vence', caducidad: 'vence', vencimiento: 'vence', cliente: 'nombre', user: 'usuario' };
   const txt = tplText(key).replace(/\{([a-záéíóúñ_]+)\}|\[([a-záéíóúñ_]+)\]/gi, (m, a, b) => { let k = String(a || b).toLowerCase(); k = alias[k] || k; return vars[k] !== undefined ? vars[k] : m; });
+  // v452: con perfiles, debajo del usuario van los demás perfiles (misma contraseña)
+  if ((c.profiles || []).length && /^[ \t]*Usuario:[^\n]*$/m.test(txt)) { const pf = c.profiles.map((p) => p.embyName); return fillTplKind(srv, txt.replace(/^([ \t]*)Usuario:([^\n]*)$/m, `$1Usuario:$2\n$1Perfiles: ${pf.join(', ')} (cada persona entra con el suyo y la misma contraseña)`)); }
   if (srv.kind === 'plex') return pxTplFix(key, txt, c, srv); // v386: cliente de Plex: su mensaje habla de Plex y con sus pasos
   return srv.kind === 'jellyfin' ? txt.replace(/\bEmby\b/g, 'Jellyfin') : srv.kind === 'iptv' ? txt.replace(/\bEmby\b/g, 'IPTV') : txt; // cliente de Jellyfin: el mensaje habla de Jellyfin
 }
 /** v386: mensajes para clientes de Plex: sin «Dirección» ni «Puerto» (en Plex no se usan), «Cuenta de Plex» en vez de «Usuario», sus pasos y su guía de calidad */
+const fillTplKind = (srv, txt) => (srv.kind === 'jellyfin' ? txt.replace(/\bEmby\b/g, 'Jellyfin') : txt); // v452: perfiles solo en Emby y Jellyfin
 function pxTplFix(key, txt, c, srv) {
   if (key === 'quality') return '📺 Para ver Plex con la mejor calidad y sin cortes:\n1. Abre Plex en tu aparato y entra en Ajustes (el engranaje ⚙️).\n2. Busca «Calidad» o «Calidad de vídeo».\n3. En «Calidad remota» (o «Internet») elige «Original» o la más alta.\nDespués, vuelve a poner el vídeo. Hazlo en cada aparato donde uses Plex.';
   let t = txt.replace(/\bEmby\b/g, 'Plex').replace(/^[ \t]*(Puerto|Dirección|Direccion)\b[^\n]*\n?/gim, '').replace(/^([ \t]*)Usuario:/gim, '$1Cuenta de Plex:');
@@ -11934,9 +12025,11 @@ document.addEventListener('click', (e) => {
     const body = k === 'biz' ? { biz: { on, group: fd.get('group') || '', quiet: +fd.get('quiet'), hours: fd.get('hours') || '', fix: fd.get('fix') === 'on', ...(fd.has('talk') || f.querySelector('[name=talk]') ? { talk: fd.get('talk') === 'on' } : {}), rsOn: fd.get('rsOn') === 'on', rs: fd.get('rs') || '', pnOn: fd.get('pnOn') === 'on', pn: fd.get('pn') || '', pnPrices: ['pn1', 'pn2', 'pn3', 'pn4'].map((k) => +fd.get(k)), pnDays: fd.get('pnDays') || '', smOn: fd.get('smOn') === 'on', sm: fd.get('sm') || '', smSetup: +fd.get('smSetup'), smMaint: fd.get('smMaint') } } : k === 'demoFollow' ? { demoFollow: { on, d1: fd.get('d1') === 'on', d3: fd.get('d3') === 'on', ...(f.querySelector('[name=why]') ? { why: fd.get('why') === 'on' } : {}) } } : k === 'bye' ? { bye: { on } } : k === 'winback' ? { winback: { on, d7: fd.get('d7') === 'on', d30: fd.get('d30') === 'on', offer: fd.get('offer') || '' } }
       : k === 'weekly' ? { weekly: { on, day: +fd.get('day'), hour: +fd.get('hour') } }
       : k === 'outage' ? { outage: { on, bot: !!fd.get('bot'), chat: fd.get('chat') || '', delay: +fd.get('delay'), name: fd.get('name') === '1' } }
+      : k === 'foro' ? { foro: { on, url: String(fd.get('url') || '').trim(), days: +fd.get('days') } }
       : k === 'epAlert' ? { epAlert: { on } } : k === 'wrap' ? { wrap: { on, days: +fd.get('days') } }
       : k === 'talk' ? { talk: { on, night: fd.get('night') === 'on', reqOff: fd.getAll('reqOff').map(Number) } } : ['autoReq', 'reviews', 'upsell'].includes(k) ? { [k]: { on } } : ['sleepy', 'anniv'].includes(k) ? { [k]: { on, days: +fd.get('days') } } /* v404: antes estas tarjetas se guardaban como la encuesta */
       : { survey: { on, days: +fd.get('days') } };
+    if (k === 'foro' && on && !String(fd.get('url') || '').trim()) { toast('Pega primero el enlace de tu hilo en Forobeta.', true); return; }
     if (k === 'outage' && on && !String(fd.get('chat') || '').trim()) { toast('Pega primero el enlace de tu grupo o canal.', true); return; }
     el.disabled = true;
     api('PUT', '/api/grow', body).then(() => { toast(on ? '✅ Guardado y encendido' : 'Guardado (apagado)'); loadGrow(); }, (e) => { toast(e.message, true); el.disabled = false; });
@@ -12218,6 +12311,7 @@ document.addEventListener('click', (e) => {
     case 'news': if (S.d && !me().lite) dNews(); break;
     case 'ui-update': location.reload(); break;
     case 'ui-check': uiCheckNow(); break;
+    case 'allow12': if (c) { const on = !c.allow12; dConfirm(on ? 'Permitir 1 año' : 'Quitar 1 año', on ? `A ${esc(c.panelName)} le saldrá la opción de 1 año al renovar (bot, página de pago y panel).` : `${esc(c.panelName)} verá solo las duraciones de siempre.`, 'Cambiar', () => api('POST', `/api/clients/${c.id}/allow12`, { on }), 'Cambiado'); } break;
     case 'app-free': if (c) { const free = !c.appFree; dConfirm(free ? 'Permitir cualquier app' : 'Solo la app oficial', free ? `${esc(c.panelName)} podrá ver con cualquier app aunque «Solo mi app» esté activado.` : `${esc(c.panelName)} tendrá que usar ${esc(appName())}.`, 'Cambiar', () => api('POST', `/api/clients/${c.id}/app-free`, { free }), 'Cambiado'); } break;
     case 'nav-back': if (history.state && history.state.k && history.length > 1) history.back(); else { goHome(); render(); } break;
     case 'cp-on': { const on = !(S.cp && S.cp.cfg && S.cp.cfg.on); api('PUT', '/api/client-pay', { on }).then(() => { toast(on ? 'Cobro a clientes activado ✅' : 'Cobro a clientes apagado'); S.cp = null; loadCp(); return reload(); }).catch((ex) => toast(ex.message, true)); } break;
@@ -12227,6 +12321,13 @@ document.addEventListener('click', (e) => {
     case 'anim-on': api('POST', `/api/anims/${el.dataset.k}`, { on: el.dataset.on === '1' }).then(() => { S.anims = null; render(); }, (x) => toast(x.message, true)); break;
     case 'anim-del': if (confirm('¿Borrar esta animación? Se volverá a usar la imagen fija.')) api('POST', `/api/anims/${el.dataset.k}`, { del: true }).then(() => { S.anims = null; render(); }, (x) => toast(x.message, true)); break;
     case 'rv-set': if (el.dataset.st !== 'delete' || confirm('¿Borrar esta opinión?')) api('POST', `/api/reviews/${el.dataset.id}`, { status: el.dataset.st }).then(() => { toast(el.dataset.st === 'ok' ? 'Publicada ✅' : 'Hecho'); loadGrow(); }).catch((e) => toast(e.message, true)); break;
+    case 'sales-save': { const f = document.getElementById('salesCard'); api('PUT', '/api/sales', { months: [...f.querySelectorAll('[name=salesM]:checked')].map((x) => +x.value), recMonths: +f.querySelector('[name=recMonths]').value }).then(() => { toast('Guardado ✅'); return reload(); }).catch((e) => toast(e.message, true)); break; }
+    case 'craise-calc': { const f = document.getElementById('credRaiseCard'); const pct = Math.round(Number(String(f.querySelector('[name=cpct]').value).replace(',', '.')) * 100) / 100; if (!(pct > 0 && pct <= 50)) { toast('Escribe un porcentaje entre 0,1 y 50', true); break; } S.craise = { pct, shown: true }; render(); break; }
+    case 'craise-apply': { const r = S.craise; if (!r || !(r.pct > 0)) break; dConfirm('Subir el precio a los vendedores', `El precio del crédito subirá un <b>${String(r.pct).replace('.', ',')} %</b> para todos los vendedores a la vez. Se puede deshacer.`, 'Subir', () => api('POST', '/api/sales/raise-credits', { pct: r.pct }).then(() => { S.craise = null; return reload(); }), 'Precio subido ✅'); break; }
+    case 'craise-undo': dConfirm('Deshacer la subida', 'Vuelven los precios del crédito de antes de la última subida.', 'Deshacer', () => api('POST', '/api/sales/undo-raise-credits', {}).then(() => reload()), 'Vuelven los precios de antes ✅'); break;
+    case 'raise-calc': { const f = document.getElementById('raiseCard'); const pct = Math.round(Number(String(f.querySelector('[name=pct]').value).replace(',', '.')) * 100) / 100; if (!(pct > 0 && pct <= 50)) { toast('Escribe un porcentaje entre 0,1 y 50', true); break; } S.raise = { pct, keep1: f.querySelector('[name=keep1]').checked, shown: true }; render(); break; }
+    case 'raise-apply': { const r = S.raise; if (!r || !(r.pct > 0)) break; dConfirm('Subir precios', `Tus precios a clientes subirán un <b>${String(r.pct).replace('.', ',')} %</b>${r.keep1 ? ' (menos 1 mes con 1 y 2 pantallas)' : ''}. Se puede deshacer.`, 'Subir', () => api('POST', '/api/sales/raise', { pct: r.pct, keep1: r.keep1 }).then(() => { S.raise = null; S.cp = null; loadCp(); return reload(); }), 'Precios subidos ✅'); break; }
+    case 'raise-undo': dConfirm('Deshacer la subida', 'Vuelven los precios de antes de la última subida.', 'Deshacer', () => api('POST', '/api/sales/undo-raise', {}).then(() => { S.cp = null; loadCp(); return reload(); }), 'Vuelven los precios de antes ✅'); break;
     case 'legal-save': { const f = document.getElementById('legalForm'); api('PUT', '/api/legal', { name: f.name.value, email: f.email.value, extra: f.extra.value }).then(() => toast('Condiciones guardadas ✅')).catch((e) => toast(e.message, true)); break; }
     case 'fx-del': if (confirm('¿Borrar este aviso?')) fxSet(el.dataset.id, 'delete'); break;
     case 'rq-no': rqSet(el.dataset.id, 'no'); break;
@@ -12242,6 +12343,9 @@ document.addEventListener('click', (e) => {
         () => api('POST', `/api/client-pay/orders/${encodeURIComponent(el.dataset.id)}/decide`, { ok }).then((r) => { toast(r.msg); S.cp = null; loadCp(); return reload(); }), ok ? 'Confirmado' : 'Marcado como no recibido'); } break;
     case 'cp-drop': dConfirm('¿Quitar este pago de la lista?', 'Se quita sin renovar la cuenta y sin avisar al cliente. Úsalo para pagos viejos u olvidados.', '🗑️ Quitar',
         () => api('POST', `/api/client-pay/orders/${encodeURIComponent(el.dataset.id)}/decide`, { drop: true }).then((r) => { toast(r.msg); S.cp = null; loadCp(); return reload(); }), 'Quitado'); break;
+    case 'prof-tog': { const p = (S.d.settings && S.d.settings.profiles) || {}, on = !p.on;
+      api('PUT', '/api/profiles', { on, who: p.who || 'super' }).then(() => { toast(on ? 'Perfiles encendidos 👥 (solo para ti, de momento)' : 'Perfiles apagados'); return reload(); }).catch((ex) => toast(ex.message, true)); } break;
+    case 'prof-who': api('PUT', '/api/profiles', { on: true, who: el.dataset.w }).then(() => { toast(el.dataset.w === 'all' ? 'Perfiles para todos los vendedores 👥' : 'Perfiles solo para ti'); return reload(); }).catch((ex) => toast(ex.message, true)); break;
     case 'hide-tog': { const on = !(!S.d.settings || S.d.settings.hideUsers !== false);
       dConfirm(on ? '¿Ocultar los usuarios?' : '¿Mostrar los usuarios?', on ? 'Nadie verá la lista de usuarios en la pantalla de entrada de tu servidor: cada cliente escribe su usuario y contraseña (como en las guías del bot). Se cambia ahora en todas las cuentas y te aviso por Telegram al terminar. Tu usuario administrador ocúltalo tú en Emby.' : 'En la pantalla de entrada se volverá a ver la lista de usuarios con sus nombres. Se cambia ahora en todas las cuentas.', on ? '🙈 Ocultar' : '👀 Mostrar',
         () => api('PUT', '/api/hideusers', { on }).then(() => reload()), on ? 'Ocultando en todas las cuentas…' : 'Mostrando en todas las cuentas…'); } break;
@@ -12321,6 +12425,7 @@ document.addEventListener('click', (e) => {
     case 'px-resend': if (c) openDlg({ title: '📩 Reenviar la invitación de Plex', submit: 'Reenviar', body: `<p>Se le vuelve a mandar la invitación de Plex a <b>${esc(c.panelName)}</b>, con sus mismas bibliotecas.</p><p class="muted small">Úsalo si dice que no le ha llegado o que la ha borrado. Le llega un email nuevo de Plex${c.tgLinked ? ' y un aviso por el bot' : ''}.</p>`, onSubmit: async () => { const r = await api('POST', `/api/clients/${c.id}/px-resend`, {}); toast(`📩 Invitación reenviada a ${r.to}`); await reload(); } }); break; // v384
     case 'm-notes': if (c) dNotes(c); break;
     case 'm-pass': if (c) dPass(c); break;
+    case 'm-prof': if (c) dProf(c); break; // v452
     case 'm-hist': if (c) dHistory(c); break;
     case 'm-quality': if (c) dQuality(c); break;
     case 'm-screens': if (c) dScreens(c); break;
@@ -12551,11 +12656,13 @@ document.addEventListener('submit', (e) => {
       email: fd.get('email'), telegram: fd.get('telegram'), whatsapp: fd.get('whatsapp'), signal: fd.get('signal'), note: fd.get('note'), quality: fd.get('quality'),
     };
     (demo ? api('POST', '/api/demos', { ...common, hours: +fd.get('hours'), ...(f.dataset.force ? { force: true } : {}) })
-      : api('POST', '/api/clients', { ...common, months: +fd.get('months'), screens: +fd.get('screens'), paid: fd.get('paid') === '1', ref: fd.get('ref') || '', ...(fd.get('ownerId') ? { ownerId: +fd.get('ownerId') } : {}), ...socBody(fd, f) }))
+      : (+fd.get('profiles') > Math.min(3, +fd.get('screens') || 1) ? Promise.reject(Object.assign(new Error(`Con ${plural(+fd.get('screens') || 1, 'pantalla', 'pantallas')}, como máximo ${plural(Math.min(3, +fd.get('screens') || 1), 'perfil', 'perfiles')}. Sube las pantallas o baja los perfiles.`), { status: 400 })) : null)
+      || api('POST', '/api/clients', { ...common, ...(+fd.get('profiles') > 1 ? { profiles: +fd.get('profiles') } : {}), months: +fd.get('months'), screens: +fd.get('screens'), paid: fd.get('paid') === '1', ref: fd.get('ref') || '', ...(fd.get('ownerId') ? { ownerId: +fd.get('ownerId') } : {}), ...socBody(fd, f) }))
       .then(async (r) => {
         await socAsk(r, demo ? 'demo' : 'cuenta');
         S.view = 'cuentas'; S.filter = demo ? 'demo' : 'all'; S.q = ''; S.fOwner = 0; S.fServer = 0;
         await reload(); window.scrollTo(0, 0); toast(demo ? 'Demo creada en Emby' : 'Cliente creado en Emby' + socToast(r));
+        if (r.profErr) setTimeout(() => toast('La cuenta está creada, pero los perfiles no: ' + r.profErr + ' Puedes ponerlos desde su menú «Perfiles».', true), 1800); // v452
         const created = S.d.clients.find((x) => x.id === r.id);
         if (created) afterNav(() => celebrateThen(demo ? 'demo' : 'created', created, () => dMessage(created, common.password, demo ? 'demo' : 'created')));
       })
