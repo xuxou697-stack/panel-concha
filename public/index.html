@@ -3008,7 +3008,7 @@ const MONTH_OPTS = [[1, '1 mes'], [3, '3 meses'], [6, '6 meses'], [12, '12 meses
 const offerOpts = (c) => { const sl = (S.d && S.d.sales) || {}, off0 = sl.offer || MONTH_OPTS.map(([m]) => m), off = c && c.allow12 && !off0.includes(12) ? [...off0, 12] : off0; return MONTH_OPTS.filter(([m]) => off.includes(m)).map(([m, t]) => [m, m === sl.recMonths ? `${t} ⭐ recomendado` : t]); };
 const SCREEN_OPTS = [[1, '1 pantalla'], [2, '2 pantallas'], [4, '4 pantallas']];
 /** Pantallas al crear o cambiar una cuenta: 1, 2, 3 o 4 para todos (v412) */
-const scrOpts = () => [[1, '1 pantalla'], [2, '2 pantallas'], [3, '3 pantallas'], [4, '4 pantallas']]; // v412: 3 pantallas para todos
+const scrOpts = () => (pays() ? SCREEN_OPTS : [[1, '1 pantalla'], [2, '2 pantallas'], [3, '3 pantallas'], [4, '4 pantallas']]); // v460: quien paga créditos solo 1, 2 o 4 (lo que pone la tabla)
 const Q = { basico: 'Básico', k4: '4K' };
 const ROLE = { super: 'Superadministrador', admin: 'Administrador', reseller: 'Reseller', sub: 'Subreseller' };
 const RANK = { super: 0, admin: 1, reseller: 2, sub: 3 };
@@ -4071,7 +4071,7 @@ async function tpPick(v) {
       if (pays()) { tpConfirm(`<div class="tp-busy"><i></i>Calculando el precio…</div>`); const pr = await api('POST', `/api/clients/${c.id}/screens`, { screens: n, preview: true }); cost = pr.cost; scrDays = pr.days || 0; }
       TP.pending = { k, v: n, cost };
       const left = me().credits - cost;
-      return tpConfirm(`<div class="tp-h">${ic('screen')}<b>${c.screens || 1} → ${plural(n, 'pantalla', 'pantallas')}</b></div>${pays() ? `<div class="tp-cost ${cost ? '' : 'free'}">${cost ? `<b>${plural(cost, 'crédito', 'créditos')}</b><small>Te quedarán ${left}</small>${scrDays ? `<small class="tp-keep">📅 <b>Sigue venciendo el ${esc(fmt(c.expires))}</b>: no pierde ningún día. Solo pagas las pantallas nuevas por el tiempo que ya le queda.</small>` : ''}` : `<b>Sin coste</b><small>${n < (c.screens || 1) ? 'Bajar no devuelve créditos' : ''}</small>`}</div>` : '<p class="tp-x">Sin coste de créditos.</p>'}<div class="tp-b"><button type="button" class="btn sm ghost" data-act="tp-back">Volver</button><button type="button" class="btn sm primary" data-act="tp-ok">${cost ? `Cobrar y cambiar` : 'Cambiar'}</button></div>`);
+      return tpConfirm(`<div class="tp-h">${ic('screen')}<b>${c.screens || 1} → ${plural(n, 'pantalla', 'pantallas')}</b></div>${pays() ? `<div class="tp-cost ${cost ? '' : 'free'}">${cost ? `<b>${plural(cost, 'crédito', 'créditos')}</b><small>Te quedarán ${left}</small>${scrDays ? `<small class="tp-keep">📅 <b>Sigue venciendo el ${esc(fmt(c.expires))}</b>: no pierde ningún día. Solo pagas las pantallas nuevas por el tiempo que ya le queda.</small>` : ''}` : `<b>Sin coste</b><small>${n < (c.screens || 1) ? 'Bajar no devuelve créditos' : (c.screens === 3 && n === 4) ? 'Ya pagaste el precio de 3 o 4 pantallas' : ''}</small>`}</div>` : '<p class="tp-x">Sin coste de créditos.</p>'}<div class="tp-b"><button type="button" class="btn sm ghost" data-act="tp-back">Volver</button><button type="button" class="btn sm primary" data-act="tp-ok">${cost ? `Cobrar y cambiar` : 'Cambiar'}</button></div>`);
     }
   } catch (e) { tpConfirm(`<p class="tp-err">${esc(e.message)}</p><div class="tp-b"><button type="button" class="btn sm ghost" data-act="tp-back">Volver</button></div>`); }
 }
@@ -8877,6 +8877,8 @@ document.addEventListener('submit', async (e) => {
 /* ---------- Novedades: lo que ha ido cambiando en el panel (lo más nuevo arriba) ---------- */
 let MAIN_PANEL = true; /* v404: false en los paneles alquilados */
 const NEWS = [
+  { v: 460, d: '2026-12-18', items: ['📺 <b>Pantallas como en la tabla de precios</b>: los vendedores eligen 1, 2 o 4 pantallas y pagan justo lo que pone la tabla. Las cuentas que ya tenían 3 siguen igual, y pasarlas a 4 no cuesta créditos. Los clientes que lo piden por el bot siguen pagando la diferencia.'] },
+  { v: 459, d: '2026-12-18', own: ['🔁 <b>Servidores › Editar › «Ha cambiado la dirección»</b>: enciéndelo y, a quien escriba al bot que no le va, no le entra o «no se puede alcanzar el servidor» (también si manda la foto del error), el bot le explica que no pierde nada (favoritos y todo igual) y le da sus datos con la <b>dirección nueva</b>. En tu chat privado, si no sabe quién es, antes le pide usuario y contraseña, y a quien no tiene bot le manda su bot personal.'] },
   { v: 458, d: '2026-12-18', items: ['🧠 <b>Bot</b>: entiende más cosas que antes no pillaba: «no funcionan / no cargan / no se ven» (en plural) y «no me deja verlo» → le ayuda con el fallo; «¿tenéis promoción por Navidad?» → le enseña los precios; «preguntaba por la temporada 11 de…» → la petición de siempre; y «graciad» con faltas → le da las gracias', '🙋 Si el bot no entiende a un cliente <b>dos veces seguidas</b> (en 15 minutos, de día), ya no le deja dando vueltas: le pide disculpas y te pasa sus dos mensajes para que le contestes tú (o su vendedor). De noche sigue igual: queda apuntado para la mañana', '😊 Cuando no entiende algo, contesta con más naturalidad y siempre ofrece hablar con una persona'] },
   { v: 457, d: '2026-12-17', items: ['🛠️ <b>Bot › Mensajes automáticos</b>: «🤔 Lo último que no ha entendido» ahora se abre con un botón y se queda abierto aunque el panel se actualice solo (antes en el móvil se cerraba). Nuevo botón «📋 Copiar la lista» para pasarla en un momento'] },
   { v: 456, d: '2026-12-17', items: ['🔔 <b>Bot</b>: cuando un cliente pregunta por <b>IPTV</b>, te llega un aviso a tu Telegram con lo que ha escrito y un botón para escribirle tú (y su WhatsApp si lo tiene). Si es cliente de un vendedor, el aviso le llega a su vendedor. Como mucho un aviso por cliente cada 6 horas'] },
@@ -10696,7 +10698,7 @@ function lastPlan(c) {
   let m = +c.lastMonths || 0;
   if (!m) { const ch = (c.charges || []).filter((x) => x.kind === 'alta' || x.kind === 'renovacion').pop(); if (ch && ch.from && ch.to) { const [y1, m1] = ch.from.split('-').map(Number), [y2, m2] = ch.to.split('-').map(Number); m = (y2 - y1) * 12 + (m2 - m1); } }
   if (!offerOpts(c).some(([x]) => x === m)) m = offerOpts(c).reduce((a, [x]) => (x <= m ? x : a), 1); // v449: si renovó 1 año y ya no se ofrece, lo más largo que haya
-  const sc = [1, 2, 3, 4].includes(c.screens) ? c.screens : 1;
+  const sc = c.screens === 3 && pays() ? 4 : [1, 2, 3, 4].includes(c.screens) ? c.screens : 1; // v460: los vendedores ya no tienen 3
   const q = c.quality === null ? 'custom' : (c.quality || 'basico');
   return { m, sc, q };
 }
@@ -10908,7 +10910,7 @@ function dScreens(c) {
         if (n === (c.screens || 1)) { cost = 0; box.innerHTML = 'Es lo que ya tiene.'; return; }
         box.textContent = 'Calculando…';
         try { const r = await api('POST', `/api/clients/${c.id}/screens`, { screens: n, preview: true }); cost = r.cost;
-          box.innerHTML = cost ? `Cuesta <b>${plural(cost, 'crédito', 'créditos')}</b>${r.days ? `. <b>Sigue venciendo el ${esc(fmt(c.expires))}</b>: no pierde ningún día, solo pagas las pantallas nuevas por el tiempo que ya le queda` : ''}. Te quedarán ${me().credits - cost}.` : '<b>Sin coste.</b>'; }
+          box.innerHTML = cost ? `Cuesta <b>${plural(cost, 'crédito', 'créditos')}</b>${r.days ? `. <b>Sigue venciendo el ${esc(fmt(c.expires))}</b>: no pierde ningún día, solo pagas las pantallas nuevas por el tiempo que ya le queda` : ''}. Te quedarán ${me().credits - cost}.` : `<b>Sin coste.</b>${(c.screens === 3 && n === 4) ? ' Ya pagaste el precio de 3 o 4 pantallas.' : ''}`; }
         catch (e) { box.innerHTML = `<span class="err" style="max-width:none">${esc(e.message)}</span>`; }
       };
       sel.onchange = upd; upd();
@@ -11627,10 +11629,11 @@ function dServer(s) {
       <label class="f"><span id="srvKeyL">${(s ? s.kind === 'iptv' : kindTab() === 'iptv') ? 'API key de XUI.one' : (s ? s.kind === 'plex' : isPlexTab()) ? 'Token de Plex' : 'API key'}</span>${s ? ' (vacío = mantener la actual)' : ''}<input name="apiKey" type="password" ${s ? '' : 'required'} autocomplete="off"></label>
       ${s && s.kind === 'iptv' ? `<label class="check"><input type="checkbox" name="xuiExp"${s.xuiExp ? ' checked' : ''}> 🛡️ Poner también la fecha de caducidad dentro de XUI.one (por seguridad: si el panel estuviera apagado, XUI.one la corta igual al día siguiente de vencer). Pruébalo primero con una línea</label>` : ''}
       ${s && s.kind === 'jellyfin' ? `<label class="check"><input type="checkbox" name="jfOpen"${s.jfOpen ? ' checked' : ''}> 📱 <b>Aparatos libres:</b> el cliente puede tener la cuenta abierta en todos sus aparatos; solo cuenta lo que esté <b>viendo a la vez</b> (el panel para lo que se vea de más).</label>` : ''}
+      ${s && s.kind !== 'plex' ? `<label class="check"><input type="checkbox" name="hostNew"${s.hostNew ? ' checked' : ''}> 🔁 <b>Ha cambiado la dirección:</b> si un cliente escribe al bot que no le va o no le entra, el bot le explica que no pierde nada y le da sus datos con la dirección nueva (la de «Dirección que das a los clientes»). Si escribe a tu chat privado, antes le pide usuario y contraseña. Quítalo cuando ya no haga falta.${s.hostNew && s.hostSince ? ` <i>(encendido desde el ${esc(s.hostSince.split('-').reverse().join('/'))})</i>` : ''}</label>` : ''}
       <label class="f">Máximo de clientes (0 = sin límite)<input name="maxClients" type="number" min="0" max="100000" step="1" value="${s ? s.maxClients || 0 : 0}" inputmode="numeric"></label>
       <p class="muted small nojf">La API key se crea en ${s && s.kind === 'plex' ? 'Plex: es tu token de Plex (X-Plex-Token)' : s && s.kind === 'jellyfin' ? 'Jellyfin: Panel de control, Claves de API' : s ? 'Emby: Ajustes, Avanzado, Claves de API' : 'Emby (Ajustes, Avanzado, Claves de API) o en Jellyfin (Panel de control, Claves de API)'}. Se guarda en este equipo y nunca se muestra en el navegador.${s ? '' : ' Después tendrás que elegir qué bibliotecas forman el contenido Básico y el 4K.'}</p>`,
     onSubmit: async (fd) => {
-      const body = { name: fd.get('name'), url: fd.get('url'), publicUrl: fd.get('publicUrl'), apiKey: fd.get('apiKey'), maxClients: +fd.get('maxClients') || 0, ...(s && s.kind === 'iptv' ? { xuiExp: fd.get('xuiExp') === 'on' } : {}), ...(s && s.kind === 'jellyfin' ? { jfOpen: fd.get('jfOpen') === 'on' } : {}), ...(!s && (fd.get('kind') === 'jellyfin' || fd.get('kind') === 'plex' || fd.get('kind') === 'iptv') ? { kind: fd.get('kind') } : {}) };
+      const body = { name: fd.get('name'), url: fd.get('url'), publicUrl: fd.get('publicUrl'), apiKey: fd.get('apiKey'), maxClients: +fd.get('maxClients') || 0, ...(s && s.kind === 'iptv' ? { xuiExp: fd.get('xuiExp') === 'on' } : {}), ...(s && s.kind === 'jellyfin' ? { jfOpen: fd.get('jfOpen') === 'on' } : {}), ...(s && s.kind !== 'plex' ? { hostNew: fd.get('hostNew') === 'on' } : {}), ...(!s && (fd.get('kind') === 'jellyfin' || fd.get('kind') === 'plex' || fd.get('kind') === 'iptv') ? { kind: fd.get('kind') } : {}) };
       if (s) {
         try { await api('PUT', `/api/servers/${s.id}`, body); }
         catch (e) { if (e.status !== 409 || !window.confirm(e.message + '\n\n¿Seguro que quieres cambiarlo? Las cuentas del panel están creadas en el servidor anterior.')) throw e; await api('PUT', `/api/servers/${s.id}`, { ...body, confirmOther: true }); }

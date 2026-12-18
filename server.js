@@ -58,8 +58,8 @@ const mTxt = (m) => (m === 12 ? '1 año' : m === 1 ? '1 mes' : m + ' meses');
 const mListTxt = (arr) => { const a = arr.map(String); return a.length > 1 ? a.slice(0, -1).join(', ') + ' o ' + a[a.length - 1] : a[0]; };
 const SCREENS = [1, 2, 4];
 /** 3 pantallas: desde la v412, para todos (precio a mitad de camino entre 2 y 4 si no tiene precio propio) */
-const scrOk3 = (me, n, cur) => SCREENS.includes(n) || n === 3; // v412: 3 pantallas para todos (antes solo el superadministrador)
-const SCR_ERR = () => 'Elige 1, 2, 3 o 4 pantallas.';
+const scrOk3 = (me, n, cur) => SCREENS.includes(n) || (n === 3 && !(me && paysCredits(me))); // v460: quien paga créditos (vendedores) solo 1, 2 o 4, como en la tabla de precios; 3 solo sin créditos
+const SCR_ERR = (me) => (me && paysCredits(me) ? 'Elige 1, 2 o 4 pantallas.' : 'Elige 1, 2, 3 o 4 pantallas.');
 const QUALITIES = { basico: 'Básico', k4: '4K' };
 const ROLE_NAME = { super: 'Superadministrador', admin: 'Administrador', reseller: 'Reseller', sub: 'Subreseller' };
 
@@ -6440,7 +6440,7 @@ function hostNewText(c, s, name, spoiler) {
     '<b>Qué tienes que hacer:</b>',
     tv ? '1️⃣ En tu app, edita tu lista (o bórrala y añádela otra vez)' : '1️⃣ En la app, cierra sesión (o quita el servidor antiguo)',
     tv ? '2️⃣ Ponla con estos datos (Xtream Codes):' : '2️⃣ Añade el servidor con estos datos:',
-    `🌐 Servidor: <code>${hEsc(host)}</code>`, ...(tv ? [] : ['🔌 Puerto: <b>déjalo vacío</b>']),
+    `🌐 Servidor: <code>${hEsc(host)}</code>`, ...(tv ? [] : ['🔌 Puerto: <b>déjalo vacío</b> (si tenías un número puesto, bórralo)']),
     `👤 Usuario: <code>${hEsc(c.embyName)}</code>`, `🔒 Contraseña: ${pass}`,
     ...(lk && c.password ? [`📺 Si tu app usa lista M3U: <tg-spoiler>${hEsc(lk.m3u)}</tg-spoiler>`] : []),
     '3️⃣ Entra y ¡a disfrutar! 🍿', '', '<i>👆 Toca cada dato para copiarlo</i>'].join('\n');
@@ -7869,6 +7869,7 @@ route('POST', '/api/clients/:id/renew', '*', ({ me, params, body }) => lock(asyn
 function screensCost(c, n) {
   const old = c.screens || 1;
   if (n <= old) return 0;
+  if (old === 3 && n === 4) return 0; // v460: el vendedor ya pagó el tramo «3 o 4 pantallas»: pasar de 3 a 4 en el panel no cuesta créditos (el bot cobra aparte a los clientes)
   const days = Math.max(1, diffDays(c.expires, today()) + 1);
   const cols = Object.keys(db.settings.prices).map(Number).filter((m) => m > 0).sort((a, b) => a - b);
   const col = cols.find((m) => m * 30 >= days) || cols[cols.length - 1];
