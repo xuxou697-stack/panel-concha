@@ -2963,7 +2963,7 @@ function publicData(me) {
       clientPay: isStaff(me) ? db.settings.clientPay : { vendors: !!(db.settings.clientPay || {}).vendors } },
     ptCard: isStaff(me) && db.users.some((u) => u.partner) ? (() => { try { return ptCardData(); } catch (e) { console.error('ptCard', e.message); return null; } })() : null, /* v399 */
     servers: serversFor(me).map((s) => (seeServers
-      ? { id: s.id, kind: kindOf(s), name: s.name, usable: !s.off, off: !!s.off, xuiExp: !!s.xuiExp, jfOpen: !!s.jfOpen, publicUrl: s.publicUrl || '', url: s.url, packages: s.packages || {}, keyLost: !!s.keyLost, ready: { basico: packageReady(s, 'basico'), k4: packageReady(s, 'k4') }, maxClients: srvMax(s), used: srvLoad(s), full: srvMax(s) > 0 && srvLoad(s) >= srvMax(s) }
+      ? { id: s.id, kind: kindOf(s), name: s.name, usable: !s.off, off: !!s.off, xuiExp: !!s.xuiExp, jfOpen: !!s.jfOpen, hostNew: !!s.hostNew, hostSince: s.hostSince || '', publicUrl: s.publicUrl || '', url: s.url, packages: s.packages || {}, keyLost: !!s.keyLost, ready: { basico: packageReady(s, 'basico'), k4: packageReady(s, 'k4') }, maxClients: srvMax(s), used: srvLoad(s), full: srvMax(s) > 0 && srvLoad(s) >= srvMax(s) }
       : { id: s.id, kind: kindOf(s), name: s.name, usable: serverAllowed(me, s) && !s.off, publicUrl: s.publicUrl || '', ready: { basico: packageReady(s, 'basico'), k4: packageReady(s, 'k4') }, full: srvMax(s) > 0 && srvLoad(s) >= srvMax(s) })),
     users, stats: seeClients ? stats : { today: Object.fromEntries(Object.keys(stats.today).map((k) => [k, [0, 0]])), month: Object.fromEntries(Object.keys(stats.month).map((k) => [k, [0, 0]])), days: stats.days.map((x) => ({ d: x.d, alta: 0, renovacion: 0 })) },
     clients: db.clients.filter((c) => seeClients && !c.buyPend && (!vis || vis.has(c.ownerId)) && !jfHidden(me, db.servers.find((x) => x.id === c.serverId))).map((c) => ({ ...c, tgChat: undefined, payKey: undefined, payLink: (isStaff(me) || c.ownerId === me.id) && siteBase() && cpEligible(c) ? cpLink(c) : '', tgLinked: !!c.tgChat, tgCode: tgCode(c), ...(pxPendingOf(c) ? { plexPending: true } : {}) })),
@@ -5705,7 +5705,7 @@ function tkIntent(raw, noIptv) {
   if (/\b(hablar|habla|hablo) con (alguien|una persona|una persona real|un humano|vosotros|usted|el equipo|soporte|el jefe|el encargado|el administrador)\b|\b(persona real|un humano|un agente|operador|atencion al cliente|me atienda alguien|que me llamen|llamame|quiero hablar)\b/.test(n)) return { k: 'human' };
   if (TK_LIO.test(n) && !tkWantsReq(n)) return { k: 'lio' }; // v440: «cómo pido una peli» no es lío: es una petición // v418: «cómo lo hago», «no me aparece», «no me aclaro»… → le enseño paso a paso
   if (/\b(darme de baja|dar de baja|me doy de baja|cancelar|anular|no quiero seguir|no voy a renovar|no renuevo|dejarlo)\b/.test(n)) return { k: 'baja' };
-  if (/\b(no me deja entrar|no puedo entrar|no consigo entrar|no entra|contrasena (es )?incorrecta|usuario (es )?incorrecto|(usuario|contrasena|datos) (no valid[oa]s?|incorrect[oa]s?|no (me )?(funciona|vale|sirve)n?)|mi cuenta no (funciona|va)|no (me )?funciona (mi|la) cuenta|arregla(r|me)? (mi |la )?cuenta|reparar|me ha echado|me ha sacado|cerrado (la )?sesion)\b/.test(n)) return { k: 'fix' };
+  if (/\b(no me deja entrar|no puedo entrar|no consigo entrar|no (me |nos )?entra|no (me |se )?conecta|no (me )?puedo conectar|no se puede conectar|no encuentra el servidor|servidor no (disponible|encontrado|responde)|no (me )?sale el servidor|no se puede alcanzar|alcanzar el servidor|no podemos conectarnos|contrasena (es )?incorrecta|usuario (es )?incorrecto|(usuario|contrasena|datos) (no valid[oa]s?|incorrect[oa]s?|no (me )?(funciona|vale|sirve)n?)|mi cuenta no (funciona|va)|no (me )?funciona (mi|la) cuenta|arregla(r|me)? (mi |la )?cuenta|reparar|me ha echado|me ha sacado|cerrado (la )?sesion)\b/.test(n)) return { k: 'fix' };
   if (/\b(pago manana|pagar manana|manana (te |os )?(pago|hago (el |un )?bizum|lo pago|pagare|transfiero)|(te |os )?(hago|mando) (el |un )?bizum manana|pago el lunes|cuando cobre|te pago manana|os pago manana|lo pago manana|no puedo pagar (ahora|hoy)|ahora no puedo pagar|bizum manana|mas tiempo|un dia mas|prorroga|cortesia)\b/.test(n)) return { k: 'grace' };
   if (TK_CAMBIOSRV.test(n) && !/\b(otra cuenta|segunda cuenta|cuenta nueva|cuenta para)\b/.test(n)) return { k: 'cambiosrv' }; // v444: antes que «caducado» o «renovar»
   if ((TK_PERFIL.test(n) || (TK_FAVS.test(n) && !TK_FAVS_BAD.test(n))) && !/\b(contrasena|clave|password)\b/.test(n)) return { k: 'perfiles' }; // v444
@@ -5877,7 +5877,7 @@ async function botTalk(chat, list, text, msg) {
       tkHuman.delete(chat);
       if (cfOn() && CF_CONTENT.test(tkNorm(text)) && CF_BAD.test(tkNorm(text))) { await cfOnlyBot(chat, name); return cfStart(chat, list); } // v420: un fallo de peli o serie → solo con la ficha
       const tv0 = list.some((y) => y.status !== 'trash' && cliTv(y)), ipf = (x) => (x.k === 'iptv' && tv0 ? x.alt : x), it0 = ipf(tkIntent(text)), itF = ipf(tkIntent(tkSplitHello(text) || text)); // v455
-      if (['perfiles', 'cambiosrv'].includes(itF.k)) return botTalk(chat, list, text, msg); // v444: duda típica → la contesto yo, sin molestar al equipo
+      if (['perfiles', 'cambiosrv'].includes(itF.k) || (['fix', 'problemas'].includes(itF.k) && list.some(hostNewSrv) && !hostShown.has(String(chat)))) return botTalk(chat, list, text, msg); // v444 · v459: cambio de dirección: duda típica → la contesto yo, sin molestar al equipo
       if (tkNight() && ['fix', 'grace', 'estado', 'precios', 'renovar', 'problemas', 'datos', 'guia', 'aparatos', 'calidad', 'buscar', 'pedir'].includes(it0.k)) { // v404: de noche, primero intento arreglarlo yo
         await tkSay(chat, `Vale${name ? ', ' + name : ''}, esto te lo puedo resolver yo ahora mismo 💪`);
         await botTalk(chat, list, text, msg);
@@ -5942,7 +5942,7 @@ async function botTalk(chat, list, text, msg) {
       tkHuman.set(chat, { at: Date.now(), cid: c.id, ask: true });
       { const r = tkNight(); if (r) return tkCard(chat, () => tkNightCard(name, r.open), `${tkClosedTxt(r)}\n\n✍️ Si aun así quieres dejarnos un mensaje, escríbemelo y lo vemos ${r.when} a primera hora.`, tkSelfKb()); }
       return tkSay(chat, `¡Claro${name ? ', ' + name : ''}! 🙂 Cuéntame en un mensaje qué necesitas y se lo paso ahora mismo a una persona del equipo.`);
-    case 'fix': return tkFix(chat, list);
+    case 'fix': if (alive && await hostNewSay(chat, list)) return; return tkFix(chat, list); // v459
     case 'pedirsrv': { if (!alive) return botReply(chat, 'pedir', list); const tt = tkReqTitle(text); if (tt) tkPendTitle.set(chat, { t: tt, at: Date.now() }); else tkPendTitle.delete(chat); tkReqSrvMap.delete(chat); return tkAskReqSrv(chat, list); } // v447: si dijo el título, ya va apuntado
     case 'reporte': { if (!alive) return botReply(chat, 'problemas', list); const r = await tkAskFaultSrv(chat, list, 'otro', ''); if (r === false) { probWait.set(chat, { k: 'otro', dev: '', at: Date.now() }); return tkSay(chat, `🛠️ <b>Cuéntame qué te pasa${name ? ', ' + name : ''}</b> y lo apunto para el equipo. Si puedes, mándame también una foto del error 📸`, null, true); } return r; }
     case 'otra': if (alive && tkInBiz()) { const bot = db.settings.notices.telegram.bot; return tkSay(chat, `🎉 ¡Qué bien${name ? ', ' + name : ''}! La cuenta nueva se crea desde <b>tu bot personal</b>, paso a paso y en un minuto 👇`, bot ? tkKb([[{ text: '🤖 Abrir mi bot y crearla', url: `https://t.me/${bot}?start=${tgCode(bestAcc(list))}`, style: 'success' }]]) : null, true); }
@@ -5971,6 +5971,7 @@ async function botTalk(chat, list, text, msg) {
     case 'problemas':
       if (alive && CF_CONTENT.test(tkNorm(text)) && !/\b(todo|todas|todos|nada)\b/.test(tkNorm(text).replace(/\b(todos? los capitulos|toda la serie|todas las temporadas)\b/g, ''))) return cfStart(chat, list); // v419: falla una peli o serie → ficha
       if (outDownFor(chat, list)) return tkSay(chat, `😕 Tienes razón${name ? ', ' + name : ''}: ahora mismo tu servidor tiene un problema. No es cosa tuya ni de tu aparato.\n\nYa lo estamos arreglando y te escribo aquí en cuanto vuelva ✅`);
+      if (alive && await hostNewSay(chat, list)) return; // v459: cambio de dirección del servidor
       await intro(tkPick([`Vaya, siento que te pase eso${name ? ', ' + name : ''} 😕 Vamos a arreglarlo.`, 'Uy, vamos a mirarlo ahora mismo 🛠️', `No te preocupes${name ? ', ' + name : ''}, esto suele tener arreglo rápido 😉`]));
       if (alive && !/\b(limite|transmision|demasiadas pantallas)\b/.test(tkNorm(text)) && await tkAutoFix(chat, list) === 'stop') return; // v404: reparo y reseteo su cuenta yo solo
       { const nn = tkNorm(text); // v404: directo al problema concreto
@@ -6068,6 +6069,7 @@ async function botTalkMedia(chat, list, msg) {
     return tkReact(chat, msg.message_id, '👍');
   }
   if (msg.photo) tkAudio.set(chat, msg.message_id);
+  if (msg.photo && botAlive(list) && await hostNewSay(chat, list)) return; // v459: casi siempre es la foto del error «No se puede alcanzar el servidor»
   if (msg.photo) return tkSay(chat, `📸 ¡Gracias por la foto${name ? ', ' + name : ''}! ¿Me cuentas qué pasa? Escríbemelo o toca una opción 👇`, tkKb([[tkB('🔧 Algo no funciona', 'problemas')], [{ text: '💬 Que la vea una persona', callback_data: 'tk:f' }], [tkB('🏠 Menú', 'menu')]]));
   if (msg.voice || msg.audio || msg.video_note) tkAudio.set(chat, msg.message_id);
   if (msg.voice || msg.audio || msg.video_note) return tkSay(chat, tkPick([`🙈 Perdona${name ? ', ' + name : ''}, todavía no puedo escuchar audios. ¿Me lo escribes en un mensaje? Así te ayudo enseguida 🙂`, '🎧 ¡Uy! Los audios no los puedo escuchar 😅 Escríbemelo en un mensaje y te ayudo al momento.']),
@@ -6424,6 +6426,38 @@ function bestAcc(list) {
   const t = (c) => String(c.lastAction || c.tgAt || c.createdAt || '');
   return [...(list || [])].sort((a, b) => rank(a) - rank(b) || t(b).localeCompare(t(a)))[0];
 }
+/* v459: el servidor ha cambiado de dirección (host). A quien diga que no le va o no le entra: se lo explicamos (no pierde nada)
+   y le damos sus datos con la dirección nueva. Se enciende en Servidores › Editar › «Ha cambiado la dirección». */
+const hostNewSrv = (c) => { const s = c && c.status !== 'trash' && db.servers.find((x) => x.id === c.serverId); return s && s.hostNew && s.publicUrl && !s.off && kindOf(s) !== 'plex' ? s : null; };
+const hostNewAny = () => db.servers.some((s) => s.hostNew && s.publicUrl && !s.off && kindOf(s) !== 'plex');
+const hostShown = new Map(); // chat → cuándo se lo explicamos (si vuelve a decir que no va, seguimos con la ayuda de siempre)
+function hostNewText(c, s, name, spoiler) {
+  const tv = kindOf(s) === 'iptv', host = String(s.publicUrl).replace(/\/+$/, ''), lk = tv ? xuiLinks(c) : null;
+  const pass = c.password ? (spoiler ? `<tg-spoiler>${hEsc(c.password)}</tg-spoiler>  <i>(toca para verla)</i>` : `<code>${hEsc(c.password)}</code>`) : '<i>la de siempre</i>';
+  return [`🔁 <b>¡Tranquilo${name ? ', ' + name : ''}! Esto se arregla en un minuto</b>`, '',
+    'Hemos <b>cambiado la dirección del servidor</b> y en tu app sigue puesta la <b>antigua</b>. Por eso ahora no te entra.', '',
+    '<blockquote>✅ <b>No pierdes nada:</b> tus favoritos, lo que estabas viendo y todo lo demás sigue igual. Solo cambia la dirección.</blockquote>', '',
+    '<b>Qué tienes que hacer:</b>',
+    tv ? '1️⃣ En tu app, edita tu lista (o bórrala y añádela otra vez)' : '1️⃣ En la app, cierra sesión (o quita el servidor antiguo)',
+    tv ? '2️⃣ Ponla con estos datos (Xtream Codes):' : '2️⃣ Añade el servidor con estos datos:',
+    `🌐 Servidor: <code>${hEsc(host)}</code>`, ...(tv ? [] : ['🔌 Puerto: <b>déjalo vacío</b>']),
+    `👤 Usuario: <code>${hEsc(c.embyName)}</code>`, `🔒 Contraseña: ${pass}`,
+    ...(lk && c.password ? [`📺 Si tu app usa lista M3U: <tg-spoiler>${hEsc(lk.m3u)}</tg-spoiler>`] : []),
+    '3️⃣ Entra y ¡a disfrutar! 🍿', '', '<i>👆 Toca cada dato para copiarlo</i>'].join('\n');
+}
+/** devuelve true si se lo ha explicado (y entonces no hace falta nada más) */
+async function hostNewSay(chat, list, force) {
+  const c = bestAcc((list || []).filter((y) => hostNewSrv(y) && bizOkAcc(y))); if (!c) return false;
+  const k = String(chat), was = hostShown.get(k); if (!force && was && Date.now() - was < 30 * 60000) return false;
+  hostShown.set(k, Date.now()); if (hostShown.size > 3000) hostShown.delete(hostShown.keys().next().value);
+  const s = hostNewSrv(c), bot = db.settings.notices.telegram.bot, noBot = tkInBiz() && c.tgChat == null && bot;
+  const text = hostNewText(c, s, tkFirst([c]), true) + (noBot ? '\n\n🤖 <b>Y aquí tienes tu bot personal:</b> ahí tienes siempre tus datos, los avisos y renovar en 1 minuto. Toca el botón y pulsa «Iniciar».' : '');
+  const kb = [...(noBot ? [[{ text: '🤖 Abrir mi bot personal', url: `https://t.me/${bot}?start=${tgCode(c)}`, style: 'success' }]] : []), [tkB('📲 Cómo poner la app', 'guia'), tkB('🔧 Sigue sin ir', 'problemas')], [tkB('🏠 Menú', 'menu')]];
+  try { botStat('hostNew', c); } catch { /* nada */ }
+  try { addLog('aviso', c, `El bot le ha explicado el cambio de dirección (${s.name}) y le ha dado sus datos nuevos`, null); } catch { /* nada */ }
+  await tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', disable_web_page_preview: true, text, reply_markup: { inline_keyboard: kb } });
+  return true;
+}
 async function botReply(chat, kind, list) {
   if (list.length && !botAlive(list) && !['renovar', 'precios'].includes(kind)) return botExpired(chat, list);
   const send = (text, kb, html) => tg('sendMessage', { chat_id: chat, text, disable_web_page_preview: true, ...(html ? { parse_mode: 'HTML' } : {}), ...(kb ? { reply_markup: kb } : {}) });
@@ -6433,6 +6467,7 @@ async function botReply(chat, kind, list) {
   if (['estado', 'renovar', 'app', 'calidad', 'ayuda', 'menu', 'buscar'].includes(kind) || !list.length) { const r = botAnswer(list.length ? kind : 'estado', list); return send(r.text, r.kb || (list.length ? { inline_keyboard: [[{ text: '🏠 Menú', callback_data: 'bm:menu' }]] } : null)); }
   const accs = list.slice(0, 5);
   if (kind === 'guia') return send(guideText('where', accs[0]) + '\n\n👇 Toca para ver los pasos:', guideKb('where', accs[0]));
+  if (kind === 'problemas' && await hostNewSay(chat, accs)) return; // v459
   if (kind === 'problemas') return accs.every(cliTv) ? send('🛠️ ¿Qué te pasa con tus canales? Toca una opción y te digo cómo arreglarlo:', { inline_keyboard: PROBS_TV.map(([k, t]) => [{ text: t, callback_data: 'pt:' + k }]) }) : send('🛠️ <b>¿Qué te pasa?</b>\n\nToca una opción y te digo cómo arreglarlo 👇', probKb(), true);
   if (kind === 'servidor') {
     const seen = new Set(), lines = [];
@@ -7296,7 +7331,7 @@ route('POST', '/api/servers', SUPER, ({ me, body }) => lock(async () => {
 route('PUT', '/api/servers/:id', SUPER, ({ params, body }) => lock(async () => {
   const s = serverById(params.id);
   const jfWas = !!s.jfOpen;
-  const next = { ...s, ...(s.kind === 'iptv' && body.xuiExp !== undefined ? { xuiExp: !!body.xuiExp } : {}), ...(s.kind === 'jellyfin' && body.jfOpen !== undefined ? { jfOpen: !!body.jfOpen } : {}), name: str(body.name, 60) || s.name, url: cleanUrl(body.url), publicUrl: body.publicUrl === undefined ? (s.publicUrl || '') : str(body.publicUrl, 200), apiKey: str(body.apiKey, 200) || s.apiKey, maxClients: readMaxClients(body.maxClients, s.maxClients) };
+  const next = { ...s, ...(s.kind === 'iptv' && body.xuiExp !== undefined ? { xuiExp: !!body.xuiExp } : {}), ...(s.kind === 'jellyfin' && body.jfOpen !== undefined ? { jfOpen: !!body.jfOpen } : {}), ...(body.hostNew !== undefined ? { hostNew: !!body.hostNew, hostSince: body.hostNew ? (s.hostNew ? s.hostSince || today() : today()) : undefined } : {}), name: str(body.name, 60) || s.name, url: cleanUrl(body.url), publicUrl: body.publicUrl === undefined ? (s.publicUrl || '') : str(body.publicUrl, 200), apiKey: str(body.apiKey, 200) || s.apiKey, maxClients: readMaxClients(body.maxClients, s.maxClients) };
   const info = await emby(next, 'GET', '/System/Info');
   const newId_ = info && info.Id ? String(info.Id).slice(0, 64) : '';
   // Si la nueva direccion es OTRO servidor Emby, se avisa: las cuentas del panel no existirian alli
@@ -10381,7 +10416,7 @@ function bizHours() { const m = /^(\d{1,2})-(\d{1,2})$/.exec(bizCfg().hours || '
 const hoursLine = () => { const r = bizHours(); return r ? `🕙 Atención personal: de <b>${r.open}</b> a <b>${r.close}</b>` : ''; };
 const nightLine = () => { const r = bizHours(); return r && r.out ? `🌙 <b>Ahora estamos fuera de horario.</b> Lo recibimos igual y te contestamos ${r.when} a partir de las <b>${r.open}</b>. El bot sigue funcionando para todo lo demás 🙂` : ''; };
 /** v331: «no me funciona», «no carga», «se corta»… */
-const BIZ_FIX = /\b(no\s+(me\s+)?(va|funciona|carga|anda|entra|abre|conecta|deja)|no\s+puedo\s+(ver|entrar)|se\s+(corta|para|queda|cuelga|traba)|pantalla\s+negra|error|ca[ií]d[oa]|buffer|cargando|lento|sin\s+se[ñn]al)/i;
+const BIZ_FIX = /\b(no\s+(me\s+)?(va|funciona|carga|anda|entra|abre|conecta|deja)|no\s+puedo\s+(ver|entrar)|se\s+(corta|para|queda|cuelga|traba)|pantalla\s+negra|alcanzar|error|ca[ií]d[oa]|buffer|cargando|lento|sin\s+se[ñn]al)/i;
 function bizMsg(m, jobs, again, held) {
   const b = bizCfg(), cn = bizConns()[m.business_connection_id] || null;
   b.lastMsg = new Date().toISOString();
@@ -10428,7 +10463,7 @@ function bizMsg(m, jobs, again, held) {
     if (sk && (!x.smallAt || now - x.smallAt > 10 * 60000)) { x.smallAt = now; const mid0 = m.message_id; jobs.push(() => { bizSeq(m.chat.id, () => bizSmallTalk(m.chat.id, m.from, sk, mid0)); }); return; }
     if (sk) return; }
   if (b.fix !== false && BIZ_FIX.test(text) && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000) && !(x.fixAt && now - x.fixAt < 2 * 3600000)) {
-    x.fixAt = now; x.menuAt = now; botStat('bizfix'); jobs.push(() => { bizSeq(m.chat.id, () => bizFix(m.chat.id, m.from)); }); return; // v331
+    x.fixAt = now; x.menuAt = now; botStat('bizfix'); jobs.push(() => { bizSeq(m.chat.id, () => (hostNewAny() && !bizClient(m.chat.id) ? bizHostAsk(m.chat.id, m.from) : bizFix(m.chat.id, m.from))); }); return; // v331 · v459
   }
   if (text && !text.startsWith('/') && bizNewText(text) && !bizClient(m.chat.id) && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000) && (!x.newAt || now - x.newAt > 10 * 60000)) { // v442
     x.newAt = now; x.menuAt = now; x.n = (x.n || 0) + 1; if (!x.first) x.first = now; botStat('biznew'); if (tkOn()) bizReact(m.chat.id, m.message_id, '❤️'); const fr0 = m.from;
@@ -10476,6 +10511,26 @@ async function bizRenAsk(chat, from, again) {
     '🔐 Primero necesito saber <b>que eres tú</b>, así nadie más puede tocar tu cuenta.', '',
     'Escríbeme tu <b>usuario</b> y tu <b>contraseña</b> de la app <i>(los que pones para entrar a ver las pelis)</i>, en un mensaje, así:', '', '<code>usuario contraseña</code>'].join('\n'), BIZ_RNKB());
 }
+/* v459: dice que no le va y no sabemos qué cuenta es: le explicamos el cambio de dirección y le pedimos usuario y contraseña */
+async function bizHostAsk(chat, from) {
+  const x = bizSt()[String(chat)] || (bizSt()[String(chat)] = {}); x.wait = { k: 'ren', host: true, exp: Date.now() + 45 * 60000, tries: 0, user: '' }; x.menuAt = Date.now(); saveDb();
+  const f = bizF(from);
+  return bizSend(chat, [tkPick([`🔁 <b>¡Tranquilo${f}! Seguramente es una tontería y se arregla en un minuto</b>`, `🔁 <b>¡No te preocupes${f}! Esto tiene arreglo rapidísimo</b>`]), '',
+    'Hemos <b>cambiado la dirección del servidor</b>. Si llevas tiempo con los mismos datos puestos, tu app sigue con la <b>antigua</b> y por eso no entra.', '',
+    '<blockquote>✅ <b>No pierdes nada:</b> tus favoritos y todo lo demás sigue igual. Solo hay que cambiar la dirección.</blockquote>', '',
+    '🔐 Para darte <b>tus datos con la dirección nueva</b>, escríbeme tu <b>usuario</b> y tu <b>contraseña</b> de la app, en un mensaje, así:', '', '<code>usuario contraseña</code>'].join('\n'), BIZ_RNKB());
+}
+async function bizHostGo(chat, from, c) {
+  const s = hostNewSrv(c);
+  if (!s || !bizOkAcc(c)) { const x = bizSt()[String(chat)] || {}; x.fixAt = Date.now(); saveDb(); return bizFix(chat, from); } // no es eso: la ayuda de siempre (o que está caducada)
+  const bot = db.settings.notices.telegram.bot, f = String(c.panelName || (from && from.first_name) || '').split(/\s+/)[0];
+  await bizSend(chat, `✅ <b>${tkPick(['¡Perfecto, eres tú!', '¡Ya está, eres tú!', '¡Comprobado!'])}</b> Aquí tienes tus datos nuevos 👇`, undefined, null, { whole: true });
+  await bizWait(500);
+  const noBot = c.tgChat == null || String(c.tgChat) !== String(chat);
+  const L = hostNewText(c, s, hEsc(f), false) + (bot ? (c.tgChat == null ? '\n\n🤖 <b>Y aquí tienes tu bot personal:</b> ahí tienes siempre tus datos, los avisos antes de caducar y renovar en 1 minuto. Toca el botón y pulsa «Iniciar».' : '') : '');
+  hostShown.set(String(chat), Date.now());
+  return bizSend(chat, L, { inline_keyboard: [...(bot && noBot && c.tgChat == null ? [[{ text: '🤖 Abrir mi bot personal', url: `https://t.me/${bot}?start=${tgCode(c)}` }]] : []), [{ text: '✅ ¡Ya me funciona!', callback_data: 'bz:ok' }], [{ text: '💬 Sigue sin ir: escríbeme tú', callback_data: 'bz:yo' }]] }, null, { effect: '5046509860389126442' });
+}
 /* v447: pide contenido en tu chat privado y no sabemos qué cuenta es: le pedimos usuario y contraseña (como al renovar) y seguimos con la petición de siempre */
 async function bizPetAsk(chat, from, title) {
   const x = bizSt()[String(chat)] || (bizSt()[String(chat)] = {}); x.wait = { k: 'ren', pet: true, t: String(title || '').slice(0, 80), exp: Date.now() + 45 * 60000, tries: 0, user: '' }; x.menuAt = Date.now(); saveDb();
@@ -10517,13 +10572,13 @@ async function bizRenTry(chat, from, text) {
   const kb = BIZ_RNKB(), helpTxt = '<i>Lo tienes en el mensaje que te mandamos al contratar, o en la app: es lo que escribes para entrar.</i>';
   const fail = async (msg) => {
     w.tries = (w.tries || 0) + 1; saveDb();
-    if (w.tries >= 4) { delete x.wait; x.tri = w.pet ? { t: 'ot', a: '', b: '', extra: `Quiere pedir contenido${w.t ? ` («${w.t}»)` : ''}, pero no consiguió darnos su usuario y contraseña (usuario que probó: ${String(w.user || toks[0] || '?').slice(0, 30)})`, at: new Date().toISOString() } : { t: 'pay', a: 'ren', b: '', extra: `No consiguió darnos su usuario y contraseña (usuario que probó: ${String(w.user || toks[0] || '?').slice(0, 30)})`, at: new Date().toISOString() }; saveDb(); return bizHandoff(chat, from, w.pet ? '🙋 quiere pedir una peli o serie' : '🔄 quiere renovar'); }
+    if (w.tries >= 4) { delete x.wait; x.tri = w.host ? { t: 'ot', a: '', b: '', extra: `Le falla (cambio de dirección del servidor), pero no consiguió darnos su usuario y contraseña (usuario que probó: ${String(w.user || toks[0] || '?').slice(0, 30)})`, at: new Date().toISOString() } : w.pet ? { t: 'ot', a: '', b: '', extra: `Quiere pedir contenido${w.t ? ` («${w.t}»)` : ''}, pero no consiguió darnos su usuario y contraseña (usuario que probó: ${String(w.user || toks[0] || '?').slice(0, 30)})`, at: new Date().toISOString() } : { t: 'pay', a: 'ren', b: '', extra: `No consiguió darnos su usuario y contraseña (usuario que probó: ${String(w.user || toks[0] || '?').slice(0, 30)})`, at: new Date().toISOString() }; saveDb(); return bizHandoff(chat, from, w.host ? '🔁 no le va (dirección antigua)' : w.pet ? '🙋 quiere pedir una peli o serie' : '🔄 quiere renovar'); }
     return bizSend(chat, msg + `\n\n<i>${4 - w.tries === 1 ? 'Te queda 1 intento y luego te ayuda una persona 🙂' : ''}</i>`.replace(/\n\n<i><\/i>$/, ''), kb);
   };
   // no nos da los datos (escribe otra cosa): insistimos con cariño
   if (!toks.length || toks.length > 3 || /\b(no se|ni idea|no lo se|no me acuerdo|no recuerdo|que es eso|para que|no tengo)\b/.test(words.join(' '))) {
     if (/\b(no me acuerdo|no recuerdo|no lo se|no se|ni idea|no tengo)\b/.test(words.join(' '))) return bizCallback({ message: { chat: { id: chat }, message_id: 0 }, from, data: 'bz:rnx', id: '' });
-    return fail([w.pet ? '😊 Te entiendo. Lo necesito para <b>encontrar tu cuenta</b> y saber <b>en qué servidor estás</b> 🔒' : '😊 Te entiendo. Lo necesito para <b>encontrar tu cuenta</b> y que <b>nadie más pueda renovarla ni tocarla</b> 🔒', '', 'Escríbeme solo tu <b>usuario</b> y tu <b>contraseña</b>, así:', '<code>usuario contraseña</code>', '', helpTxt].join('\n'));
+    return fail([w.host ? '😊 Te entiendo. Lo necesito para <b>encontrar tu cuenta</b> y darte <b>tus datos con la dirección nueva</b> 🔒' : w.pet ? '😊 Te entiendo. Lo necesito para <b>encontrar tu cuenta</b> y saber <b>en qué servidor estás</b> 🔒' : '😊 Te entiendo. Lo necesito para <b>encontrar tu cuenta</b> y que <b>nadie más pueda renovarla ni tocarla</b> 🔒', '', 'Escríbeme solo tu <b>usuario</b> y tu <b>contraseña</b>, así:', '<code>usuario contraseña</code>', '', helpTxt].join('\n'));
   }
   if (tkOn()) { await bizSend(chat, tkPick(['Un segundito, lo compruebo 🔎', 'Déjame que lo miro… 🔎', 'Vale, lo miro ahora mismo 🔎', 'A ver… 🔎']), undefined, null, { whole: true }); await bizWait(800 + Math.random() * 900); }
   let user = '', pass = '';
@@ -10541,6 +10596,7 @@ async function bizRenTry(chat, from, text) {
     w.user = ''; return fail(['😅 <b>No me coincide ese usuario.</b>', '', 'Revísalo con calma y escríbemelo otra vez, así:', '<code>usuario contraseña</code>', '', helpTxt].join('\n'));
   }
   delete x.wait; x.acc = c.id; x.accOk = true; x.accAt = Date.now(); saveDb();
+  if (w.host) { addLog('aviso', c, 'Le fallaba por la dirección antigua: comprobado con su contraseña desde tu chat privado', null); return bizHostGo(chat, from, c); } // v459
   if (w.pet) { addLog('aviso', c, 'Quiere pedir contenido desde tu chat privado de Telegram (comprobado con su contraseña)', null); return bizPetGo(chat, from, c, w.t); } // v447
   addLog('aviso', c, 'Ha pedido renovar desde tu chat privado de Telegram (comprobado con su contraseña)', null);
   return bizRenGo(chat, from, c);
@@ -10664,6 +10720,7 @@ async function bizFix(chat, from) {
       const pay = cpEligible(c) && cpScreens(c, cpCtx(c)).length && siteBase();
       return bizSend(chat, `🔎 <b>Ya lo he mirado${first ? ',' + first : ''}:</b>\n\nTu cuenta <code>${hEsc(c.embyName)}</code> está <b>caducada</b> ❌, por eso no puedes ver nada.\n\n🔄 Renuévala y <b>vuelve al momento</b>, con todo como lo dejaste.`, { inline_keyboard: [...(pay ? [[{ text: '🔄 Renovar mi cuenta', url: cpLink(c) }]] : []), [{ text: '💶 Ver precios', callback_data: 'bz:pr' }], yo] });
     }
+    if (hostNewSrv(c) && !(h && h.down)) return bizHostGo(chat, from, c); // v459
     if (h && h.down) return bizSend(chat, `🛠️ <b>Lo sabemos${first ? ',' + first : ''}.</b>\n\nAhora mismo el servidor tiene un problema y <b>ya estamos arreglándolo</b>. No tienes que hacer nada: en cuanto vuelva, podrás ver como siempre.\n\n🙏 Perdona las molestias.`, { inline_keyboard: [[{ text: '✅ Ya me funciona', callback_data: 'bz:ok' }], yo] });
   }
   return bizSend(chat, [`🔧 <b>Vamos a arreglarlo${first ? ',' + first : ''}</b>`, '', c ? `✅ Tu cuenta <code>${hEsc(c.embyName)}</code> está activa y el servidor funciona bien.` : 'Prueba estos pasos, casi siempre se arregla así:', '', '1️⃣ <b>Cierra la app del todo</b> y vuelve a abrirla', '2️⃣ <b>Apaga el aparato</b> (o desenchúfalo) 30 segundos y enciéndelo', '3️⃣ Mira que tienes <b>internet</b> (abre YouTube, por ejemplo)', '4️⃣ Si sigue igual: en la app, <b>cierra sesión</b> y entra otra vez con tu usuario y contraseña', '', '¿Ya va? 👇'].join('\n'),
