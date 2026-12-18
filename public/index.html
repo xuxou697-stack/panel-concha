@@ -6005,7 +6005,7 @@ Ayer terminó tu prueba en ${esc(BRAND.name)}. Tu usuario sigue guardado, con to
       <div class="gr-prev two"><div><small>Así contesta:</small><pre>👤 hola, no me va la tele\n\n🤖 ¡Buenas tardes, Laura! 😊\n🤖 Vaya, siento que te pase eso, Laura 😕 Vamos a arreglarlo.\n     [🔧 botones para arreglarlo]\n\n👤 cuándo me caduca?\n🤖 Te quedan 12 días, Laura 😊 Tu cuenta vence el jueves 11 de diciembre.\n\n👤 gracias!!\n🤖 ¡A ti, Laura! 😊 Aquí estoy para lo que necesites.</pre></div>
         <div><small>Cuando quiere hablar con vosotros:</small><pre>👤 quiero hablar con una persona\n🤖 ¡Claro, Laura! 🙂 Cuéntame qué necesitas y se lo paso al equipo.\n\n📲 A ti te llega por Telegram. Mantienes pulsado el aviso › Responder, escribes, y a ella le llega:\n\n🤖 💬 Te contesta el equipo:\n     Ya está arreglado, prueba ahora 🙂</pre></div></div>
       <div class="gr-kpis"><div class="ok"><b>${tk.talk || 0}</b><span>mensajes entendidos en 30 días</span></div><div><b>${tk.talkMiss || 0}</b><span>no entendidos${tot ? ` (${Math.round(((tk.talk || 0) / tot) * 100)}% entendidos)` : ''}</span></div><div><b>${tk.talkHuman || 0}</b><span>pasados a una persona</span></div></div>
-      ${(tk.huh || []).length ? `<details class="gr-list"><summary><b>🤔 Lo último que no ha entendido</b> <small class="muted">(así sabes qué preguntan)</small></summary>${tk.huh.map((x) => `<div class="gr-li"><div><b>«${esc(x.t)}»</b><small>${esc(x.name || '')} · ${fmtTs(x.at, true)}</small></div></div>`).join('')}</details>` : ''}
+      ${(tk.huh || []).length ? `<div class="gr-list"><button type="button" class="btn" data-act="huh-toggle" aria-expanded="${!!S.huhOpen}" style="justify-content:flex-start;text-align:left;width:100%;white-space:normal;height:auto">${S.huhOpen ? '▼' : '▶'} 🤔 <b>Lo último que no ha entendido</b> <small class="muted">(${tk.huh.length})</small></button>${S.huhOpen ? `<button type="button" class="btn" data-act="huh-copy">📋 Copiar la lista</button>${tk.huh.map((x) => `<div class="gr-li"><div><b>«${esc(x.t)}»</b><small>${esc(x.name || '')} · ${fmtTs(x.at, true)}</small></div></div>`).join('')}` : ''}</div>` : ''}
       <p class="gr-note">🔧 <b>Reparación automática:</b> si un cliente dice que no le va, que tiene cortes o que no le deja entrar, el bot revisa y resetea su cuenta en el servidor él solo (máximo una vez cada 10 minutos) y le dice si había algo mal. Si su cuenta estaba bien, le guía paso a paso con su aparato.</p>
       <p class="gr-note">🌙 <b>Por la noche:</b> ${(() => { const h = /^(\d{1,2})-(\d{1,2})$/.exec((c.biz || {}).hours || ''); return h ? `de <b>${h[2]}:00 a ${h[1]}:00</b> el bot lo resuelve todo solo: renueva, <b>arregla la cuenta en el servidor</b> si no les deja entrar (usuario, contraseña, bibliotecas, pantallas), cierra pantallas, da los datos, busca pelis y les ayuda a pagar con tarjeta al momento. Solo lo que no puede resolver se queda apuntado para que lo veáis al abrir. El horario lo cambias en la tarjeta de <b>tu Telegram</b> › <b>Horario de atención</b>.` : 'no tienes horario puesto, así que el bot nunca dice que estáis cerrados. Ponlo en la tarjeta de <b>tu Telegram</b> › <b>Horario de atención</b>.'; })()}</p>
       <p class="gr-note">ℹ️ No usa inteligencia artificial de pago: no cuesta nada y los mensajes no salen a ninguna empresa de fuera. Los botones y las órdenes (/renovar, /ayuda…) siguen igual. Cuando un cliente está hablando con vosotros, el bot se calla 30 minutos y os pasa lo que escriba.</p>
@@ -7493,21 +7493,30 @@ function svProfBox() {
     <button type="button" class="ap-big${on ? ' on' : ''}" data-act="prof-tog" aria-pressed="${on}" aria-label="Perfiles en las cuentas"><i></i></button></div>`;
 }
 const profKind = (sid) => ['emby', 'jellyfin'].includes(kindOfSrv(sid));
-/** Ventana «Perfiles» de una cuenta */
+/** Ventana «Perfiles» de una cuenta. v453: con el nombre de cada perfil */
 function dProf(c) {
-  const have = (c.profiles || []).length + 1, max = Math.max(1, Math.min(3, c.screens || 1));
-  const names = [c.embyName, ...(c.profiles || []).map((p) => p.embyName)];
+  const have = (c.profiles || []).length + 1, max = Math.max(1, Math.min(3, c.screens || 1)), top = Math.max(max, have);
+  const kn = kindOfSrv(c.serverId) === 'jellyfin' ? 'Jellyfin' : 'Emby';
+  const row = (i) => { const p = (c.profiles || [])[i - 2]; return `<div class="pfrow" data-i="${i}" style="display:grid;grid-template-columns:34px 1fr;gap:10px;align-items:center;margin:8px 0"><span style="width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-weight:800;color:#fff;background:${['', '', '#e46a35', '#1fb488'][i]}">${i}</span><label class="f" style="margin:0">Perfil ${i}${p ? '' : ' <span class="muted small">(nuevo)</span>'}<input name="pn${i}" maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false" value="${p ? esc(p.embyName) : ''}" placeholder="${esc(c.embyName)}-${i === 2 ? 'mama' : 'peques'}"></label></div>`; };
   openDlg({
     title: `Perfiles de ${c.panelName}`, submit: 'Guardar perfiles',
-    body: `<p class="muted" style="margin:0 0 10px">Cada perfil es un usuario más en ${kindOfSrv(c.serverId) === 'jellyfin' ? 'Jellyfin' : 'Emby'}, con <b>la misma contraseña</b>, sus favoritos y su «Seguir viendo». Se renuevan y caducan con la cuenta. Las pantallas (${c.screens || 1}) se comparten entre todos.</p>
-      <label class="f">👥 Perfiles<select name="count">${options([1, 2, 3].map((n) => [n, n === 1 ? '1 perfil' : `${n} perfiles`]).filter(([n]) => n <= Math.max(max, have)), have)}</select></label>
+    body: `<p class="muted" style="margin:0 0 10px">Cada perfil es un usuario más en ${kn}, con <b>la misma contraseña</b>, sus favoritos y su «Seguir viendo». Se renuevan y caducan con la cuenta. Las pantallas (${c.screens || 1}) se comparten entre todos.</p>
+      <label class="f">👥 Perfiles<select name="count">${options([1, 2, 3].map((n) => [n, n === 1 ? '1 perfil' : `${n} perfiles`]).filter(([n]) => n <= top), have)}</select></label>
       ${max < 3 ? `<p class="small muted">Con ${plural(c.screens || 1, 'pantalla', 'pantallas')} puede tener como máximo ${plural(max, 'perfil', 'perfiles')}.</p>` : ''}
-      <div class="lnew" style="display:block"><span>Usuarios ahora</span><b style="display:block;margin-top:4px">${names.map((n) => esc(n)).join(' · ')}</b></div>
-      <p class="small muted">Si bajas el número, se borran los últimos (y su historial). Para entrar, cada persona escribe su usuario (por ejemplo <b>${esc(c.embyName)}-2</b>) y la misma contraseña.</p>`,
-    onOpen: () => { dlgForm.querySelectorAll('select').forEach(bzChips); },
+      <div style="display:grid;grid-template-columns:34px 1fr;gap:10px;align-items:center;margin:8px 0"><span style="width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-weight:800;color:#fff;background:#3987e5">1</span><div><small class="muted">Principal (no cambia)</small><b style="display:block">${esc(c.embyName)}</b></div></div>
+      ${[2, 3].filter((i) => i <= top).map(row).join('')}
+      <p class="small muted">💡 Pon nombres fáciles de escribir en la tele, por ejemplo <b>${esc(c.embyName)}-papa</b>: sin espacios ni símbolos. Cada perfil lleva su foto (🦁 🦊 🐼) si no tiene una. Al cambiar el nombre, el perfil conserva sus favoritos y lo que estaba viendo. Si bajas el número, se borran los últimos (y su historial).</p>`,
+    onOpen: () => {
+      const f = dlgForm, upd = () => { const n = +f.elements.count.value; f.querySelectorAll('.pfrow').forEach((r) => { r.hidden = +r.dataset.i > n; }); };
+      f.querySelectorAll('select').forEach(bzChips); f.addEventListener('change', upd); f.addEventListener('click', () => setTimeout(upd, 0)); upd();
+    },
     onSubmit: async (fd) => {
-      const r = await api('POST', `/api/clients/${c.id}/profiles`, { count: +fd.get('count') });
-      return r.added.length ? `Perfiles creados: ${r.added.join(', ')} 👥` : r.removed.length ? `Perfiles borrados: ${r.removed.join(', ')}` : 'Sin cambios';
+      const n = +fd.get('count');
+      const names = [2, 3].map((i) => String(fd.get('pn' + i) || '').trim());
+      const r = await api('POST', `/api/clients/${c.id}/profiles`, { count: n, names });
+      const bits = [r.added.length ? `creados ${r.added.join(', ')}` : '', r.removed.length ? `borrados ${r.removed.join(', ')}` : '', (r.renamed || []).length ? `nombre cambiado: ${r.renamed.join(', ')}` : ''].filter(Boolean);
+      if (r.photos) bits.push(`${r.photos === 1 ? '1 foto puesta' : r.photos + ' fotos puestas'} 🖼️`);
+      return bits.length ? `Perfiles: ${bits.join(' · ')} 👥` : 'Sin cambios';
     },
   });
 }
@@ -8868,6 +8877,11 @@ document.addEventListener('submit', async (e) => {
 /* ---------- Novedades: lo que ha ido cambiando en el panel (lo más nuevo arriba) ---------- */
 let MAIN_PANEL = true; /* v404: false en los paneles alquilados */
 const NEWS = [
+  { v: 457, d: '2026-12-17', items: ['🛠️ <b>Bot › Mensajes automáticos</b>: «🤔 Lo último que no ha entendido» ahora se abre con un botón y se queda abierto aunque el panel se actualice solo (antes en el móvil se cerraba). Nuevo botón «📋 Copiar la lista» para pasarla en un momento'] },
+  { v: 456, d: '2026-12-17', items: ['🔔 <b>Bot</b>: cuando un cliente pregunta por <b>IPTV</b>, te llega un aviso a tu Telegram con lo que ha escrito y un botón para escribirle tú (y su WhatsApp si lo tiene). Si es cliente de un vendedor, el aviso le llega a su vendedor. Como mucho un aviso por cliente cada 6 horas'] },
+  { v: 455, d: '2026-12-17', items: ['📡 <b>Bot</b>: si un cliente pregunta por <b>IPTV</b> (canales en directo, fútbol, listas m3u…), el bot le dice amablemente que eso se atiende por privado y le sale el botón <b>«💬 Escribir por privado»</b> para escribirte directo (usa el Telegram de Ajustes › Soporte). Los clientes de un vendedor no ven tu contacto: su mensaje le llega a su vendedor. Quien ya tiene IPTV contigo sigue con la ayuda de siempre'] },
+  { v: 454, d: '2026-12-16', items: ['🖼️ <b>Perfiles</b>: cada perfil sale con su foto y su color (🦁 azul, 🦊 naranja, 🐼 verde) para distinguirlos al elegir quién ve. Se ponen solas al crear perfiles o al pulsar «Guardar perfiles», y nunca se cambia una foto que ya tenga'] },
+  { v: 453, d: '2026-12-16', items: ['👥 <b>Perfiles</b>: ahora puedes ponerle nombre a cada perfil (por ejemplo «xuxo2-papa») en el menú de la cuenta › Cuenta › Perfiles. Al cambiarlo, el perfil conserva sus favoritos y lo que estaba viendo'] },
   { v: 452, d: '2026-12-15', items: ['👥 Nuevo (en pruebas): <b>Perfiles</b>. Una cuenta de Emby o Jellyfin puede tener 2 o 3 usuarios (juan, juan-2, juan-3), uno por persona, con la misma contraseña y su propio «Seguir viendo» y favoritos. Se crean, renuevan, caducan y borran juntos, sin admin ni transcodificación. Se enciende en <b>Servidores › Perfiles en las cuentas</b> (apagado por defecto, «Solo yo» o «Todos»). En cada cuenta: menú › Cuenta › Perfiles'] },
   { v: 451, d: '2026-12-15', items: ['🧮 Nuevo en <b>Precios y paquetes</b>: «Subir el precio a los vendedores». Escribes el % y ves cómo queda el precio del crédito para todos (general, escalera, paquetes y precios propios). Solo cambia al pulsar «Aplicar», a todos a la vez, y se puede deshacer'] },
   { v: 450, d: '2026-12-15', items: ['🧮 Nuevo en <b>Dinero › Cobro a clientes</b>: «Subir precios». Escribes el % (por ejemplo 3,5), tocas «Calcular» y ves cómo quedan todos. Solo cambian cuando pulsas «Aplicar». Puedes dejar igual 1 mes con 1 y 2 pantallas, y deshacerlo después', '🙅 Ya no se suben los precios solos: lo decides tú'] },
@@ -12379,6 +12393,8 @@ document.addEventListener('click', (e) => {
     case 'al-pick': { const p = S.alPick; if (p) { dlg.close(); p.go(p.list[+el.dataset.i]); } break; }
     case 'al-srv': S.al.server = +el.dataset.id || 0; S.al.page = 1; render(); break;
     case 'al-page': S.al.page = Math.max(1, S.al.page + (+el.dataset.step)); render(); window.scrollTo(0, 0); break;
+    case 'huh-toggle': S.huhOpen = !S.huhOpen; render(); break; // v457: la lista se queda abierta aunque el panel se actualice solo
+    case 'huh-copy': { const h = ((S.grow || {}).talk || {}).huh || []; navigator.clipboard && navigator.clipboard.writeText(h.map((x) => `«${x.t}» (${x.name || ''})`).join('\n')).then(() => toast('Lista copiada')).catch(() => toast('No se pudo copiar', true)); break; }
     case 'al-toggle': { const k = el.dataset.k, on = !S.al.data.config[k].on; api('PUT', '/api/alerts/config', { [k]: { on } }).then(async () => { await loadAlerts(); render(); toast(on ? 'Vigilancia encendida' : 'Vigilancia apagada'); }).catch((x) => toast(x.message, true)); break; }
     case 'al-read': { const ids = alertRows(S.view).filter((x) => !x.read).map((x) => x.id); api('POST', '/api/alerts/read', { ids }).then(async () => { await loadAlerts(); await reload(); toast('Marcadas como leídas'); }).catch((x) => toast(x.message, true)); break; }
     case 'al-csv': alertsCsv(S.view); break;
