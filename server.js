@@ -5065,7 +5065,7 @@ const CF_WHAT = { tirones: '⏸️ Va a tirones o se queda cargando', corta: '�
 const CF_WHEN = { ini: '▶️ Desde el principio', mid: '⏱️ A mitad', fin: '🔚 Hacia el final', ns: '🤷 No lo sé' };
 const CF_CONTENT = /\b(serie|series|pelicula|peliculas|peli|pelis|capitulo|capitulos|temporada|episodio|episodios|documental)\b/;
 const cfOn = () => tkOn();
-const CF_BAD = /\b(tirones|cortad[oa]s?|corta|cortes|no (me )?(va|funciona|carga|arranca|empieza|se ve|se oye|sale)|falla|fallan|error|se (me )?(para|queda|congela|traba|cuelga|sale|corta|ve mal)|pixelad[oa]|sin (sonido|audio|subtitulos)|subtitulos|idioma|en ingles|desfasad[oa]|no hay sonido)\b/;
+const CF_BAD = /\b(tirones|cortad[oa]s?|corta|cortes|no (me )?(va|van|funciona|funcionan|carga|cargan|arranca|arrancan|empieza|empiezan|se ve|se ven|se oye|sale|abre|abren)|no (me )?deja (verl[oa]s?|verlas|ver(la|lo)?|reproducir(l[oa]s?)?)|falla|fallan|error|se (me )?(para|queda|congela|traba|cuelga|sale|corta|ve mal)|pixelad[oa]|sin (sonido|audio|subtitulos)|subtitulos|idioma|en ingles|desfasad[oa]|no hay sonido)\b/;
 const cfX = (rows) => ({ inline_keyboard: [...rows, [{ text: '↩️ Atrás', callback_data: 'cf:b' }, { text: '❌ Cancelar', callback_data: 'cf:x' }]] }); // v431: + Atrás
 /* v430: como una persona: «escribiendo…» un momento y, al acabar, con animación */
 async function cfSay(chat, text, kb, fx) {
@@ -5714,10 +5714,11 @@ function tkIntent(raw, noIptv) {
   if (/\b(reportar|reporto|reporte|avisar de (un )?(error|fallo)|aviso de (un )?(error|fallo)|quiero avisar|hay un error|tengo un error|un fallo en|error en (el )?servidor)\b/.test(n)) return { k: 'reporte' };
   if (TK_PEDIR.test(n) && !/\b(poner|subir|anadir|meter|traer) (la |el )?(peli |pelicula |serie )?[a-z0-9]{3,}/.test(n.replace(/\b(algo|contenido|una peli|una serie|una pelicula)\b/g, ''))) return { k: 'pedirsrv' };
   if (tkWantsReq(n) && !/^(?:podeis|puedes|podriais|podrias|me podeis|me puedes) (?:poner|subir|anadir|añadir|meter|traer)(?: la| el)?(?: peli| pelicula| serie)?\s+(.{2,60})$/.test(n)) return { k: 'pedirsrv' }; // v447: pedido con otras palabras → la petición de siempre (¿para qué servidor?)
+  if (/\btemporada \d+\b|\b(nueva|ultima|siguiente|proxima) temporada\b/.test(n) && /\b(preguntaba|pregunto|tendreis|estara|cuando|para cuando|subis|subireis|vais a|saldra)\b/.test(n) && !CF_BAD.test(n)) return { k: 'pedirsrv' }; // v458: «preguntaba por la temporada 11 de Chicago Med»
   if (/\b(otra cuenta|segunda cuenta|una cuenta (nueva )?para|cuenta (nueva )?para (mi|un|una|el|la)|crear(le)? (una )?cuenta|hacer(le)? (una )?cuenta|abrir(le)? (una )?cuenta|dar de alta a|darle de alta|quiere (una )?cuenta|tambien quiere|quiere apuntarse|para mi (hermano|hermana|madre|padre|amigo|amiga|hijo|hija|primo|prima|novia|novio|mujer|marido|tio|tia|abuelo|abuela|cunado|cunada|suegro|suegra|vecino|vecina|familia|familiar|pareja|compi|companero|companera))\b/.test(n)) return { k: 'otra' };
-  if (/\b(cuanto cuesta|cuanto vale|cuanto es|cuanto sale|precio|precios|tarifa|tarifas|planes|ofertas?|descuento)\b/.test(n)) return { k: 'precios' };
+  if (/\b(cuanto cuesta|cuanto vale|cuanto es|cuanto sale|precio|precios|tarifa|tarifas|planes|ofertas?|descuento|descuentos|promocion|promociones|promo|promos|rebaja|rebajas)\b/.test(n)) return { k: 'precios' };
   if (/\b(renovar|renuevo|renueva|renovacion|pagar|pago|pagarte|pagaros|bizum|paypal|tarjeta|transferencia|abonar|suscribirme|seguir otro mes|otro mes|un mes mas)\b/.test(n)) return { k: 'renovar' };
-  if (/\b(no (me |nos )?(va|funciona|carga|abre|arranca|se ve|se oye|tira|anda)|no va bien|va mal|va lento|lento|se (me |nos |te |le )?(corta|para|queda|congela|traba|cuelga|pilla|sale|cierra|va)|cortes|cortando|congelad[oa]|pixelad[oa]|buffer|cargando|pantalla negra|sin sonido|sin imagen|no hay sonido|error|fallo|falla|problema|problemas|averia|caid[oa]|se ha caido|no tira|ruido|ruidos|raro|rara|limite|transmision|demasiadas pantallas|no se escucha|sin audio|desincronizad[oa]|va atrasad[oa])\b/.test(n)) return { k: 'problemas' };
+  if (/\b(no (me |nos )?(va|van|funciona|funcionan|carga|cargan|abre|abren|arranca|se ve|se ven|se oye|tira|anda)|no (me |nos )?deja (verl[oa]s?|ver(la|lo)?|reproducir)|no va bien|va mal|va lento|lento|se (me |nos |te |le )?(corta|para|queda|congela|traba|cuelga|pilla|sale|cierra|va)|cortes|cortando|congelad[oa]|pixelad[oa]|buffer|cargando|pantalla negra|sin sonido|sin imagen|no hay sonido|error|fallo|falla|problema|problemas|averia|caid[oa]|se ha caido|no tira|ruido|ruidos|raro|rara|limite|transmision|demasiadas pantallas|no se escucha|sin audio|desincronizad[oa]|va atrasad[oa])\b/.test(n)) return { k: 'problemas' };
   if (/\b(instalar|instalo|descargar|descargo|app|aplicacion|fire ?stick|firestick|smart ?tv|android|iphone|ipad|tv ?box|como (lo|la|se) (pongo|pone|instalo|veo)|donde (lo|la|se) (veo|pongo|descargo))\b/.test(n)) return { k: 'guia' };
   if (/\b(pantallas|dispositivos|aparatos|cuantas teles|cuantas tv|en cuantos|a la vez)\b/.test(n)) return { k: 'aparatos' };
   if (/\b(calidad|4k|uhd|full ?hd|se ve borroso|borroso)\b/.test(n)) return { k: 'calidad' };
@@ -5725,7 +5726,7 @@ function tkIntent(raw, noIptv) {
   if (/\b(invitar|invito|recomendar|recomiendo|amigo|amiga|plan amigo|codigo de amigo)\b/.test(n)) return { k: 'invitar' };
   { const m = /^(?:hola |buenas |oye |una pregunta )?(?:teneis|tienes|tienen|hay|esta|estan|tendreis|tendrias|existe)(?: la| el| los| las)?(?: peli| pelicula| serie)?\s+(.{2,60}?)\s*$/.exec(n); if (m && !/^(alguien|algun problema|problemas?|servicio|todo bien|bien)$/.test(m[1])) return { k: 'buscar', q: String(raw).replace(/^\s*(hola|buenas|oye|una pregunta)[,!. ]*/i, '').replace(/^(?:¿)?\s*(?:ten[eé]is|tienes|tienen|hay|est[aá]n?|tendr[eé]is|tendr[ií]as|existe)\s+(?:la |el |los |las )?(?:peli |pel[ií]cula |serie )?/i, '').replace(/[?¿!]+/g, '').trim() }; }
   { const m = /^(?:podeis|puedes|podriais|podrias|me podeis|me puedes) (?:poner|subir|anadir|añadir|meter|traer)(?: la| el)?(?: peli| pelicula| serie)?\s+(.{2,60})$/.exec(n); if (m) return { k: 'pedir', q: String(raw).replace(/^.*?\b(?:poner|subir|a[nñ]adir|meter|traer)\s+(?:la |el )?(?:peli |pel[ií]cula |serie )?/i, '').replace(/[?¿!]+/g, '').trim() || m[1] }; }
-  if (w <= 6 && /^(muchas |mil )?(gracias|grax|thx|thanks|ty)\b|\b(gracias|muchas gracias|mil gracias|eres un crack|sois unos cracks|genial gracias)\b/.test(n)) return { k: 'gracias' };
+  if (w <= 6 && /^(muchas |mil )?(gracias|graciad|grasias|grcias|gracia|grax|thx|thanks|ty)\b|\b(gracias|graciad|grasias|muchas gracias|mil gracias|eres un crack|sois unos cracks|genial gracias)\b/.test(n)) return { k: 'gracias' };
   if (w <= 4 && /^(ok|okey|okay|oki|vale|vale vale|de acuerdo|entendido|perfecto|genial|estupendo|guay|listo|hecho|bien|muy bien|todo bien|ya esta|ya funciona|ya va|solucionado|si|no)$/.test(n)) return { k: 'ok' };
   if (w <= 6 && /\b(adios|hasta luego|hasta manana|hasta pronto|chao|chau|nos vemos|bye|buenas noches a ti)\b/.test(n)) return { k: 'adios' };
   if (w <= 6 && /^(hola|holi|buenas|buenos dias|buenas tardes|buenas noches|hey|ey|hello|hi|saludos|que tal|como estas|como estais|wenas)\b/.test(n)) return { k: 'hola' };
@@ -5895,6 +5896,7 @@ async function botTalk(chat, list, text, msg) {
   // si empieza por «hola» y luego dice algo más, primero saluda
   if (rest && it.k && !['hola', 'gracias', 'ok', 'adios'].includes(it.k)) await tkSay(chat, `${tkHello(text)}${name ? ', ' + name : ''}! 😊`);
   botStat(it.k ? 'talk' : 'talkMiss', c);
+  if (it.k) tkMiss.delete(chat); // v458
   const intro = (t) => tkSay(chat, t);
   if (/\b(mis peticiones|mis pedidos|que (he|habia) pedido|lo que (he )?pedi|como va (mi|lo que) (peticion|pedido|pedi)|ha llegado (lo que|mi peticion)|esta ya (la|lo) que pedi)\b/.test(tkNorm(text))) return botReply(chat, 'mispet', list); // v428
   if (alive && cfOn() && CF_CONTENT.test(tkNorm(text)) && CF_BAD.test(tkNorm(text)) && !['pedir', 'pedirsrv', 'buscar', 'baja'].includes(it.k)) { if (it.k === 'human') await cfOnlyBot(chat, name); return cfStart(chat, list); } // v419: «me falla la serie X» → ficha del fallo
@@ -5993,17 +5995,26 @@ async function botTalk(chat, list, text, msg) {
       if (tkInBiz()) { const r = tkNight(); if (!r) return; await lock(async () => { tkHuh(text, c); saveDb(); }).catch(() => {}); return tkSay(chat, `🌙 Te he leído${name ? ', ' + name : ''} 🙂 Ahora el equipo descansa y <b>${r.when} a partir de las ${r.open}</b> te contesto personalmente.\n\nMientras, si es algo de esto, te lo resuelvo yo ahora mismo 👇`, tkSelfKb(), true); }
       tkLast.set(chat, String(text).slice(0, 60)); if (tkLast.size > 3000) tkLast.clear();
       await lock(async () => { tkHuh(text, c); saveDb(); }).catch(() => {});
+      { /* v458: si no le entiendo dos veces seguidas, no le dejo dando vueltas: se lo paso a una persona (de día) */
+        const mm = tkMiss.get(chat), now = Date.now();
+        if (mm && now - mm.at < 15 * 60000 && !tkNight() && c) {
+          tkMiss.delete(chat); await tkToStaff(chat, list, `${mm.t}\n${String(text).slice(0, 700)}`, from); botStat('talkHuman', c);
+          return tkSay(chat, tkPick([`Perdona${name ? ', ' + name : ''}, creo que no te estoy entendiendo bien 🙈 Para no hacerte perder el tiempo, <b>ya se lo he pasado a una persona del equipo</b> y te contesta por aquí mismo 🙂`, `Disculpa${name ? ', ' + name : ''} 🙏 Prefiero que esto lo vea una persona para ayudarte bien. <b>Ya se lo he pasado al equipo</b> y te escribimos por aquí en cuanto podamos 🙂`]));
+        }
+        tkMiss.set(chat, { t: String(text).slice(0, 700), at: now }); if (tkMiss.size > 3000) tkMiss.clear();
+      }
       const q = String(text).trim(), titleLike = alive && q.length >= 2 && q.length <= 40 && (it.w || 9) <= 6 && !/[?¿]/.test(q);
       const rows = [];
       if (titleLike) rows.push([{ text: `🔎 Buscar «${q.slice(0, 28)}»`, callback_data: 'tk:s' }]);
       const nr = tkNight();
       rows.push([tkB('🔧 Algo no funciona', 'problemas'), tkB('💳 Renovar', 'renovar')], [tkB('📋 Mi cuenta', 'estado'), tkB('🔑 Mis datos', 'datos')], [{ text: nr ? `📝 Dejar mensaje para ${nr.when}` : '💬 Que lo lea una persona', callback_data: 'tk:h' }], [tkB('🏠 Menú', 'menu')]);
-      return tkSay(chat, tkPick(['Mmm, no estoy seguro de haberte entendido 🤔 ¿Es sobre alguna de estas cosas?', 'Perdona, no te he pillado del todo 🙈 ¿Me dices sobre qué es?', 'Creo que no te he entendido bien 😅 ¿Es alguna de estas?']) + (titleLike ? '\n\nSi es una peli o serie, toca «Buscar».' : '') + (nr ? `\n\n🌙 Ahora estamos cerrados: si lo dejas para una persona, lo vemos ${nr.when} a partir de las ${nr.open}.` : ''), tkKb(rows));
+      return tkSay(chat, tkPick([`Te leo${name ? ', ' + name : ''} 🙂 Quiero ayudarte bien: ¿es sobre alguna de estas cosas?`, `Perdona${name ? ', ' + name : ''}, no te he pillado del todo 🙈 ¿Me dices sobre qué es? Toca una opción o cuéntamelo con otras palabras.`, `Disculpa${name ? ', ' + name : ''}, creo que no te he entendido bien 😅 ¿Es alguna de estas? Si no, toca «Que lo lea una persona» y te ayuda alguien del equipo.`]) + (titleLike ? '\n\nSi es una peli o serie, toca «Buscar».' : '') + (nr ? `\n\n🌙 Ahora estamos cerrados: si lo dejas para una persona, lo vemos ${nr.when} a partir de las ${nr.open}.` : ''), tkKb(rows));
     }
   }
 }
 /** v455: «¿Tenéis IPTV? ¿Canales en directo? ¿El fútbol?» → el bot es para Emby: le mando al privado con un botón para escribir directo.
  *  Clientes del dueño: botón al Telegram de Ajustes › Soporte. Clientes de un vendedor: nunca ven el contacto del dueño, se lo pasamos a su vendedor */
+const tkMiss = new Map(); // v458: lo último que no le entendí (para pasarlo a una persona a la segunda)
 const tkIptvSeen = new Map(); // v456: un aviso por cliente cada 6 h
 /** v456: te avisa (o a su vendedor) de que alguien ha preguntado por IPTV, con botón para escribirle tú */
 async function tkIptvTell(chat, c, text, from) {
