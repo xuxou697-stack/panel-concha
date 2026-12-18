@@ -3592,6 +3592,8 @@ Si te has equivocado, escríbelo otra vez (tienes una hora).` }).catch(() => {})
         // v368: está escribiendo su opinión
         const rvw = revWait.get(chat);
         if (rvw && !cmd && Date.now() - rvw.at < 30 * 60000) { const rc = db.clients.find((x) => x.id === rvw.cid); if (rc) { if (botTooFast(chat)) continue; jobs.push(() => revSave(chat, rc, text)); continue; } }
+        // v462: dice que no le entra (dirección antigua) aunque el bot esperara otra cosa
+        if (mine.length && !cmd && hostCatch(chat, mine, text)) { if (botTooFast(chat)) continue; reqWait.delete(chat); probWait.delete(chat); pqWait.delete(chat); cfWait.delete(chat); searchWait.delete(chat); tkHuman.delete(chat); jobs.push(() => hostNewSay(chat, mine)); continue; }
         // v357: ha tocado «Pedir»: lo que escriba es el título que quiere (antes se perdía y salía el menú)
         const rw = reqWait.get(chat);
         if (mine.length && botAlive(mine) && !cmd && rw && Date.now() - rw < 15 * 60000 && !/^[uc]\d+_[0-9a-f]{10}$/i.test(text)) {
@@ -5705,7 +5707,7 @@ function tkIntent(raw, noIptv) {
   if (/\b(hablar|habla|hablo) con (alguien|una persona|una persona real|un humano|vosotros|usted|el equipo|soporte|el jefe|el encargado|el administrador)\b|\b(persona real|un humano|un agente|operador|atencion al cliente|me atienda alguien|que me llamen|llamame|quiero hablar)\b/.test(n)) return { k: 'human' };
   if (TK_LIO.test(n) && !tkWantsReq(n)) return { k: 'lio' }; // v440: «cómo pido una peli» no es lío: es una petición // v418: «cómo lo hago», «no me aparece», «no me aclaro»… → le enseño paso a paso
   if (/\b(darme de baja|dar de baja|me doy de baja|cancelar|anular|no quiero seguir|no voy a renovar|no renuevo|dejarlo)\b/.test(n)) return { k: 'baja' };
-  if (/\b(no me deja entrar|no puedo entrar|no consigo entrar|no (me |nos )?entra|no (me |se )?conecta|no (me )?puedo conectar|no se puede conectar|no encuentra el servidor|servidor no (disponible|encontrado|responde)|no (me )?sale el servidor|no se puede alcanzar|alcanzar el servidor|no podemos conectarnos|contrasena (es )?incorrecta|usuario (es )?incorrecto|(usuario|contrasena|datos) (no valid[oa]s?|incorrect[oa]s?|no (me )?(funciona|vale|sirve)n?)|mi cuenta no (funciona|va)|no (me )?funciona (mi|la) cuenta|arregla(r|me)? (mi |la )?cuenta|reparar|me ha echado|me ha sacado|cerrado (la )?sesion)\b/.test(n)) return { k: 'fix' };
+  if (/\b(no me deja entrar|no puedo entrar|no consigo entrar|no (puedo|consigo) acceder|sin poder (entrar|acceder|conectar|ver)|no (me )?deja acceder|no (me |nos )?entra|no (me |se )?conecta|no (me )?puedo conectar|no se puede conectar|no encuentra el servidor|servidor no (disponible|encontrado|responde)|no (me )?sale el servidor|no se puede alcanzar|alcanzar el servidor|no podemos conectarnos|contrasena (es )?incorrecta|usuario (es )?incorrecto|(usuario|contrasena|datos) (no valid[oa]s?|incorrect[oa]s?|no (me )?(funciona|vale|sirve)n?)|mi cuenta no (funciona|va)|no (me )?funciona (mi|la) cuenta|arregla(r|me)? (mi |la )?cuenta|reparar|me ha echado|me ha sacado|cerrado (la )?sesion)\b/.test(n)) return { k: 'fix' };
   if (/\b(pago manana|pagar manana|manana (te |os )?(pago|hago (el |un )?bizum|lo pago|pagare|transfiero)|(te |os )?(hago|mando) (el |un )?bizum manana|pago el lunes|cuando cobre|te pago manana|os pago manana|lo pago manana|no puedo pagar (ahora|hoy)|ahora no puedo pagar|bizum manana|mas tiempo|un dia mas|prorroga|cortesia)\b/.test(n)) return { k: 'grace' };
   if (TK_CAMBIOSRV.test(n) && !/\b(otra cuenta|segunda cuenta|cuenta nueva|cuenta para)\b/.test(n)) return { k: 'cambiosrv' }; // v444: antes que «caducado» o «renovar»
   if ((TK_PERFIL.test(n) || (TK_FAVS.test(n) && !TK_FAVS_BAD.test(n))) && !/\b(contrasena|clave|password)\b/.test(n)) return { k: 'perfiles' }; // v444
@@ -6430,6 +6432,11 @@ function bestAcc(list) {
    y le damos sus datos con la dirección nueva. Se enciende en Servidores › Editar › «Ha cambiado la dirección». */
 const hostNewSrv = (c) => { const s = c && c.status !== 'trash' && db.servers.find((x) => x.id === c.serverId); return s && s.hostNew && s.publicUrl && !s.off && kindOf(s) !== 'plex' ? s : null; };
 const hostNewAny = () => db.servers.some((s) => s.hostNew && s.publicUrl && !s.off && kindOf(s) !== 'plex');
+/* v462: frases reales de clientes con la dirección antigua (aunque el bot estuviera esperando otra cosa) */
+const HOST_RE = /\b(no se puede (acceder|alcanzar|conectar)|no se pudo (acceder|conectar)|no (puedo|consigo|me deja) (acceder|conectar|entrar)|sin poder (acceder|entrar|conectar)|error al conectar(se)?|(error de|sin) conexion|(ya )?no (este|esta) disponible|alcanzar el servidor|(se (me |le )?queda|esta|se ha quedado) (bloquead[oa]|colgad[oa]|pillad[oa])|bloquead[oa]|host|puerto|w6y|no (me )?(sale|encuentra|carga) el servidor|servidor no (disponible|responde|encontrado))\b/;
+const hostTxt = (t) => { const n = tkNorm(t); return !!n && n.length < 400 && (HOST_RE.test(n) || tkIntent(n).k === 'fix'); };
+const hostRecent = (chat) => { const w = hostShown.get(String(chat)); return !!w && Date.now() - w < 30 * 60000; };
+const hostCatch = (chat, list, text) => !hostRecent(chat) && (list || []).some((y) => hostNewSrv(y) && bizOkAcc(y)) && hostTxt(text);
 const hostShown = new Map(); // chat → cuándo se lo explicamos (si vuelve a decir que no va, seguimos con la ayuda de siempre)
 function hostNewText(c, s, name, spoiler) {
   const tv = kindOf(s) === 'iptv', host = String(s.publicUrl).replace(/\/+$/, ''), lk = tv ? xuiLinks(c) : null;
@@ -6452,10 +6459,11 @@ async function hostNewSay(chat, list, force) {
   hostShown.set(k, Date.now()); if (hostShown.size > 3000) hostShown.delete(hostShown.keys().next().value);
   const s = hostNewSrv(c), bot = db.settings.notices.telegram.bot, noBot = tkInBiz() && c.tgChat == null && bot;
   const text = hostNewText(c, s, tkFirst([c]), true) + (noBot ? '\n\n🤖 <b>Y aquí tienes tu bot personal:</b> ahí tienes siempre tus datos, los avisos y renovar en 1 minuto. Toca el botón y pulsa «Iniciar».' : '');
-  const kb = [...(noBot ? [[{ text: '🤖 Abrir mi bot personal', url: `https://t.me/${bot}?start=${tgCode(c)}`, style: 'success' }]] : []), [tkB('📲 Cómo poner la app', 'guia'), tkB('🔧 Sigue sin ir', 'problemas')], [tkB('🏠 Menú', 'menu')]];
+  const kb = [...(noBot ? [[{ text: '🤖 Unirme a mi bot personal', url: `https://t.me/${bot}?start=${tgCode(c)}`, style: 'success' }]] : []), [tkB('📲 Cómo poner la app', 'guia'), tkB('🔧 Sigue sin ir', 'problemas')], [tkB('🏠 Menú', 'menu')]];
   try { botStat('hostNew', c); } catch { /* nada */ }
   try { addLog('aviso', c, `El bot le ha explicado el cambio de dirección (${s.name}) y le ha dado sus datos nuevos`, null); } catch { /* nada */ }
   await tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', disable_web_page_preview: true, text, reply_markup: { inline_keyboard: kb } });
+  if (noBot) { await new Promise((r) => setTimeout(r, 1500)); await tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: '⚠️ <b>Muy importante: únete a tu bot personal</b> 🤖\n\nAsí, si algún día cambia algo (como ahora la dirección), <b>te avisamos al momento</b> y no te quedas sin ver nada.\n\n👇 Toca el botón y pulsa <b>«Iniciar»</b>. Es gratis y tarda 5 segundos.', reply_markup: { inline_keyboard: [[{ text: '🤖 Unirme a mi bot personal', url: `https://t.me/${bot}?start=${tgCode(c)}`, style: 'success' }]] } }).catch(() => {}); } // v462: se lo repetimos
   return true;
 }
 async function botReply(chat, kind, list) {
@@ -10417,7 +10425,7 @@ function bizHours() { const m = /^(\d{1,2})-(\d{1,2})$/.exec(bizCfg().hours || '
 const hoursLine = () => { const r = bizHours(); return r ? `🕙 Atención personal: de <b>${r.open}</b> a <b>${r.close}</b>` : ''; };
 const nightLine = () => { const r = bizHours(); return r && r.out ? `🌙 <b>Ahora estamos fuera de horario.</b> Lo recibimos igual y te contestamos ${r.when} a partir de las <b>${r.open}</b>. El bot sigue funcionando para todo lo demás 🙂` : ''; };
 /** v331: «no me funciona», «no carga», «se corta»… */
-const BIZ_FIX = /\b(no\s+(me\s+)?(va|funciona|carga|anda|entra|abre|conecta|deja)|no\s+puedo\s+(ver|entrar)|se\s+(corta|para|queda|cuelga|traba)|pantalla\s+negra|alcanzar|error|ca[ií]d[oa]|buffer|cargando|lento|sin\s+se[ñn]al)/i;
+const BIZ_FIX = /\b(no\s+(me\s+)?(va|funciona|carga|anda|entra|abre|conecta|deja)|no\s+puedo\s+(ver|entrar|acceder|conectar)|sin\s+poder\s+(ver|entrar|acceder|conectar)|no\s+(me\s+)?deja\s+(entrar|acceder)|se\s+(corta|para|queda|cuelga|traba)|pantalla\s+negra|alcanzar|acceder|conectar|bloquead[oa]|disponible|error|ca[ií]d[oa]|buffer|cargando|lento|sin\s+se[ñn]al)/i;
 function bizMsg(m, jobs, again, held) {
   const b = bizCfg(), cn = bizConns()[m.business_connection_id] || null;
   b.lastMsg = new Date().toISOString();
@@ -10437,6 +10445,10 @@ function bizMsg(m, jobs, again, held) {
   if (m.from && m.from.is_bot) return;
   if (!held && tkOn() && typeof m.text === 'string' && m.text.trim() && !m.text.trim().startsWith('/') && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000)) { x.lastIn = now; bizHold(m); return; } // v437: por si escribe en varios mensajes seguidos
   const text = String(m.text || m.caption || '').trim();
+  if (text && !text.startsWith('/') && hostNewAny() && !(x.wait && x.wait.k === 'ren' && x.wait.exp > now) && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000) && !hostRecent(m.chat.id) && hostTxt(text)) { // v462: no le entra (dirección antigua), aunque estuviéramos esperando otra cosa
+    const c0 = bizClient(m.chat.id), tb0 = tkBizClients(m.chat.id, m.from), cH = c0 && hostNewSrv(c0) ? c0 : (tb0.list || []).find((y) => hostNewSrv(y) && bizOkAcc(y));
+    if (cH || !c0) { if (x.wait && x.wait.k !== 'ren') delete x.wait; x.fixAt = now; x.menuAt = now; botStat('bizhost'); const ch = m.chat.id; reqWait.delete(ch); probWait.delete(ch); pqWait.delete(ch); cfWait.delete(ch); tkHuman.delete(ch); const fr = m.from; jobs.push(() => { bizSeq(ch, () => (cH ? bizHostGo(ch, fr, cH) : bizHostAsk(ch, fr))); }); return; }
+  }
   if (x.wait && x.wait.k === 'note' && x.wait.exp > now && (text || m.photo)) { jobs.push(() => { bizSeq(m.chat.id, () => bizNote(m.chat.id, m.from, text || '📸 (ha mandado una foto)')); }); return; } // v341: los detalles que nos da
   if (x.wait && x.wait.k === 'ren' && x.wait.exp > now && text) { jobs.push(() => { bizSeq(m.chat.id, () => bizRenTry(m.chat.id, m.from, text)); }); return; } // v436: nos dice su usuario para renovar
   if (x.wait && x.wait.k === 'link' && x.wait.exp > now && text) { jobs.push(() => { bizSeq(m.chat.id, () => bizLinkTry(m.chat.id, m.from, text)); }); return; } // v330: nos da su usuario y contraseña
@@ -10530,7 +10542,11 @@ async function bizHostGo(chat, from, c) {
   const noBot = c.tgChat == null || String(c.tgChat) !== String(chat);
   const L = hostNewText(c, s, hEsc(f), false) + (bot ? (c.tgChat == null ? '\n\n🤖 <b>Y aquí tienes tu bot personal:</b> ahí tienes siempre tus datos, los avisos antes de caducar y renovar en 1 minuto. Toca el botón y pulsa «Iniciar».' : '') : '');
   hostShown.set(String(chat), Date.now());
-  return bizSend(chat, L, { inline_keyboard: [...(bot && noBot && c.tgChat == null ? [[{ text: '🤖 Abrir mi bot personal', url: `https://t.me/${bot}?start=${tgCode(c)}` }]] : []), [{ text: '✅ ¡Ya me funciona!', callback_data: 'bz:ok' }], [{ text: '💬 Sigue sin ir: escríbeme tú', callback_data: 'bz:yo' }]] }, null, { effect: '5046509860389126442' });
+  const needBot = bot && c.tgChat == null, botBtn = needBot ? [{ text: '🤖 Unirme a mi bot personal', url: `https://t.me/${bot}?start=${tgCode(c)}` }] : null;
+  await bizSend(chat, L, { inline_keyboard: [...(botBtn ? [botBtn] : []), [{ text: '✅ ¡Ya me funciona!', callback_data: 'bz:ok' }], [{ text: '💬 Sigue sin ir: escríbeme tú', callback_data: 'bz:yo' }]] }, null, { effect: '5046509860389126442' });
+  if (!needBot) return;
+  await bizWait(1500); // v462: Iban quiere que se unan al bot: se lo repetimos aparte, bien claro
+  return bizSend(chat, ['⚠️ <b>Muy importante: únete a tu bot personal</b> 🤖', '', 'Así, si algún día cambia algo (como ahora la dirección), <b>te avisamos al momento</b> y no te quedas sin ver nada.', '', '🔑 Ahí tienes siempre tus datos', '🔔 Te avisa antes de que caduque', '🔄 Renuevas en 1 minuto', '', '👇 Toca el botón y pulsa <b>«Iniciar»</b>. Es gratis y tarda 5 segundos.'].join('\n'), { inline_keyboard: [botBtn] });
 }
 /* v447: pide contenido en tu chat privado y no sabemos qué cuenta es: le pedimos usuario y contraseña (como al renovar) y seguimos con la petición de siempre */
 async function bizPetAsk(chat, from, title) {
@@ -10877,7 +10893,9 @@ async function bizTri(chat, cq, data) {
   if (t === 'fix') {
     if (c) { const left = bizLeft(c), sv = db.servers.find((y) => y.id === c.serverId), h = sv && health.get(sv.id);
       if (!bizOkAcc(c)) return bizSend(chat, `🔎 <b>Ya lo he mirado por ti:</b> tu cuenta <code>${hEsc(c.embyName)}</code> está <b>caducada</b>, por eso no puedes ver.\n\n😊 ¡Pero no te preocupes, se arregla en 1 minuto! Renuévala y vuelves al momento, con todo como lo dejaste 🍿`, { inline_keyboard: [...(pay ? [[{ text: '🔄 Renovar mi cuenta', url: cpLink(c) }]] : []), help('💬 Necesito ayuda con esto')] });
+      if (hostNewSrv(c) && !(h && h.down) && ['nc', 'ne', 'ot'].includes(b)) return bizHostGo(chat, cq && cq.from, c); // v459
       if (h && h.down) { x.muteUntil = Date.now() + 6 * 3600000; saveDb(); return bizSend(chat, '🛠️ <b>Tienes toda la razón, y perdona las molestias 🙏</b>\n\nAhora mismo el servidor tiene un problema y <b>ya lo estamos arreglando</b>. No tienes que hacer nada: en cuanto vuelva, podrás ver como siempre 💙', { inline_keyboard: [ok] }); } }
+    if (!c && hostNewAny() && ['nc', 'ne', 'ot'].includes(b)) return bizHostAsk(chat, cq && cq.from); // v459: seguramente tiene la dirección antigua
     return bizSend(chat, [`🔧 <b>¡Vamos a arreglarlo juntos!</b> (${hEsc(bizTriLbl(T.a, a))})`, '', 'Siento mucho las molestias 🙏 Prueba esto, casi siempre se soluciona así:', '', ...(BIZ_FIXSTEP[b] || BIZ_FIXSTEP.nc), '', '¿Ya funciona? 👇'].join('\n'), { inline_keyboard: [ok, help('❌ Sigue igual: que me escriban')] });
   }
   if (t === 'ins') return bizSend(chat, sdDevText(a, c || { serverId: ((sdCfg().servers || [])[0]) || (db.servers[0] || {}).id, embyName: 'tu usuario', password: '' }, !c), { inline_keyboard: [[{ text: '✅ ¡Ya lo tengo!', callback_data: 'bz:ok' }], help('❌ No me aclaro: que me ayuden'), ...(demo ? [demo] : [])] });
