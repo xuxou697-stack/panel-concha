@@ -2907,6 +2907,7 @@ html.look-skel #main .panel > .empty:not(.loading)::before{content:'';display:bl
   .fz-hero.sm .fz-ha{grid-template-columns:repeat(2,minmax(0,1fr))}.fz-hero.sm .fz-ha .btn{min-width:0;white-space:normal}
 }
 @media (max-width:900px){html,body{overflow-x:clip}}
+.ak-wrap{display:grid;gap:14px}.ak-row{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:8px 0}.ak-top{display:flex;gap:10px;justify-content:space-between;align-items:flex-start}.ak-top>div{min-width:0;overflow-wrap:anywhere}.ak-perms{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:4px 14px;margin:8px 0}.ak-key{display:block;padding:10px;font-size:13px;word-break:break-all;user-select:all}
 </style>
 </head>
 <body>
@@ -3202,7 +3203,7 @@ function navGroups() {
     { v: 'seguimiento', t: 'Seguimiento demos', i: 'timer', n: S.d.followPending || 0, hot: true },
     ...(canDo('servers') ? [{ v: 'canales', t: 'Canal de novedades', i: 'tv' }] : []),
     ...(['reseller', 'sub'].includes(me().role) && S.d.settings.feedVend !== false ? [{ v: 'misnov', sec: 'Para ti', t: 'Mis novedades', i: 'tv' }] : []),
-    ...(isSuper() ? [{ v: 'botstats', sec: 'Para ti', t: 'Uso del bot', i: 'chart' }] : []), ...(sys ? [{ v: 'botcfg', sec: 'Ajustes', t: 'Conexión del bot', i: 'sliders' }] : [])];
+    ...(isSuper() ? [{ v: 'botstats', sec: 'Para ti', t: 'Uso del bot', i: 'chart' }] : []), ...(apiOkUi() ? [{ v: 'apibot', sec: 'Para programadores', t: 'API para tu bot', i: 'sliders' }] : []), /* v470 */ ...(sys ? [{ v: 'botcfg', sec: 'Ajustes', t: 'Conexión del bot', i: 'sliders' }] : [])];
   let g = [
     { k: 'ini', items: [{ v: 'resumen', t: 'Resumen', i: 'grid' }, ...(isSuper() ? [{ v: 'crecer', t: 'Crecer', i: 'chart' }] : [])] },
     { k: 'cli', t: 'Clientes', i: 'users', items: cli },
@@ -3709,7 +3710,7 @@ function render() {
   { const ss = $('#sideSales'); if (ss) ss.innerHTML = ''; } // v288: fuera del menú; está en Mi cuenta › Perfil (y en la pantalla de entrada)
   clearInterval(S.liveTimer);
   const fn = { hoy: vHoy, resumen: vResumen, crecer: () => vCrecer('crecer'), botauto: () => vCrecer('bot'), invita: vInvita, autodemo: vAutoDemo, botstats: vBotStats, canales: vCanales, misnov: vMisNov, bot: vBot, botcfg: vBotCfg, cuentas: vCuentas, calendario: vCalendario, papelera: vPapelera, directo: vDirecto, equipo: vEquipo, creditos: vCreditos, movimientos: vMovimientos, ajustes: vAjustes, nuevo: vNuevo, cobros: vCobros, avisos: vAvisos, auditoria: vAuditoria, servidores: vServidores,
-    demonueva: () => vNuevo(true), demosvencidas: () => vPapelera(true), movdemos: () => vMovimientos(true), equipooff: () => vEquipo(true), equipodel: vEquipoDel, stats: vStats, venajustes: vVenAjustes, plantillas: vPlantillas, vendedor: vVendedor, admins: vAdmins, perfil: vPerfil, tiempos: vTiempos, retencion: vRetencion, apariencia: vApariencia, notifs: vNotifs, importar: vImportar, logs: vLogs, guia: vGuia, monitor: vMonitor, pagos: vPagos, seguridad: vSeguridad, copias: vCopias, inactivos: vInactivos, uso: vUso, calidad: vCalidad, accesos: vAccesos, compartidas: vCompartidas, atencion: vAtencion, mensajeeq: vMensajeEq, cobrosven: vCobrosVen, seguimiento: vSeguimiento, mensajecli: vMensajeCli, ingresos: vIngresos, gastos: vGastos, socios: vSocios, migplex: vMigPlex, licencias: vLicencias, fechas: vFechas, estado: vEstado, avisotv: vAvisoTv, srvficha: vSrvFicha, cficha: vCFicha, appcli: vAppCli, appinst: vAppInst, cobrocli: vCobroCli, peticiones: vPeticiones, altrans: () => vAlertas('altrans'), alses: () => vAlertas('alses'), alhist: () => vAlertas('alhist') }[S.view];
+    demonueva: () => vNuevo(true), demosvencidas: () => vPapelera(true), movdemos: () => vMovimientos(true), equipooff: () => vEquipo(true), equipodel: vEquipoDel, stats: vStats, venajustes: vVenAjustes, plantillas: vPlantillas, apibot: vApiBot, vendedor: vVendedor, admins: vAdmins, perfil: vPerfil, tiempos: vTiempos, retencion: vRetencion, apariencia: vApariencia, notifs: vNotifs, importar: vImportar, logs: vLogs, guia: vGuia, monitor: vMonitor, pagos: vPagos, seguridad: vSeguridad, copias: vCopias, inactivos: vInactivos, uso: vUso, calidad: vCalidad, accesos: vAccesos, compartidas: vCompartidas, atencion: vAtencion, mensajeeq: vMensajeEq, cobrosven: vCobrosVen, seguimiento: vSeguimiento, mensajecli: vMensajeCli, ingresos: vIngresos, gastos: vGastos, socios: vSocios, migplex: vMigPlex, licencias: vLicencias, fechas: vFechas, estado: vEstado, avisotv: vAvisoTv, srvficha: vSrvFicha, cficha: vCFicha, appcli: vAppCli, appinst: vAppInst, cobrocli: vCobroCli, peticiones: vPeticiones, altrans: () => vAlertas('altrans'), alses: () => vAlertas('alses'), alhist: () => vAlertas('alhist') }[S.view];
   $('#main').dataset.v = S.view; // para dar a cada pantalla su toque de color
   document.body.classList.toggle('tech1', techOnly());
   try { $('#main').innerHTML = (S.d.demoMode ? '<div class="demo-ban">🧪 <b>Panel de demostración</b> · los clientes y servidores son de mentira · se deja como nuevo cada noche</div>' : '') + (staff() && !(S.d.settings.maintenance || {}).on && Object.values(S.d.settings.srvMaint || {}).some((m) => m && m.on) ? `<div class="demo-ban mt-ban">🚧 <b>Servidor en mantenimiento:</b> ${esc((S.dAll || S.d).servers.filter((v) => ((S.d.settings.srvMaint || {})[v.id] || {}).on).map((v) => v.name).join(', '))} · los clientes reciben el aviso${isSuper() ? ' · <button type="button" class="lnk" data-view="seguridad" style="color:#fff;text-decoration:underline">quitarlo</button>' : ''}</div>` : '') + ((S.d.settings.maintenance || {}).on && staff() ? `<div class="demo-ban mt-ban">🚧 <b>Modo mantenimiento puesto</b> · los vendedores no pueden entrar${isSuper() ? ' · <button type="button" class="lnk" data-view="seguridad" style="color:#fff;text-decoration:underline">quitarlo</button>' : ''}</div>` : '') + (hasJf() ? kindSwitchHtml() : '') + pageTabs() + fn(); lineIcons($('#main')); lineIcons(document.querySelector('aside')); jfWords($('#main')); jfWords($('#nav')); if (kindTab() !== 'emby') jfWatch(); bzAll($('#main')); }
@@ -3766,6 +3767,7 @@ function render() {
   if (S.view === 'estado') { if (!S.ag.busy && (!S.ag.data || Date.now() - S.ag.at > 20000)) loadAgents(); S.liveTimer = setInterval(() => { if (!dlg.open && (Date.now() - S.ag.at > 55000 || (S.ag.data && S.ag.data.servers.some((x) => x.power || x.plan)))) loadAgents(); if (!dlg.open && !document.hidden && (!S.liveEAt || Date.now() - S.liveEAt > 30000)) { S.liveEAt = Date.now(); loadLive().then(() => { if (S.view === 'estado' && !dlg.open) { const y = window.scrollY; render(); window.scrollTo(0, y); } }); } }, 10000); }
   if (S.view === 'licencias' && !S.lic.busy && (!S.lic.data || Date.now() - S.lic.at > 30000)) loadLic();
   if (S.view === 'plantillas') poWire();
+  if (S.view === 'apibot') apiWire(); else if ($('#main')) $('#main').onchange = null; // v470
   if (S.view === 'ajustes') tiersWire();
   if (S.view === 'gastos' && !S.gx.busy && (!S.gx.data || Date.now() - S.gx.at > 30000)) loadGx();
   if (S.view === 'migplex' && !S.mg.busy && (!S.mg.data || Date.now() - S.mg.at > 30000)) loadMg();
@@ -6261,6 +6263,66 @@ document.addEventListener('change', (e) => { if (e.target.id !== 'refFile' || !e
   toast('Subiendo la imagen…');
   soShrink(e.target.files[0]).then((data) => api('POST', '/api/referral/img', { data })).then(() => { toast('🖼️ Imagen guardada'); S.inv = null; render(); }, (er) => toast(er.message, true)); });
 /* v276: «Mis novedades» del vendedor: en su Telegram (para reenviar) o en su propio canal con su nombre */
+const akAll = (sel, r = document) => [...r.querySelectorAll(sel)];
+/* v470: API para tu bot: claves propias para que un bot (con IA o sin ella) atienda a tus clientes */
+const apiOkUi = () => { const r = me().role, c = (S.d.settings && S.d.settings.api) || {}; if (me().lite) return false; return r === 'super' || (r === 'admin' && canDo('clients') && c.admins !== false) || ((r === 'reseller' || r === 'sub') && c.vendors === true); };
+function apiLoad() {
+  S.ak = { ...(S.ak || {}), busy: true };
+  api('GET', '/api/api-keys').then((r) => { S.ak = { ...r, at: Date.now() }; if (S.view === 'apibot') render(); }, (e) => { S.ak = { error: e.message, at: Date.now() }; if (S.view === 'apibot') render(); });
+}
+function vApiBot() {
+  const sub = 'Para conectar un bot que atienda a tus clientes: mira su cuenta y cuándo caduca, le renueva, revisa si el servidor va bien o si cambió la dirección, le repara la cuenta y te avisa de los fallos.';
+  const a = S.ak;
+  if (!a || (!a.busy && Date.now() - (a.at || 0) > 60000)) { apiLoad(); return head('API para tu bot', sub) + '<div class="panel"><div class="empty loading">Cargando…</div></div>'; }
+  if (a.busy && !a.list) return head('API para tu bot', sub) + '<div class="panel"><div class="empty loading">Cargando…</div></div>';
+  if (a.error) return head('API para tu bot', sub) + `<p class="err">${esc(a.error)}</p>`;
+  const pn = a.permNames || {}, base = a.base || location.origin, docs = '/api/v1/docs';
+  const perms = (p, id) => Object.keys(pn).map((k) => `<label class="gr-sw ak-p"><input type="checkbox" data-ak-perm="${k}"${id ? ` data-id="${esc(id)}"` : ''}${p[k] ? ' checked' : ''}><span class="sw"></span><b>${esc(pn[k])}</b></label>`).join('');
+  const row = (k, other) => `<div class="ak-row" data-id="${esc(k.id)}"><div class="ak-top"><div><b>🔑 ${esc(k.name)}</b>${other ? ` <span class="muted small">de ${esc(k.owner)}</span>` : ''}<br><code class="small">${esc(k.prefix)}…</code> <span class="muted small">· creada ${esc(whenShort(k.createdAt))} · último uso: ${k.lastUsed ? esc(whenShort(k.lastUsed)) : 'nunca'} · ${k.uses || 0} ${k.uses === 1 ? 'petición' : 'peticiones'}${k.all ? ' · 🌐 todos los clientes del panel' : ''}</span></div>
+      <button type="button" class="btn sm danger" data-act="ak-del" data-id="${esc(k.id)}">Borrar</button></div>${other ? '' : `<div class="ak-perms">${perms(k.perms, k.id)}</div>`}</div>`;
+  const mine = (a.list || []).map((k) => row(k)).join('') || '<div class="empty">Aún no tienes ninguna clave.</div>';
+  const cfg = a.cfg ? `<form class="gr-card c6 on" onsubmit="return false"><div class="gr-h"><span class="gr-i">👥</span><div><h3>Quién puede crear claves</h3><p>Tú siempre puedes. Cada uno solo ve y toca sus propios clientes y gasta sus propios créditos.</p></div></div>
+      <div class="gr-b"><label class="gr-sw"><input type="checkbox" data-ak-cfg="admins"${a.cfg.admins ? ' checked' : ''}><span class="sw"></span><b>Administradores y socios (con permiso de clientes)</b></label>
+      <label class="gr-sw"><input type="checkbox" data-ak-cfg="vendors"${a.cfg.vendors ? ' checked' : ''}><span class="sw"></span><b>Resellers y subresellers</b></label>
+      ${(a.others || []).length ? `<h4 style="margin:12px 0 4px">Claves de tu equipo</h4>${a.others.map((k) => row(k, true)).join('')}` : ''}</div></form>` : '';
+  return head('API para tu bot', sub, `<a class="btn" href="${docs}" target="_blank" rel="noopener">📄 Documentación</a>`) + `<div class="ak-wrap">
+    <form class="gr-card c2 on" onsubmit="return false"><div class="gr-h"><span class="gr-i">🤖</span><div><h3>Cómo se usa</h3><p>Tu bot habla con el panel usando una clave. Es como darle tu usuario, pero solo para lo que tú marques.</p></div></div>
+      <div class="gr-b"><ol class="fd-steps"><li><b>Crea una clave</b><span>Abajo. Ponle un nombre (por ejemplo «Bot de WhatsApp») y marca lo que puede hacer.</span></li>
+        <li><b>Pásasela a quien programa el bot</b><span>Sale <b>una sola vez</b>. Pásala por un sitio privado, nunca en un grupo. Si se escapa, bórrala y crea otra.</span></li>
+        <li><b>Que lea la documentación</b><span>Está en <a href="${docs}" target="_blank" rel="noopener">${esc(base)}${docs}</a>: ahí explica todo con ejemplos.</span></li></ol>
+        <p class="muted small">🔒 Solo ve tus clientes${me().role === 'reseller' ? ' (y los de tus subresellers)' : ''}. Renovar y crear gastan tus créditos igual que en el panel. Nunca da contraseñas. Lo que haga sale en Movimientos con «🤖 API».</p></div></form>
+    <form class="gr-card c5 on" id="akNew" onsubmit="return false"><div class="gr-h"><span class="gr-i">➕</span><div><h3>Crear clave</h3><p>Renovar y crear vienen apagados porque gastan créditos: enciéndelos cuando el bot esté listo.</p></div></div>
+      <div class="gr-b">${a.allowed ? `<label class="f">Nombre<input name="name" maxlength="40" placeholder="Bot de WhatsApp"></label>
+        <div class="ak-perms">${perms(a.permDef || {})}</div>${isSuper() ? '<label class="gr-sw"><input type="checkbox" name="all"><span class="sw"></span><b>🌐 Todos los clientes del panel (no solo los tuyos)</b></label>' : ''}
+        <button type="button" class="btn primary" data-act="ak-new">Crear clave</button>` : '<p class="gr-warn">Tu usuario no puede crear claves. Pídeselo al superadministrador.</p>'}</div></form>
+    <form class="gr-card c4 on" onsubmit="return false"><div class="gr-h"><span class="gr-i">🔑</span><div><h3>Tus claves</h3><p>Puedes cambiar lo que puede hacer cada una cuando quieras. Si borras una, el bot deja de funcionar al momento.</p></div></div>
+      <div class="gr-b">${mine}</div></form>${cfg}</div>`;
+}
+function apiWire() {
+  const m = $('#main'); if (!m) return;
+  m.onchange = (e) => {
+    const t = e.target;
+    if (t.dataset.akPerm && t.dataset.id) {
+      const box = t.closest('.ak-row'), perms = {}; akAll('[data-ak-perm]', box).forEach((x) => { perms[x.dataset.akPerm] = x.checked; });
+      api('PUT', '/api/api-keys/' + t.dataset.id, { perms }).then(() => { toast('Guardado'); apiLoad(); }, (x) => { toast(x.message, true); apiLoad(); });
+    }
+    if (t.dataset.akCfg) {
+      const b = {}; akAll('[data-ak-cfg]', m).forEach((x) => { b[x.dataset.akCfg] = x.checked; });
+      api('PUT', '/api/api-cfg', b).then(async () => { await reload(); toast('Guardado'); apiLoad(); }, (x) => toast(x.message, true));
+    }
+  };
+}
+function apiNew() {
+  const f = $('#akNew'); if (!f) return;
+  const perms = {}; akAll('[data-ak-perm]', f).forEach((x) => { perms[x.dataset.akPerm] = x.checked; });
+  const body = { name: f.elements.name.value, perms, all: !!(f.elements.all && f.elements.all.checked) };
+  api('POST', '/api/api-keys', body).then((r) => {
+    S.akKey = r.key; apiLoad();
+    showDlg('🔑 Tu clave nueva', `<p><b>Cópiala ahora:</b> no se vuelve a enseñar. Guárdala en el servidor del bot, nunca en un chat ni en un grupo.</p>
+      <p><code class="ak-key">${esc(r.key)}</code></p><p><button type="button" class="btn primary" data-act="ak-copy">Copiar clave</button></p>
+      <p class="muted small">Si la pierdes o se escapa, bórrala y crea otra.</p>`);
+  }, (x) => toast(x.message, true));
+}
 function vMisNov() {
   const sub = '🧑‍💼 Para ti como vendedor: recibe las pelis y series nuevas de tus servidores para pasárselas a tus clientes.';
   const f = S.mynov;
@@ -6607,7 +6669,7 @@ const QS_KEYS = {
   movimientos: 'historial registro cambios', papelera: 'borrados eliminados baja desactivados', demosvencidas: 'papelera demos terminadas caducadas vencidas', movdemos: 'historial demos',
   servidores: 'servidor emby api key bibliotecas paquetes basico 4k conectar',
   canales: 'canal contenidos telegram novedades peliculas series nuevas publicar',
-  bot: 'bot telegram clientes enlazados avisos novedades', botcfg: 'bot telegram token botfather bienvenida conectar', plantillas: 'mensajes plantillas textos whatsapp', calendario: 'fechas calendario vencimientos',
+  bot: 'bot telegram clientes enlazados avisos novedades', botcfg: 'bot telegram token botfather bienvenida conectar', plantillas: 'mensajes plantillas textos whatsapp', apibot: 'api clave bot inteligencia artificial ia programador whatsapp desarrollador token', calendario: 'fechas calendario vencimientos',
   directo: 'en directo viendo ahora reproduciendo', monitor: 'monitor sesiones reproducciones viendo transcode detener caratulas mensaje pantalla', inactivos: 'inactivos no ven sin conexion ultima conexion',
   uso: 'estadisticas lo mas visto horas punta peliculas series', altrans: 'transcode alertas conversion', alses: 'sesiones excedidas pantallas compartir cuenta limite', alhist: 'historial alertas',
   equipo: 'vendedores resellers subresellers revendedores', equipooff: 'vendedores desactivados bloqueados', equipodel: 'eliminados papelera vendedores borrados restaurar administradores', stats: 'estadisticas ventas vendedores ranking', venajustes: 'ajustes vendedores',
@@ -8877,6 +8939,7 @@ document.addEventListener('submit', async (e) => {
 /* ---------- Novedades: lo que ha ido cambiando en el panel (lo más nuevo arriba) ---------- */
 let MAIN_PANEL = true; /* v404: false en los paneles alquilados */
 const NEWS = [
+  { v: 470, d: '2026-12-19', items: ['🤖 <b>API para tu bot</b> (Bot › API para tu bot): crea una clave para que un bot con lenguaje natural atienda a tus clientes: mira su cuenta y cuándo caduca, si el servidor va bien o si cambió la dirección, sus aparatos, le repara la cuenta, avisa de fallos al equipo y, si lo enciendes, renueva o crea cuentas con tus créditos. Cada clave solo ve tus clientes y la puedes borrar cuando quieras. Documentación para el programador en <b>/api/v1/docs</b>'] },
   { v: 469, d: '2026-12-19', items: ['🔁 <b>Cambio de dirección</b>: en los servidores con dirección <b>w6y.pro</b> (145 y 236) ya funciona solo, aunque la casilla «Ha cambiado la dirección» no estuviera marcada. El bot ayuda a cualquier cliente de esos servidores que diga que no le conecta, que elija «No carga o no abre» en el menú o que mande la foto del error.'] },
   { v: 468, d: '2026-12-19', items: ['🔁 <b>Cambio de dirección</b>: el bot explica lo que pasó de verdad: la dirección nueva se puso hace meses, el cliente seguía con la antigua y ahora, por seguridad, la antigua se ha apagado.'] },
   { v: 467, d: '2026-12-19', items: ['🔁 <b>Cambio de dirección</b>: el bot ahora explica que la dirección se ha cambiado <b>por seguridad</b> y que la antigua es la que tenían desde hace meses.'] },
@@ -11994,6 +12057,9 @@ document.addEventListener('click', (e) => {
   if (a === 'go') { S.view = el.dataset.v; render(); window.scrollTo(0, 0); return; }
   if (a === 'fd-wiz') { dFeedWiz(+el.dataset.id); return; }
   if (a === 'fd-cfg') { dFeedCfg(+el.dataset.id); return; }
+  if (a === 'ak-new') { apiNew(); return; } // v470
+  if (a === 'ak-copy') { copyText(S.akKey || '', null, true).then(() => toast('Clave copiada'), (x) => toast(x.message, true)); return; }
+  if (a === 'ak-del') { const id = el.dataset.id; openDlg({ title: 'Borrar clave', body: '<p>El bot que use esta clave dejará de funcionar al momento. ¿Seguro?</p>', submit: 'Borrar', danger: true, onSubmit: async () => { await api('DELETE', '/api/api-keys/' + id); S.ak = null; return 'Clave borrada'; } }); return; }
   if (a === 'mn-save') { const fm = el.closest('form'), fd = new FormData(fm), k = el.dataset.k;
     const body = k === 'tg' ? { tg: fd.get('tg') === 'on', tgMode: fd.get('tgMode'), tgHour: +fd.get('tgHour') } : { chan: fd.get('chan') || '', header: fd.get('header') || '', footer: fd.get('footer') || '', on: fd.get('on') === 'on' };
     el.disabled = true; api('PUT', '/api/my-feed', body).then(() => { toast('✅ Guardado'); S.mynov = null; render(); }, (e) => { toast(e.message, true); el.disabled = false; }); return; }

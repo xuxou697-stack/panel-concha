@@ -15864,6 +15864,303 @@ function appFile(req, res, pathname) {
   return false;
 }
 
+/* ======================================================================
+   v470: API para bots (/api/v1). Cada usuario (admin, socio o, si se deja, vendedor) crea su clave en Bot › «API para tu bot».
+   - La clave solo se enseña una vez; en el panel se guarda solo su huella (sha256).
+   - Solo ve y toca los clientes de quien creó la clave (un reseller, también los de sus subresellers). Un superadministrador puede marcar «todos».
+   - Lo que hace pasa por las mismas rutas del panel: gasta los mismos créditos, sin admin, sin transcodificación, con las mismas reglas.
+   - Nunca devuelve contraseñas, datos internos de servidores ni nada del dueño (gastos, socios, ajustes).
+   ====================================================================== */
+const API_PERMS = { renew: 'Renovar y cambiar pantallas (gasta créditos)', create: 'Crear cuentas y demos (gasta créditos)', repair: 'Reparar cuentas', report: 'Avisar de fallos al equipo' };
+const API_PERM_DEF = { renew: false, create: false, repair: true, report: true };
+const apiCfg = () => ({ admins: true, vendors: false, ...((db.settings && db.settings.api) || {}) });
+const apiKeys = () => (Array.isArray(db.apiKeys) ? db.apiKeys : (db.apiKeys = []));
+const apiHash = (k) => crypto.createHash('sha256').update(String(k)).digest('hex');
+/** ¿Puede este usuario tener claves? */
+function apiAllowed(u) {
+  if (!u || u.disabled || u.lite) return false;
+  if (u.role === 'super') return true;
+  if (u.role === 'admin') return apiCfg().admins !== false && can(u, 'clients');
+  return apiCfg().vendors === true;
+}
+/** Dueños de las cuentas que ve la clave: null = todas (solo superadministrador con «todos») */
+function apiScope(u, k) {
+  if (u.role === 'super' && k && k.all) return null;
+  const ids = new Set([u.id]);
+  if (u.role === 'reseller') db.users.filter((x) => x.parentId === u.id).forEach((x) => ids.add(x.id));
+  return ids;
+}
+const apiKeyView = (k) => ({ id: k.id, name: k.name, prefix: k.prefix, perms: { ...API_PERM_DEF, ...(k.perms || {}) }, all: !!k.all, createdAt: k.createdAt, lastUsed: k.lastUsed || null, uses: k.uses || 0 });
+function apiReadPerms(b, me) {
+  const p = {};
+  for (const x of Object.keys(API_PERMS)) p[x] = b && b.perms && typeof b.perms === 'object' ? !!b.perms[x] : API_PERM_DEF[x];
+  if (me.role === 'admin' && !can(me, 'clients')) { p.renew = false; p.create = false; }
+  return p;
+}
+route('GET', '/api/api-keys', '*', ({ me }) => {
+  const cfg = apiCfg();
+  return { allowed: apiAllowed(me), list: apiKeys().filter((k) => k.userId === me.id).map(apiKeyView), permNames: API_PERMS, permDef: API_PERM_DEF, base: siteBase(),
+    ...(me.role === 'super' ? { cfg: { admins: cfg.admins !== false, vendors: !!cfg.vendors }, others: apiKeys().filter((k) => k.userId !== me.id).map((k) => ({ ...apiKeyView(k), owner: (db.users.find((u) => u.id === k.userId) || {}).name || '¿?', ownerId: k.userId })) } : {}) };
+});
+route('POST', '/api/api-keys', '*', ({ me, body }) => lock(async () => {
+  if (!apiAllowed(me)) throw new HttpError(403, 'Tu usuario no puede crear claves de la API. Pídeselo al superadministrador.');
+  if (apiKeys().filter((k) => k.userId === me.id).length >= 5) throw new HttpError(400, 'Ya tienes 5 claves. Borra alguna que no uses.');
+  const name = str(body.name, 40) || 'Mi bot';
+  const key = 'pc_' + crypto.randomBytes(24).toString('hex');
+  const k = { id: crypto.randomBytes(5).toString('hex'), userId: me.id, name, hash: apiHash(key), prefix: key.slice(0, 9), perms: apiReadPerms(body, me), all: me.role === 'super' && body.all === true, createdAt: new Date().toISOString(), uses: 0 };
+  apiKeys().push(k);
+  addLog('seguridad', null, `Clave de la API creada: «${name}» (${k.prefix}…)`, me);
+  saveDb();
+  return { ok: true, key, item: apiKeyView(k) }; // la única vez que se ve la clave entera
+}));
+route('PUT', '/api/api-keys/:id', '*', ({ me, params, body }) => lock(async () => {
+  const k = apiKeys().find((x) => x.id === params.id && (x.userId === me.id || me.role === 'super'));
+  if (!k) throw new HttpError(404, 'Esa clave ya no existe.');
+  const owner = db.users.find((u) => u.id === k.userId) || me;
+  if (body.perms) k.perms = apiReadPerms(body, owner);
+  if (typeof body.name === 'string' && str(body.name, 40)) k.name = str(body.name, 40);
+  if (owner.role === 'super' && body.all !== undefined) k.all = body.all === true;
+  saveDb();
+  return { ok: true, item: apiKeyView(k) };
+}));
+route('DELETE', '/api/api-keys/:id', '*', ({ me, params }) => lock(async () => {
+  const k = apiKeys().find((x) => x.id === params.id && (x.userId === me.id || me.role === 'super'));
+  if (!k) throw new HttpError(404, 'Esa clave ya no existe.');
+  db.apiKeys = apiKeys().filter((x) => x !== k);
+  addLog('seguridad', null, `Clave de la API borrada: «${k.name}» (${k.prefix}…)${k.userId !== me.id ? ' de ' + ((db.users.find((u) => u.id === k.userId) || {}).name || '') : ''}`, me);
+  saveDb();
+  return { ok: true };
+}));
+route('PUT', '/api/api-cfg', SUPER, ({ me, body }) => lock(async () => {
+  db.settings.api = { admins: body.admins !== false, vendors: body.vendors === true };
+  addLog('seguridad', null, `API: ${db.settings.api.admins ? 'administradores sí' : 'administradores no'}, ${db.settings.api.vendors ? 'vendedores sí' : 'vendedores no'}`, me);
+  saveDb();
+  return { ok: true };
+}));
+
+/* ---------- La API en sí ---------- */
+const apiRate = new Map(); // clave -> { t, n } (120 por minuto)
+const apiBad = new Map(); // ip -> { t, n } (claves que no valen: 20 cada 10 minutos)
+const apiLoginBad = new Map(); // clave+usuario -> { t, n } (contraseñas que no coinciden: 8 cada 15 minutos)
+function apiCount(map, key, win, max) {
+  const now = Date.now(), e = map.get(key);
+  if (!e || now - e.t > win) { map.set(key, { t: now, n: 1 }); return true; }
+  e.n++; if (map.size > 5000) for (const [kk, v] of map) if (now - v.t > win) map.delete(kk);
+  return e.n <= max;
+}
+const apiOver = (map, key, win, max) => { const e = map.get(key); return !!e && Date.now() - e.t <= win && e.n >= max; };
+const API_STATUS = { active: 'activa', expired: 'caducada', trash: 'papelera', paid: 'activa' };
+function apiSrv(s) {
+  if (!s) return null;
+  const h = health.get(s.id);
+  return { id: s.id, name: s.name, platform: kindOf(s), status: s.off ? 'pausado' : !h ? 'sin_datos' : h.down ? 'caido' : 'ok', downSince: h && h.down ? h.since : null,
+    lastCheck: h ? h.checked : null, address: s.publicUrl || '', addressChanged: hostOn(s), addressChangedSince: s.hostSince || null };
+}
+function apiClient(c, u) {
+  const s = db.servers.find((x) => x.id === c.serverId), t = today();
+  const status = c.status === 'trash' ? 'papelera' : c.off ? 'desactivada' : c.demo ? (Date.now() < Date.parse(c.expiresAt || 0) ? 'demo' : 'demo_terminada') : diffDays(c.expires, t) >= 0 && c.status !== 'expired' ? 'activa' : 'caducada';
+  const o = c.ownerId !== u.id ? db.users.find((x) => x.id === c.ownerId) : null;
+  let payLink = ''; try { payLink = siteBase() && cpEligible(c) ? cpLink(c) : ''; } catch { payLink = ''; }
+  return { id: c.id, name: c.panelName, username: c.embyName, platform: kindOf(s), server: apiSrv(s), status, active: status === 'activa' || status === 'demo',
+    expires: c.expires, expiresAt: c.demo ? c.expiresAt || null : null, daysLeft: c.demo ? null : diffDays(c.expires, t), screens: c.screens || 1, quality: c.quality || null,
+    demo: !!c.demo, paid: c.paid !== false, createdAt: c.createdAt, telegramLinked: !!c.tgChat, profiles: (c.profiles || []).map((p) => p.embyName),
+    contact: { email: c.email || '', telegram: c.telegram || '', whatsapp: c.whatsapp || '' }, payLink, seller: o ? o.name : null };
+}
+function apiFindClient(u, k, id) {
+  const c = db.clients.find((x) => x.id === Number(id)), sc = apiScope(u, k);
+  if (!c || c.buyPend || (sc && !sc.has(c.ownerId)) || jfHidden(u, db.servers.find((x) => x.id === c.serverId))) throw new HttpError(404, 'No existe esa cuenta (o no es tuya).');
+  return c;
+}
+function apiNeed(k, p) { if (!{ ...API_PERM_DEF, ...(k.perms || {}) }[p]) throw new HttpError(403, `Esta clave no tiene permiso para esto (${API_PERMS[p]}). Actívalo en el panel: Bot › API para tu bot.`); }
+/** Llama a la ruta del panel de siempre como si fuera el usuario de la clave (mismas reglas, mismos créditos) */
+async function apiCall(req, u, method, path, body) {
+  const need = u.role === 'admin' ? permFor(method, path) : null;
+  if (need && ![].concat(need).some((p) => can(u, p))) throw new HttpError(403, 'Tu usuario de administrador no tiene este permiso en el panel.');
+  for (const r of routes) {
+    if (r.method !== method) continue; const m = r.re.exec(path); if (!m) continue;
+    const top = db.log[0];
+    const out = await r.handler({ req, res: { setHeader() {}, writeHead() {}, end() {} }, body: body || {}, me: u, params: m.groups || {} });
+    for (const l of db.log) { if (l === top) break; if (l.actorId === u.id && !l.api) { l.api = true; l.text += ' · 🤖 API'; } }
+    return out;
+  }
+  throw new HttpError(404, 'No encontrado.');
+}
+const apiQ = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/^@/, '').trim();
+const apiDigits = (s) => String(s || '').replace(/\D/g, '');
+async function apiV1(req, res, pathname) {
+  if (req.method === 'GET' && (pathname === '/api/v1' || pathname === '/api/v1/' || pathname === '/api/v1/docs')) {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'" });
+    return res.end(apiDocsHtml());
+  }
+  const ip = clientIp(req);
+  if (apiOver(apiBad, ip, 10 * 60000, 20)) return send(res, 429, { ok: false, error: 'Demasiados intentos con claves que no valen. Espera 10 minutos.' });
+  const raw = String(req.headers['x-api-key'] || (/^Bearer\s+(\S+)/i.exec(req.headers.authorization || '') || [])[1] || '').trim();
+  const k = raw && apiKeys().find((x) => x.hash === apiHash(raw));
+  const u = k && db.users.find((x) => x.id === k.userId);
+  if (!k || !u) { if (raw) apiCount(apiBad, ip, 10 * 60000, 20); return send(res, 401, { ok: false, error: raw ? 'Esa clave no vale (puede que la hayan borrado).' : 'Falta la clave: mándala en la cabecera Authorization: Bearer TU_CLAVE' }); }
+  if (!apiAllowed(u)) return send(res, 403, { ok: false, error: 'El usuario de esta clave ya no puede usar la API.' });
+  if (maintOn(u)) return send(res, 503, { ok: false, error: maintMsg(), maint: true });
+  if (!apiCount(apiRate, k.id, 60000, 120)) return send(res, 429, { ok: false, error: 'Demasiadas peticiones: máximo 120 por minuto.' });
+  if (!k.lastUsed || Date.now() - Date.parse(k.lastUsed) > 60000) { k.lastUsed = new Date().toISOString(); k.lastIp = ip; }
+  k.uses = (k.uses || 0) + 1;
+  const url = new URL(req.url, 'http://localhost'), qp = url.searchParams, M = req.method, P = pathname.replace(/\/+$/, '');
+  let body = {};
+  if (M === 'POST') {
+    if (!/^application\/json/i.test(req.headers['content-type'] || '')) throw new HttpError(415, 'Manda los datos en JSON (Content-Type: application/json).');
+    body = await readBody(req, 1e5);
+  }
+  const sc = apiScope(u, k), mine = (c) => !c.buyPend && (!sc || sc.has(c.ownerId)) && !jfHidden(u, db.servers.find((x) => x.id === c.serverId));
+  const ok = (o) => send(res, 200, { ok: true, ...o });
+  let m;
+  // Quién soy y lo que puedo ofrecer
+  if (M === 'GET' && P === '/api/v1/me') {
+    const pays = paysCredits(u), months = offerLim(u) ? OFFER_M() : MONTHS.slice(), screens = pays ? SCREENS.slice() : [1, 2, 3, 4];
+    const prices = {}; if (pays) for (const kd of new Set(serversFor(u).map(kindOf))) { prices[kd] = {}; for (const mm of months) { prices[kd][mm] = {}; for (const ss of screens) { try { prices[kd][mm][ss] = price(mm, ss, kd); } catch { /* sin precio */ } } } }
+    return ok({ name: u.name, role: u.role, credits: pays ? u.credits : null, paysCredits: pays, key: apiKeyView(k), months, screens, qualities: QUALITIES, demoHours: db.settings.demoHours || [], prices, clients: db.clients.filter(mine).length });
+  }
+  if (M === 'GET' && P === '/api/v1/servers') return ok({ servers: serversFor(u).map(apiSrv) });
+  if (M === 'GET' && (m = /^\/api\/v1\/servers\/(\d+)$/.exec(P))) { const s = serversFor(u).find((x) => x.id === Number(m[1])); if (!s) throw new HttpError(404, 'No existe ese servidor.'); return ok({ server: apiSrv(s) }); }
+  // Buscar clientes
+  if (M === 'GET' && P === '/api/v1/clients') {
+    const q = apiQ(qp.get('q')), d = apiDigits(qp.get('q')), st = qp.get('status') || '', lim = Math.max(1, Math.min(100, Number(qp.get('limit')) || 20)), tg = String(qp.get('telegram') || '').trim();
+    let list = db.clients.filter(mine);
+    if (q) list = list.filter((c) => [c.embyName, c.panelName, c.email, c.telegram, ...(c.profiles || []).map((p) => p.embyName)].some((v) => apiQ(v).includes(q)) || (d.length >= 6 && apiDigits(c.whatsapp).endsWith(d.slice(-9))));
+    if (tg) list = list.filter((c) => String(c.tgChat || '') === tg);
+    let out = list.map((c) => apiClient(c, u));
+    if (st) out = out.filter((c) => c.status === st);
+    return ok({ total: out.length, clients: out.slice(0, lim) });
+  }
+  // Comprobar quién es el cliente con su usuario y contraseña (lo que el bot le pide)
+  if (M === 'POST' && P === '/api/v1/clients/login') {
+    const user = apiQ(body.username), pass = typeof body.password === 'string' ? body.password : '';
+    if (!user || !pass) throw new HttpError(400, 'Manda username y password del cliente.');
+    const lk = k.id + ':' + user;
+    if (apiOver(apiLoginBad, lk, 15 * 60000, 8)) throw new HttpError(429, 'Demasiados intentos para ese usuario. Espera 15 minutos.');
+    const eq = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
+    const found = db.clients.filter(mine).filter((c) => [c.embyName, ...(c.profiles || []).map((p) => p.embyName)].some((v) => apiQ(v) === user) && c.password && eq(c.password, pass));
+    if (!found.length) { apiCount(apiLoginBad, lk, 15 * 60000, 8); throw new HttpError(404, 'No hay ninguna cuenta tuya con ese usuario y esa contraseña.'); }
+    apiLoginBad.delete(lk);
+    return ok({ clients: found.map((c) => apiClient(c, u)) });
+  }
+  if ((m = /^\/api\/v1\/clients\/(\d+)(?:\/([a-z-]+))?$/.exec(P))) {
+    const c = apiFindClient(u, k, m[1]), what = m[2] || '', path = `/api/clients/${c.id}`;
+    if (M === 'GET' && !what) return ok({ client: apiClient(c, u) });
+    if (M === 'GET' && what === 'devices') {
+      const r = await apiCall(req, u, 'GET', path + '/connections');
+      return ok({ devices: (r.rows || []).slice(0, 30).map((x) => ({ from: x.from, to: x.to, device: x.dev, app: x.app, playing: x.playing })), screens: c.screens || 1 });
+    }
+    if (M === 'GET' && what === 'history') return ok({ history: db.log.filter((l) => l.clientId === c.id && ['alta', 'demo', 'renovacion', 'edicion', 'transferida', 'aviso', 'caducada'].includes(l.type)).slice(0, 30).map((l) => ({ at: l.ts, type: l.type, text: l.text })) });
+    if (M === 'POST' && what === 'renew') {
+      apiNeed(k, 'renew');
+      const plan = readPlan(body, c, u), cost = costFor(u, plan.months, plan.screens, kindOfClient(c)), t = today();
+      const g = c.nightGrace, base = g && g.until === c.expires && !c.demo ? (diffDays(g.prev, t) >= 0 ? g.prev : t) : !c.demo && diffDays(c.expires, t) >= 0 ? c.expires : t;
+      if (body.preview) return ok({ preview: true, cost, credits: paysCredits(u) ? u.credits : null, enough: !paysCredits(u) || cost <= u.credits || !!u.allowNegative, newExpires: addMonths(base, plan.months), months: plan.months, screens: plan.screens });
+      if (body.expect !== undefined && Number(body.expect) !== cost) throw new HttpError(409, `El precio ha cambiado: ahora son ${cost} créditos.`);
+      const r = await apiCall(req, u, 'POST', path + '/renew', { months: plan.months, screens: plan.screens, quality: plan.quality, paid: body.paid !== false });
+      return ok({ cost, expires: r.expires, credits: paysCredits(u) ? u.credits : null, client: apiClient(c, u) });
+    }
+    if (M === 'POST' && what === 'screens') {
+      apiNeed(k, 'renew');
+      const r = await apiCall(req, u, 'POST', path + '/screens', { screens: body.screens, preview: !!body.preview, ...(body.expect !== undefined ? { expect: body.expect } : {}) });
+      return ok({ ...(body.preview ? { preview: true } : {}), cost: r.cost || 0, credits: paysCredits(u) ? u.credits : null, ...(body.preview ? {} : { client: apiClient(c, u) }) });
+    }
+    if (M === 'POST' && what === 'repair') { apiNeed(k, 'repair'); const r = await apiCall(req, u, 'POST', path + '/repair'); return ok({ result: r, client: apiClient(c, u) }); }
+    if (M === 'POST' && what === 'report') {
+      apiNeed(k, 'report');
+      const t = str(body.text, 400).replace(/\s+/g, ' ');
+      if (t.length < 3) throw new HttpError(400, 'Escribe en text lo que le pasa al cliente.');
+      const kind = FAULT_WHAT[body.kind] ? body.kind : 'otro', s = db.servers.find((x) => x.id === c.serverId);
+      const f = { id: crypto.randomBytes(5).toString('hex'), clientId: c.id, name: c.panelName, emby: c.embyName, ownerId: c.ownerId, server: s ? s.name : '', k: kind, dev: '', text: t, photos: [], chat: null, at: new Date().toISOString(), status: 'pending', api: true };
+      await lock(async () => { db.faults.unshift(f); db.faults = db.faults.slice(0, 500); addLog('aviso', c, `Avisa de un fallo por la API (${(FAULT_WHAT[kind] || '').slice(3)}): «${t}» · 🤖 API`, null); saveDb(); });
+      faultNotify(f);
+      return ok({ report: { id: f.id, ref: refNo(f.id), status: 'pendiente' } });
+    }
+    throw new HttpError(404, 'No encontrado. Mira la documentación en /api/v1/docs');
+  }
+  if (M === 'GET' && (m = /^\/api\/v1\/reports\/([a-f0-9]{10})$/.exec(P))) {
+    const f = db.faults.find((x) => x.id === m[1] && (!sc || sc.has(x.ownerId)));
+    if (!f) throw new HttpError(404, 'No existe ese aviso.');
+    return ok({ report: { id: f.id, ref: refNo(f.id), clientId: f.clientId, text: f.text, status: f.status === 'done' ? 'arreglado' : 'pendiente', at: f.at, doneAt: f.doneAt || null } });
+  }
+  // Altas y demos
+  if (M === 'POST' && (P === '/api/v1/clients' || P === '/api/v1/demos')) {
+    apiNeed(k, 'create');
+    const demo = P === '/api/v1/demos';
+    const b = { serverId: Number(body.serverId), embyName: body.username, password: body.password, panelName: body.name, note: str(body.note, 300), email: body.email, telegram: body.telegram, whatsapp: body.whatsapp,
+      quality: body.quality, ...(demo ? { hours: body.hours } : { months: body.months, screens: body.screens, paid: body.paid !== false }), ...(body.plexNew ? { plexNew: true } : {}) };
+    for (const x of ['email', 'telegram', 'whatsapp']) if (b[x] === undefined) delete b[x];
+    if (!db.servers.some((s) => s.id === b.serverId) || !serversFor(u).some((s) => s.id === b.serverId)) throw new HttpError(404, 'No existe ese servidor.');
+    if (!demo && body.preview) { const plan = readPlan(b, null, u), cost = costFor(u, plan.months, plan.screens, kindOf(serverById(b.serverId))); return ok({ preview: true, cost, credits: paysCredits(u) ? u.credits : null, enough: !paysCredits(u) || cost <= u.credits || !!u.allowNegative }); }
+    const r = await apiCall(req, u, 'POST', demo ? '/api/demos' : '/api/clients', b);
+    const c = db.clients.find((x) => x.id === r.id);
+    return ok({ client: c ? apiClient(c, u) : { id: r.id }, credits: paysCredits(u) ? u.credits : null });
+  }
+  throw new HttpError(404, 'No encontrado. Mira la documentación en /api/v1/docs');
+}
+function apiDocsHtml() {
+  const brand = hEsc((db.settings.brand || {}).name || 'Panel');
+  const base = hEsc(siteBase() || 'https://TU-PANEL');
+  const ep = (m, p, d, ex) => `<div class="ep"><div><span class="m ${m.toLowerCase()}">${m}</span> <code>${p}</code></div><p>${d}</p>${ex ? `<pre>${ex}</pre>` : ''}</div>`;
+  return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>API para bots · ${brand}</title>
+<style>body{font:15px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;background:#f6f7fb;color:#1c2030}main{max-width:860px;margin:0 auto;padding:28px 18px 60px}h1{font-size:26px;margin:0 0 4px}h2{margin:34px 0 8px;font-size:19px}p{margin:6px 0}code{background:#eceef5;padding:1px 5px;border-radius:5px;font-size:13.5px}pre{background:#151827;color:#e6e8f2;padding:12px 14px;border-radius:10px;overflow:auto;font-size:13px;line-height:1.45}.ep{background:#fff;border:1px solid #e3e6ef;border-radius:12px;padding:12px 14px;margin:10px 0}.m{display:inline-block;font:700 12px/1 ui-monospace,monospace;padding:4px 7px;border-radius:6px;color:#fff}.get{background:#2f7d4f}.post{background:#3558c8}.note{background:#fff7e0;border:1px solid #f1dea0;border-radius:10px;padding:10px 14px}table{border-collapse:collapse;width:100%;background:#fff;border-radius:10px;overflow:hidden}td,th{border-bottom:1px solid #eceef5;padding:7px 10px;text-align:left;vertical-align:top;font-size:14px}th{background:#f0f2f8}.muted{color:#69708a}</style></head><body><main>
+<h1>🤖 API para bots</h1><p class="muted">${brand} · versión 1 · para quien programa el bot que atiende a los clientes</p>
+<div class="note"><b>Para qué sirve:</b> que tu bot (Telegram, WhatsApp, web, con IA o sin ella) pueda mirar la cuenta de un cliente, decirle cuándo caduca, si el servidor funciona, si cambió la dirección, renovarle, repararle la cuenta o avisar de un fallo al equipo. Solo ve <b>tus</b> clientes y gasta <b>tus</b> créditos, igual que si lo hicieras tú en el panel.</div>
+<h2>1. La clave</h2>
+<p>Créala en el panel: <b>Bot › API para tu bot › Crear clave</b>. Solo se enseña una vez: guárdala en el servidor del bot (nunca en el chat, ni en el código que se ve en el móvil o la web). Si se escapa, bórrala y crea otra.</p>
+<p>Mándala en cada petición, en la cabecera:</p><pre>Authorization: Bearer pc_xxxxxxxxxxxxxxxx</pre>
+<p>Todas las direcciones empiezan por <code>${base}/api/v1</code>. Las respuestas son JSON con <code>ok: true</code>, o <code>ok: false</code> y <code>error</code> con un texto en español que puedes enseñar tal cual. Máximo 120 peticiones por minuto.</p>
+<p>Permisos de cada clave (se cambian en el panel cuando quieras): <b>ver</b> (siempre), <b>reparar</b> y <b>avisar de fallos</b> (encendidos al crearla), <b>renovar</b> y <b>crear cuentas y demos</b> (apagados al crearla porque gastan créditos).</p>
+<h2>2. Identificar al cliente</h2>
+${ep('POST', '/api/v1/clients/login', 'Lo más seguro: el bot pide al cliente su usuario y contraseña y comprueba que es una cuenta tuya. Devuelve la cuenta (o varias si tiene el mismo usuario en varios servidores). Después de 8 fallos con el mismo usuario hay que esperar 15 minutos.', `curl -X POST ${base}/api/v1/clients/login \\\n  -H "Authorization: Bearer $CLAVE" -H "Content-Type: application/json" \\\n  -d '{"username":"juan","password":"su-contraseña"}'`)}
+${ep('GET', '/api/v1/clients?q=juan', 'Buscar por usuario, nombre, email, @telegram o número de WhatsApp (últimas cifras). Opcional: <code>status</code> (activa, caducada, demo, desactivada, papelera) y <code>limit</code> (hasta 100). Úsalo para ti o para el equipo; para un cliente desconocido mejor el login de arriba.')}
+${ep('GET', '/api/v1/clients/{id}', 'La ficha de una cuenta.', `{
+  "ok": true,
+  "client": {
+    "id": 123, "name": "Juan Pérez", "username": "juan", "platform": "emby",
+    "status": "activa", "active": true, "expires": "2027-03-01", "daysLeft": 72,
+    "screens": 2, "quality": "basico", "demo": false, "paid": true,
+    "server": { "id": 4, "name": "Server-236", "status": "ok", "address": "https://236.ejemplo.com",
+                "addressChanged": true, "addressChangedSince": "2026-12-18" },
+    "payLink": "${base}/pagar/123-…", "telegramLinked": true,
+    "contact": { "email": "", "telegram": "@juan", "whatsapp": "" }, "seller": null
+  }
+}`)}
+<table><tr><th>Campo</th><th>Qué significa</th></tr>
+<tr><td><code>status</code></td><td>activa · caducada · demo · demo_terminada · desactivada (pausada a mano) · papelera</td></tr>
+<tr><td><code>daysLeft</code></td><td>Días que le quedan (negativo = caducada hace esos días)</td></tr>
+<tr><td><code>server.status</code></td><td>ok · caido (el panel lo vigila cada pocos minutos) · pausado · sin_datos</td></tr>
+<tr><td><code>server.address</code></td><td>La dirección que tiene que poner el cliente en su app</td></tr>
+<tr><td><code>server.addressChanged</code></td><td><code>true</code> si la dirección cambió: si el cliente dice «no carga / no se puede alcanzar el servidor», dile que ponga la dirección nueva. No pierde nada: mismo usuario, misma contraseña y su contenido.</td></tr>
+<tr><td><code>payLink</code></td><td>Enlace para que el cliente pague y se renueve solo (vacío si el cobro online no está activo)</td></tr>
+<tr><td><code>seller</code></td><td>Nombre del vendedor si la cuenta es de uno de tus subresellers</td></tr></table>
+<h2>3. Fallos</h2>
+${ep('GET', '/api/v1/servers', 'Tus servidores con su estado (ok / caido), la dirección para los clientes y si ha cambiado.')}
+${ep('GET', '/api/v1/clients/{id}/devices', 'Los últimos aparatos y apps con los que ha entrado, y si está viendo algo ahora (<code>playing</code>). Sirve para «me dice que hay demasiadas pantallas».')}
+${ep('POST', '/api/v1/clients/{id}/repair', 'Repara la cuenta: vuelve a ponerle sus bibliotecas, sus pantallas y la deja sin transcodificación, igual que el botón Reparar del panel. Permiso: reparar.')}
+${ep('POST', '/api/v1/clients/{id}/report', 'Avisa al equipo de un fallo. Llega al Telegram del dueño de la cuenta y sale en el panel (Peticiones y fallos). <code>kind</code>: uno (falla una peli o capítulo), sigue (sigue sin ir bien), otro. Permiso: avisar de fallos.', `-d '{"kind":"uno","text":"La película Dune se corta a los 10 minutos"}'\n→ { "ok": true, "report": { "id": "a1b2c3d4e5", "ref": "#A1B2C", "status": "pendiente" } }`)}
+${ep('GET', '/api/v1/reports/{id}', 'Cómo va el aviso: pendiente o arreglado. Cuando el equipo lo marca arreglado, al cliente con Telegram enlazado ya le avisa el bot del panel.')}
+${ep('GET', '/api/v1/clients/{id}/history', 'Últimos movimientos de la cuenta (altas, renovaciones, cambios, avisos).')}
+<h2>4. Renovar</h2>
+<p>Primero pregunta el precio con <code>preview</code> y, si el cliente está de acuerdo y ya ha pagado, renueva. Gasta tus créditos como en el panel. Permiso: renovar.</p>
+${ep('GET', '/api/v1/me', 'Tus créditos, las duraciones y pantallas que puedes ofrecer, la tabla de precios en créditos y las horas de demo.')}
+${ep('POST', '/api/v1/clients/{id}/renew', '<code>months</code> (1, 3, 6 o 12, según lo que te deje el panel), <code>screens</code> (opcional, si no se queda igual), <code>quality</code> (opcional: basico o k4). Con <code>"preview": true</code> no hace nada: solo dice cuánto cuesta y hasta cuándo quedaría. Con <code>"expect": créditos</code> se para si el precio ha cambiado.', `-d '{"months":3,"preview":true}'\n→ { "ok": true, "preview": true, "cost": 3, "credits": 40, "enough": true, "newExpires": "2027-06-01" }\n\n-d '{"months":3,"expect":3}'\n→ { "ok": true, "cost": 3, "expires": "2027-06-01", "credits": 37, "client": { … } }`)}
+${ep('POST', '/api/v1/clients/{id}/screens', 'Cambiar pantallas: <code>screens</code> (1, 2 o 4; 3 si no pagas créditos). Subir cuesta la diferencia por el tiempo que le queda; bajar no devuelve nada. Admite <code>preview</code> y <code>expect</code>. Permiso: renovar.')}
+<h2>5. Cuentas nuevas y demos</h2>
+<p>Permiso: crear cuentas y demos. Las cuentas se crean siempre sin permisos de administrador y sin transcodificación, con sus bibliotecas, igual que en el panel.</p>
+${ep('POST', '/api/v1/demos', '<code>serverId</code>, <code>username</code>, <code>password</code>, <code>hours</code> (las de /me), <code>quality</code> (basico o k4). Opcional: <code>name</code>, <code>email</code>, <code>telegram</code>, <code>whatsapp</code>. Si esa persona ya tuvo demo, contesta error 409.')}
+${ep('POST', '/api/v1/clients', '<code>serverId</code>, <code>username</code>, <code>password</code>, <code>months</code>, <code>screens</code>, <code>quality</code>. Opcional: <code>name</code>, contacto, <code>"preview": true</code> para ver el precio.')}
+<h2>6. Errores</h2>
+<table><tr><th>Código</th><th>Qué pasa</th></tr><tr><td>400</td><td>Falta algo o no es válido (el texto lo dice)</td></tr><tr><td>401</td><td>Falta la clave o ya no vale</td></tr><tr><td>403</td><td>La clave no tiene ese permiso</td></tr><tr><td>404</td><td>Esa cuenta no existe o no es tuya</td></tr><tr><td>409</td><td>El precio ha cambiado, el usuario ya existe o ya tuvo demo</td></tr><tr><td>429</td><td>Demasiadas peticiones o intentos: espera un poco</td></tr><tr><td>503</td><td>El panel está en mantenimiento o actualizándose: reintenta en un rato</td></tr></table>
+<h2>7. Consejos para el bot</h2>
+<ul><li>Nunca enseñes la clave al cliente ni la pongas en una web o app que él pueda abrir: el bot tiene que llamar a la API desde su servidor.</li>
+<li>No renueves sin que el cliente haya pagado. Si no hay pago, dale el <code>payLink</code>: al pagar se renueva solo.</li>
+<li>Antes de renovar, enséñale el precio y la fecha nueva (<code>preview</code>) y pide que lo confirme.</li>
+<li>Si el servidor está <code>caido</code>, dile que el equipo ya lo sabe y que vuelve pronto; no hace falta avisar con <code>report</code>.</li>
+<li>Si no sabes resolverlo, usa <code>report</code>: el equipo lo ve al momento.</li>
+<li>La API nunca devuelve contraseñas. Si el cliente la olvidó, que la pida al equipo.</li></ul>
+</main></body></html>`;
+}
+
 const server = http.createServer(async (req, res) => {
   const pathname = new URL(req.url, 'http://localhost').pathname;
   const t0 = Date.now(); res.on('finish', () => { const ms = Date.now() - t0; if (ms > 3000 && pathname.startsWith('/api/')) console.warn(`Petición lenta: ${req.method} ${pathname} tardó ${ms} ms`); });
@@ -15899,6 +16196,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && (pathname === '/api/pay/stripe/webhook' || /^\/api\/pay\/stripe\/webhook\/[up]\d+$/.test(pathname) || pathname === '/api/pay/nowpayments/ipn')) return await payWebhook(req, res, pathname);
     // Panel alquilado en pausa: solo se responde lo justo para mostrar el aviso
     if (LIC_CLIENT && licLocked() && !['/api/state', '/api/license/recheck', '/api/logout', '/api/agent/report'].includes(pathname)) return send(res, 423, { error: 'El panel está en pausa: la suscripción ha caducado.', licLocked: true });
+    if (pathname === '/api/v1' || pathname.startsWith('/api/v1/')) { try { return await apiV1(req, res, pathname); } catch (e) { const st = e instanceof HttpError ? e.status : (e.embyStatus !== undefined ? 502 : 500); if (st === 500) console.error(e); return res.headersSent ? undefined : send(res, st, { ok: false, error: e.message || 'Error interno.' }); } } // v470: API para bots (con su clave)
     for (const r of routes) {
       if (r.method !== req.method) continue;
       const m = r.re.exec(pathname);
