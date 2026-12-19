@@ -2966,7 +2966,7 @@ function publicData(me) {
       clientPay: isStaff(me) ? db.settings.clientPay : { vendors: !!(db.settings.clientPay || {}).vendors } },
     ptCard: isStaff(me) && db.users.some((u) => u.partner) ? (() => { try { return ptCardData(); } catch (e) { console.error('ptCard', e.message); return null; } })() : null, /* v399 */
     servers: serversFor(me).map((s) => (seeServers
-      ? { id: s.id, kind: kindOf(s), name: s.name, usable: !s.off, off: !!s.off, xuiExp: !!s.xuiExp, jfOpen: !!s.jfOpen, hostNew: !!s.hostNew, hostSince: s.hostSince || '', publicUrl: s.publicUrl || '', url: s.url, packages: s.packages || {}, keyLost: !!s.keyLost, ready: { basico: packageReady(s, 'basico'), k4: packageReady(s, 'k4') }, maxClients: srvMax(s), used: srvLoad(s), full: srvMax(s) > 0 && srvLoad(s) >= srvMax(s) }
+      ? { id: s.id, kind: kindOf(s), name: s.name, usable: !s.off, off: !!s.off, xuiExp: !!s.xuiExp, jfOpen: !!s.jfOpen, hostNew: hostOn(s), hostSince: s.hostSince || '', publicUrl: s.publicUrl || '', url: s.url, packages: s.packages || {}, keyLost: !!s.keyLost, ready: { basico: packageReady(s, 'basico'), k4: packageReady(s, 'k4') }, maxClients: srvMax(s), used: srvLoad(s), full: srvMax(s) > 0 && srvLoad(s) >= srvMax(s) }
       : { id: s.id, kind: kindOf(s), name: s.name, usable: serverAllowed(me, s) && !s.off, publicUrl: s.publicUrl || '', ready: { basico: packageReady(s, 'basico'), k4: packageReady(s, 'k4') }, full: srvMax(s) > 0 && srvLoad(s) >= srvMax(s) })),
     users, stats: seeClients ? stats : { today: Object.fromEntries(Object.keys(stats.today).map((k) => [k, [0, 0]])), month: Object.fromEntries(Object.keys(stats.month).map((k) => [k, [0, 0]])), days: stats.days.map((x) => ({ d: x.d, alta: 0, renovacion: 0 })) },
     clients: db.clients.filter((c) => seeClients && !c.buyPend && (!vis || vis.has(c.ownerId)) && !jfHidden(me, db.servers.find((x) => x.id === c.serverId))).map((c) => ({ ...c, tgChat: undefined, payKey: undefined, payLink: (isStaff(me) || c.ownerId === me.id) && siteBase() && cpEligible(c) ? cpLink(c) : '', tgLinked: !!c.tgChat, tgCode: tgCode(c), ...(pxPendingOf(c) ? { plexPending: true } : {}) })),
@@ -6448,8 +6448,10 @@ function bestAcc(list) {
 }
 /* v459: el servidor ha cambiado de dirección (host). A quien diga que no le va o no le entra: se lo explicamos (no pierde nada)
    y le damos sus datos con la dirección nueva. Se enciende en Servidores › Editar › «Ha cambiado la dirección». */
-const hostNewSrv = (c) => { const s = c && c.status !== 'trash' && db.servers.find((x) => x.id === c.serverId); return s && s.hostNew && s.publicUrl && !s.off && kindOf(s) !== 'plex' ? s : null; };
-const hostNewAny = () => db.servers.some((s) => s.hostNew && s.publicUrl && !s.off && kindOf(s) !== 'plex');
+/* v469: los servidores con dirección *.w6y.pro (145 y 236) lo tienen encendido solo, sin tocar nada; la casilla solo sirve para apagarlo o encenderlo en otros */
+const hostOn = (s) => !!s && (s.hostSet !== undefined ? !!s.hostSet : (!!s.hostNew || /(^|[/.])w6y\.pro\b/i.test(String(s.publicUrl || ''))));
+const hostNewSrv = (c) => { const s = c && c.status !== 'trash' && db.servers.find((x) => x.id === c.serverId); return s && hostOn(s) && s.publicUrl && !s.off && kindOf(s) !== 'plex' ? s : null; };
+const hostNewAny = () => db.servers.some((s) => hostOn(s) && s.publicUrl && !s.off && kindOf(s) !== 'plex');
 /* v462: frases reales de clientes con la dirección antigua (aunque el bot estuviera esperando otra cosa) */
 const HOST_RE = /\b(no se puede (acceder|alcanzar|conectar)|no se pudo (acceder|conectar)|no (puedo|consigo|me deja) (acceder|conectar|entrar)|sin poder (acceder|entrar|conectar)|error al conectar(se)?|(error de|sin) conexion|(ya )?no (este|esta) disponible|alcanzar el servidor|(se (me |le )?queda|esta|se ha quedado) (bloquead[oa]|colgad[oa]|pillad[oa])|bloquead[oa]|host|puerto|w6y|no (me )?(sale|encuentra|carga) el servidor|servidor no (disponible|responde|encontrado))\b/;
 const hostTxt = (t) => { const n = tkNorm(t); return !!n && n.length < 400 && (HOST_RE.test(n) || /\b(podemos conectarnos|conectarnos al servidor|server-?\s?\d{2,4})\b/.test(n) || /\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/.test(String(t)) || tkIntent(n).k === 'fix'); }; // v466: + «No podemos conectarnos al servidor», «Server-236» y la IP vieja
@@ -7357,7 +7359,7 @@ route('POST', '/api/servers', SUPER, ({ me, body }) => lock(async () => {
 route('PUT', '/api/servers/:id', SUPER, ({ params, body }) => lock(async () => {
   const s = serverById(params.id);
   const jfWas = !!s.jfOpen;
-  const next = { ...s, ...(s.kind === 'iptv' && body.xuiExp !== undefined ? { xuiExp: !!body.xuiExp } : {}), ...(s.kind === 'jellyfin' && body.jfOpen !== undefined ? { jfOpen: !!body.jfOpen } : {}), ...(body.hostNew !== undefined ? { hostNew: !!body.hostNew, hostSince: body.hostNew ? (s.hostNew ? s.hostSince || today() : today()) : undefined } : {}), name: str(body.name, 60) || s.name, url: cleanUrl(body.url), publicUrl: body.publicUrl === undefined ? (s.publicUrl || '') : str(body.publicUrl, 200), apiKey: str(body.apiKey, 200) || s.apiKey, maxClients: readMaxClients(body.maxClients, s.maxClients) };
+  const next = { ...s, ...(s.kind === 'iptv' && body.xuiExp !== undefined ? { xuiExp: !!body.xuiExp } : {}), ...(s.kind === 'jellyfin' && body.jfOpen !== undefined ? { jfOpen: !!body.jfOpen } : {}), ...(body.hostNew !== undefined ? { hostSet: !!body.hostNew, hostNew: !!body.hostNew, hostSince: body.hostNew ? (s.hostNew ? s.hostSince || today() : today()) : undefined } : {}), name: str(body.name, 60) || s.name, url: cleanUrl(body.url), publicUrl: body.publicUrl === undefined ? (s.publicUrl || '') : str(body.publicUrl, 200), apiKey: str(body.apiKey, 200) || s.apiKey, maxClients: readMaxClients(body.maxClients, s.maxClients) };
   const info = await emby(next, 'GET', '/System/Info');
   const newId_ = info && info.Id ? String(info.Id).slice(0, 64) : '';
   // Si la nueva direccion es OTRO servidor Emby, se avisa: las cuentas del panel no existirian alli
