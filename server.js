@@ -51,7 +51,9 @@ const MONTHS = [1, 3, 6, 12];
 /* v449: lo máximo que se ofrece al contratar o renovar (6 meses por defecto en el panel principal) y el plan recomendado (3 meses).
    Se cambia en Ajustes › Ventas. Las cuentas que ya tienen 1 año se respetan: solo cambia lo que se ofrece de aquí en adelante. */
 const salesCfg = () => (db && db.settings && db.settings.sales) || {};
-const OFFER_M = (c) => { const a = salesCfg().months; let ok = Array.isArray(a) ? MONTHS.filter((m) => a.map(Number).includes(m)) : []; if (!ok.length) ok = LIC_CLIENT ? MONTHS.slice() : [1, 3, 6]; return c && c.allow12 && !ok.includes(12) ? [...ok, 12] : ok; }; // c.allow12: a ese cliente sí se le ofrece 1 año
+/* v464: el tope de duraciones es solo para el dueño y los socios (super y admin). Los resellers y subresellers, y sus clientes, pueden todo (1, 3, 6 y 12) */
+const offerLim = (u) => !u || u.role === 'super' || u.role === 'admin';
+const OFFER_M = (c) => { if (c && c.ownerId) { const o = db.users.find((u) => u.id === c.ownerId); if (o && !offerLim(o)) return MONTHS.slice(); } const a = salesCfg().months; let ok = Array.isArray(a) ? MONTHS.filter((m) => a.map(Number).includes(m)) : []; if (!ok.length) ok = LIC_CLIENT ? MONTHS.slice() : [1, 3, 6]; return c && c.allow12 && !ok.includes(12) ? [...ok, 12] : ok; }; // c.allow12: a ese cliente sí se le ofrece 1 año
 const maxM = () => Math.max(...OFFER_M());
 const recM = () => { const s0 = salesCfg(); if (s0.recMonths === 0) return 0; const v = Number(s0.recMonths); return OFFER_M().includes(v) ? v : (LIC_CLIENT ? 0 : OFFER_M().includes(3) ? 3 : 0); };
 const mTxt = (m) => (m === 12 ? '1 año' : m === 1 ? '1 mes' : m + ' meses');
@@ -2708,7 +2710,8 @@ function readPlan(body, current, me) {
   const screens = body.screens === undefined && current ? (current.screens || 1) : Number(body.screens);
   let quality = body.quality === undefined && current ? current.quality : body.quality;
   if (quality === '' || quality === 'custom') quality = null;
-  if (!OFFER_M(current).includes(months)) throw new HttpError(400, `Elige una duración de ${mListTxt(OFFER_M(current))} meses.`); // v449: con el tope de meses
+  const okM = me && !offerLim(me) ? MONTHS : OFFER_M(current); // v464: los resellers renuevan lo que quieran
+  if (!okM.includes(months)) throw new HttpError(400, `Elige una duración de ${mListTxt(okM)} meses.`); // v449: con el tope de meses
   if (!scrOk3(me, screens, current && current.screens)) throw new HttpError(400, SCR_ERR(me));
   if (quality !== null && !QUALITIES[quality]) throw new HttpError(400, 'Elige el contenido: Básico o 4K.');
   if (quality === null && !(current && current.quality === null)) throw new HttpError(400, 'Elige el contenido: Básico o 4K.');
@@ -2931,7 +2934,7 @@ function publicData(me) {
   const seeClients = !adm || P.clients || P.support, seeServers = me.role === 'super' || (adm && P.viewServers);
   return {
     today: today(), now: new Date().toISOString(), mainPanel: !LIC_CLIENT, /* v404 */
-    sales: { maxMonths: maxM(), recMonths: recM(), offer: OFFER_M(), ...(me.role === 'super' && db.settings.pricesBeforeRaise ? { lastRaise: { at: db.settings.pricesBeforeRaise.at, pct: db.settings.pricesBeforeRaise.pct } } : {}), ...(me.role === 'super' && db.settings.creditsBeforeRaise ? { lastCredRaise: { at: db.settings.creditsBeforeRaise.at, pct: db.settings.creditsBeforeRaise.pct } } : {}) }, /* v449 */
+    sales: offerLim(me) ? { maxMonths: maxM(), recMonths: recM(), offer: OFFER_M(), ...(me.role === 'super' && db.settings.pricesBeforeRaise ? { lastRaise: { at: db.settings.pricesBeforeRaise.at, pct: db.settings.pricesBeforeRaise.pct } } : {}), ...(me.role === 'super' && db.settings.creditsBeforeRaise ? { lastCredRaise: { at: db.settings.creditsBeforeRaise.at, pct: db.settings.creditsBeforeRaise.pct } } : {}) } : { maxMonths: 12, recMonths: 0, offer: MONTHS.slice() }, /* v449 · v464: resellers, todo */
     me: pubUser(me),
     myTemplates: tplLocked() ? {} : me.templates || {}, // con «mismos mensajes para todos» se guardan, pero no se usan
     myPayOffer: me.payOffer || null,
@@ -6268,7 +6271,7 @@ function refApply(c, code, me, months) {
       else if (rc.max && used >= rc.max && (c.refByNo = 'max')) addLog('edicion', r, `${c.panelName} se ha unido con su código, pero ya había invitado a ${rc.max === 1 ? '1 amigo' : rc.max + ' amigos'}: esta vez no hay regalo`, me);
       else {
         if (rc.newDays > 0) { c.expires = addDays(c.expires, rc.newDays); c.refGift = rc.newDays; addLog('edicion', c, `🎁 +${durText(rc.newDays)} de regalo por venir de parte de ${r.panelName}. Vence el ${c.expires}`, me); }
-        if (rc.days > 0 && !LIC_CLIENT && !((Number(months) || 0) >= refMin())) { c.refByWait = rc.days; addLog('edicion', r, `🎁 ${c.panelName} se ha unido con su código: su regalo (${durText(rc.days)}) llegará cuando su amigo contrate ${refMinTxt() || '1 mes o más'}`, me); } // v422
+        if (rc.days > 0 && !LIC_CLIENT && (c.buyExtraOf || c.refExtra) && !((Number(months) || 0) >= refMin())) { /* v465: solo «Otra cuenta» espera al mínimo; la invitación normal (y las promociones) da el regalo al momento */ c.refByWait = rc.days; addLog('edicion', r, `🎁 ${c.panelName} se ha unido con su código: su regalo (${durText(rc.days)}) llegará cuando su amigo contrate ${refMinTxt() || '1 mes o más'}`, me); } // v422
         else if (rc.days > 0) {
           if (!r.demo && r.status === 'active' && diffDays(r.expires, today()) >= 0) {
             r.expires = addDays(r.expires, rc.days); c.refByGift = rc.days; /* v394: lo que recibió quien invitó */
@@ -6289,6 +6292,21 @@ function refWaitPay(c, months, me) {
   r.expires = addDays(r.expires, d); c.refByGift = d;
   addLog('edicion', r, `🎁 +${durText(d)} de regalo: su amigo ${c.panelName} ha contratado ${months} meses`, me);
   if (r.tgChat) tg('sendMessage', { chat_id: r.tgChat, parse_mode: 'HTML', text: `🎉 <b>¡Gracias por recomendarnos, ${hEsc(String(r.panelName).split(/\s+/)[0])}!</b>\n\nTu amigo <b>${hEsc(String(c.panelName).split(/\s+/)[0])}</b> ha contratado y te regalamos <b>${durText(d)}</b> 🎁\n\nTu cuenta ahora vence el <b>${String(r.expires).split('-').reverse().join('/')}</b> ✅`, message_effect_id: TK_FX.party }).catch(() => {});
+}
+/* v465: invitaciones de la promoción que se quedaron esperando a que el amigo contratara 3 meses: el regalo llega ya (una sola vez) */
+function refWaitFix465() {
+  if (db.settings.ref465) return; db.settings.ref465 = true;
+  const p = (db.settings.referral || {}).promo || {}, since = p.since || '';
+  if (since) for (const c of db.clients) {
+    if (!c.refByWait || !c.refBy || c.buyExtraOf || c.refExtra || String(c.createdAt || '') < since) continue;
+    const r = db.clients.find((x) => x.id === c.refBy), d = c.refByWait; delete c.refByWait;
+    if (!r) continue;
+    if (r.demo || r.status !== 'active' || diffDays(r.expires, today()) < 0) { c.refByNo = 'inactivo'; continue; }
+    r.expires = addDays(r.expires, d); c.refByGift = d;
+    addLog('edicion', r, `🎁 +${durText(d)} de regalo: ${c.panelName} se unió con su código${p.name ? ' (' + p.name + ')' : ''}`, null);
+    if (r.tgChat) tg('sendMessage', { chat_id: r.tgChat, parse_mode: 'HTML', text: `🎉 <b>¡Gracias por recomendarnos, ${hEsc(String(r.panelName).split(/\s+/)[0])}!</b>\n\nTu amigo <b>${hEsc(String(c.panelName).split(/\s+/)[0])}</b> ya está dentro y te regalamos <b>${durText(d)}</b> 🎁\n\nTu cuenta ahora vence el <b>${String(r.expires).split('-').reverse().join('/')}</b> ✅` }).catch(() => {});
+  }
+  saveDb();
 }
 /* v394: aviso SOLO para ti (nunca al cliente) cuando a un amigo invitado se le acaba su mes gratis y todavía no ha pagado */
 async function refEndTick() {
@@ -6434,7 +6452,7 @@ const hostNewSrv = (c) => { const s = c && c.status !== 'trash' && db.servers.fi
 const hostNewAny = () => db.servers.some((s) => s.hostNew && s.publicUrl && !s.off && kindOf(s) !== 'plex');
 /* v462: frases reales de clientes con la dirección antigua (aunque el bot estuviera esperando otra cosa) */
 const HOST_RE = /\b(no se puede (acceder|alcanzar|conectar)|no se pudo (acceder|conectar)|no (puedo|consigo|me deja) (acceder|conectar|entrar)|sin poder (acceder|entrar|conectar)|error al conectar(se)?|(error de|sin) conexion|(ya )?no (este|esta) disponible|alcanzar el servidor|(se (me |le )?queda|esta|se ha quedado) (bloquead[oa]|colgad[oa]|pillad[oa])|bloquead[oa]|host|puerto|w6y|no (me )?(sale|encuentra|carga) el servidor|servidor no (disponible|responde|encontrado))\b/;
-const hostTxt = (t) => { const n = tkNorm(t); return !!n && n.length < 400 && (HOST_RE.test(n) || tkIntent(n).k === 'fix'); };
+const hostTxt = (t) => { const n = tkNorm(t); return !!n && n.length < 400 && (HOST_RE.test(n) || /\b(podemos conectarnos|conectarnos al servidor|server-?\s?\d{2,4})\b/.test(n) || /\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/.test(String(t)) || tkIntent(n).k === 'fix'); }; // v466: + «No podemos conectarnos al servidor», «Server-236» y la IP vieja
 const hostRecent = (chat) => { const w = hostShown.get(String(chat)); return !!w && Date.now() - w < 30 * 60000; };
 const hostCatch = (chat, list, text) => !hostRecent(chat) && (list || []).some((y) => hostNewSrv(y) && bizOkAcc(y)) && hostTxt(text);
 const hostShown = new Map(); // chat → cuándo se lo explicamos (si vuelve a decir que no va, seguimos con la ayuda de siempre)
@@ -6442,7 +6460,7 @@ function hostNewText(c, s, name, spoiler) {
   const tv = kindOf(s) === 'iptv', host = String(s.publicUrl).replace(/\/+$/, ''), lk = tv ? xuiLinks(c) : null;
   const pass = c.password ? (spoiler ? `<tg-spoiler>${hEsc(c.password)}</tg-spoiler>  <i>(toca para verla)</i>` : `<code>${hEsc(c.password)}</code>`) : '<i>la de siempre</i>';
   return [`🔁 <b>¡Tranquilo${name ? ', ' + name : ''}! Esto se arregla en un minuto</b>`, '',
-    'Hemos <b>cambiado la dirección del servidor</b> y en tu app sigue puesta la <b>antigua</b>. Por eso ahora no te entra.', '',
+    'Hace unos meses el servidor estrenó una <b>dirección nueva</b>, pero en tu app seguía puesta la <b>antigua</b> y, como aún funcionaba, no notabas nada. Ahora, <b>por seguridad</b>, hemos <b>apagado la dirección antigua</b>: por eso ya no te entra.', '',
     '<blockquote>✅ <b>No pierdes nada:</b> tus favoritos, lo que estabas viendo y todo lo demás sigue igual. Solo cambia la dirección.</blockquote>', '',
     '<b>Qué tienes que hacer:</b>',
     tv ? '1️⃣ En tu app, edita tu lista (o bórrala y añádela otra vez)' : '1️⃣ En la app, cierra sesión (o quita el servidor antiguo)',
@@ -10445,9 +10463,9 @@ function bizMsg(m, jobs, again, held) {
   if (m.from && m.from.is_bot) return;
   if (!held && tkOn() && typeof m.text === 'string' && m.text.trim() && !m.text.trim().startsWith('/') && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000)) { x.lastIn = now; bizHold(m); return; } // v437: por si escribe en varios mensajes seguidos
   const text = String(m.text || m.caption || '').trim();
-  if (text && !text.startsWith('/') && hostNewAny() && !(x.wait && x.wait.k === 'ren' && x.wait.exp > now) && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000) && !hostRecent(m.chat.id) && hostTxt(text)) { // v462: no le entra (dirección antigua), aunque estuviéramos esperando otra cosa
+  if ((text ? !text.startsWith('/') && hostTxt(text) : !!(m.photo || m.document || m.video)) && hostNewAny() && !(x.wait && x.wait.k === 'ren' && x.wait.exp > now) && !(x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000) && !hostRecent(m.chat.id)) { // v466: también si solo manda la foto del error (y aunque el bot estuviera callado por un aviso anterior) // v462: no le entra (dirección antigua), aunque estuviéramos esperando otra cosa
     const c0 = bizClient(m.chat.id), tb0 = tkBizClients(m.chat.id, m.from), cH = c0 && hostNewSrv(c0) ? c0 : (tb0.list || []).find((y) => hostNewSrv(y) && bizOkAcc(y));
-    if (cH || !c0) { if (x.wait && x.wait.k !== 'ren') delete x.wait; x.fixAt = now; x.menuAt = now; botStat('bizhost'); const ch = m.chat.id; reqWait.delete(ch); probWait.delete(ch); pqWait.delete(ch); cfWait.delete(ch); tkHuman.delete(ch); const fr = m.from; jobs.push(() => { bizSeq(ch, () => (cH ? bizHostGo(ch, fr, cH) : bizHostAsk(ch, fr))); }); return; }
+    if (cH || !c0) { hostShown.set(String(m.chat.id), now); delete x.muteUntil; if (x.wait && x.wait.k !== 'ren') delete x.wait; x.fixAt = now; x.menuAt = now; botStat('bizhost'); const ch = m.chat.id; reqWait.delete(ch); probWait.delete(ch); pqWait.delete(ch); cfWait.delete(ch); tkHuman.delete(ch); const fr = m.from; jobs.push(() => { bizSeq(ch, () => (cH ? bizHostGo(ch, fr, cH) : bizHostAsk(ch, fr))); }); return; }
   }
   if (x.wait && x.wait.k === 'note' && x.wait.exp > now && (text || m.photo)) { jobs.push(() => { bizSeq(m.chat.id, () => bizNote(m.chat.id, m.from, text || '📸 (ha mandado una foto)')); }); return; } // v341: los detalles que nos da
   if (x.wait && x.wait.k === 'ren' && x.wait.exp > now && text) { jobs.push(() => { bizSeq(m.chat.id, () => bizRenTry(m.chat.id, m.from, text)); }); return; } // v436: nos dice su usuario para renovar
@@ -10529,7 +10547,7 @@ async function bizHostAsk(chat, from) {
   const x = bizSt()[String(chat)] || (bizSt()[String(chat)] = {}); x.wait = { k: 'ren', host: true, exp: Date.now() + 45 * 60000, tries: 0, user: '' }; x.menuAt = Date.now(); saveDb();
   const f = bizF(from);
   return bizSend(chat, [tkPick([`🔁 <b>¡Tranquilo${f}! Seguramente es una tontería y se arregla en un minuto</b>`, `🔁 <b>¡No te preocupes${f}! Esto tiene arreglo rapidísimo</b>`]), '',
-    'Hemos <b>cambiado la dirección del servidor</b>. Si llevas tiempo con los mismos datos puestos, tu app sigue con la <b>antigua</b> y por eso no entra.', '',
+    'Hace unos meses el servidor estrenó una <b>dirección nueva</b>, pero en tu app seguía puesta la <b>antigua</b> y, como aún funcionaba, no notabas nada. Ahora, <b>por seguridad</b>, hemos <b>apagado la dirección antigua</b>: por eso ya no te entra.', '',
     '<blockquote>✅ <b>No pierdes nada:</b> tus favoritos y todo lo demás sigue igual. Solo hay que cambiar la dirección.</blockquote>', '',
     '🔐 Para darte <b>tus datos con la dirección nueva</b>, escríbeme tu <b>usuario</b> y tu <b>contraseña</b> de la app, en un mensaje, así:', '', '<code>usuario contraseña</code>'].join('\n'), BIZ_RNKB());
 }
@@ -16152,6 +16170,7 @@ server.listen(PORT, HOST, () => {
   setInterval(() => { if (live()) feedTick().catch((e) => console.error('Canal de contenidos:', e.message)); }, Number(process.env.FEED_MS) || 10 * 60000);
   setInterval(() => { if (live()) sdTick().then(() => lock(async () => saveDb())).catch((e) => console.error('Demo automática (avisos):', e.message)); }, Number(process.env.SD_MS) || 2 * 60000); // v301
   try { promoMigrate(); } catch (e) { console.error('v378:', e.message); }
+  try { refWaitFix465(); } catch (e) { console.error('v465:', e.message); }
   setTimeout(() => { if (live()) tgSetCommands(); }, 20000); // v368: al arrancar, nombre, descripción e info del bot al día
   setInterval(() => { if (live()) reqAutoTick().catch((e) => console.error('Peticiones (solas):', e.message)); }, Number(process.env.REQ_MS) || 30 * 60000); // v357
   setInterval(() => { if (live()) sleepyTick().catch((e) => console.error('Ayuda a los que no ven:', e.message)); }, Number(process.env.SLEEPY_MS) || 30 * 60000); // v357
