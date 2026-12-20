@@ -3553,6 +3553,7 @@ async function telegramPoll() {
         const msg = u.message;
         if (msg && msg.chat && msg.chat.type === 'private' && Array.isArray(msg.photo) && msg.photo.length) { // v356: foto del error para su aviso
           const pm = db.clients.filter((c) => c.tgChat === msg.chat.id);
+          if (pm.length && botAlive(pm) && aiFor(pm, msg.chat.id) && aiSees() && !db.faults.some((x) => x.chat === msg.chat.id && x.status === 'pending' && Date.now() - Date.parse(x.at) < 5 * 60000)) { const m1 = msg; jobs.push(async () => { if (!(await aiPhoto(m1.chat.id, pm, m1))) { const r = await probPhoto(m1.chat.id, pm, m1.photo[m1.photo.length - 1].file_id, m1.caption || ''); if (r === false && tkOn()) return botTalkMedia(m1.chat.id, pm, m1); } }); continue; } // v481: la IA mira la foto
           if (pm.length && botAlive(pm)) { const ph = msg.photo[msg.photo.length - 1].file_id, cap = msg.caption || ''; jobs.push(async () => { const r = await probPhoto(msg.chat.id, pm, ph, cap); if (r === false && tkOn()) return botTalkMedia(msg.chat.id, pm, msg); return r; }); }
           continue;
         }
@@ -3614,6 +3615,7 @@ Si te has equivocado, escríbelo otra vez (tienes una hora).` }).catch(() => {})
         const pw = probWait.get(chat);
         if (mine.length && !cmd && pw && Date.now() - pw.at < 30 * 60000 && !/^[uc]\d+_[0-9a-f]{10}$/i.test(text)) {
           if (botTooFast(chat)) continue;
+          if (aiFor(mine, chat) && botAlive(mine)) { probWait.delete(chat); jobs.push(async () => { if (!(await aiTalk(chat, mine, `(Me pediste que te contara qué me pasa) ${text}`, msg))) await probReport(chat, mine, text, pw.k, pw.dev); }); continue; } // v481: con la IA, lo ve ella (si no sabe, lo apunta o te lo pasa)
           jobs.push(() => probReport(chat, mine, text, pw.k, pw.dev));
           continue;
         }
@@ -5219,8 +5221,10 @@ async function cfCb(chat, data, from) {
   if (data === 'cf:all' && w.step === 'eps') return cfSay(chat, `😊 <b>¡Ya casi lo tenemos!</b> Pero así todavía no puedo aceptar el aviso.\n\n«Me fallan todos» no lo puedo aceptar, pero lo resolvemos en un momento: necesito saber <b>cuáles exactamente</b> 🙂\n\nHaz esto, es un momento:\n1️⃣ Pon el <b>capítulo 1</b>\n2️⃣ Pon uno de <b>la mitad</b>\n3️⃣ Pon <b>el último</b>\n\nY escríbeme los <b>números</b> de los que fallan 👇\n✏️ <i>Por ejemplo: «1, 6, 12»</i>\n\n💪 Dímelo clarito y lo enviamos enseguida. <i>(Sin estos datos el aviso no se puede aceptar, ¡pero es muy fácil!)</i>`, cfX([]));
   { const m = /^cf:w:([a-z]+)$/.exec(data); if (m && CF_WHAT[m[1]] && w.step === 'what') { if (m[1] === 'otro') { w.step = 'whatTxt'; return cfSay(chat, '✏️ <b>Cuéntame en un mensaje qué le pasa</b> 👇', cfX([])); } w.what = CF_WHAT[m[1]].replace(/^\S+\s/, ''); return cfAskWhen(chat, w); } }
   { const m = /^cf:m:([a-z]+)$/.exec(data); if (m && CF_WHEN[m[1]] && w.step === 'when') { w.when = CF_WHEN[m[1]].replace(/^\S+\s/, ''); return cfConfirm(chat, w); } }
-  if (data === 'cf:send' && w.step === 'confirm') {
-    cfWait.delete(chat);
+  if (data === 'cf:send' && w.step === 'confirm') { cfWait.delete(chat); return cfSend(chat, list, w); }
+}
+/** v479: envía el aviso de la ficha (también lo usa la IA en tu chat privado) */
+async function cfSend(chat, list, w) {
     { const pc = bestAcc(list); if (pc && w.sid) { pc.flowPref = { ...(pc.flowPref || {}), fsid: w.sid }; saveDb(); } } // v431: lo de siempre
     { // v421: ¿ya nos lo han avisado? (la misma peli, o la misma serie y temporada con algún capítulo igual, en los últimos 14 días)
       const tn = tkNorm(w.title), c0 = bestAcc(list), sid = w.sid || (c0 && c0.serverId);
@@ -5233,16 +5237,16 @@ async function cfCb(chat, data, from) {
       }
     }
     if (w.sid) tkFaultSrv.set(chat, { sid: w.sid, at: Date.now() });
-    try { const im = (await imdbSuggest(w.title)).filter((x) => imdbKindOk(w.kind, x.q)); if (im[0] && rqNorm(im[0].t) === rqNorm(w.title)) w.imdb = im[0].id; else if (im[0] && im.length === 1) w.imdb = im[0].id; } catch { /* sin IMDb */ } // v428
+    { const c1 = list.find((x) => x.serverId === w.sid && x.status === 'active' && x.embyId) || bestAcc(list); try { const tn = rqNorm(w.title), hit = c1 && (await searchFor(c1, w.title, { limit: 15 })).filter((x) => x.imdb && (w.kind === 'serie' ? x.type === 'Serie' : x.type !== 'Serie')).sort((a, b) => (rqNorm(b.name) === tn) - (rqNorm(a.name) === tn))[0]; if (hit && (rqNorm(hit.name) === tn || rqNorm(hit.name).includes(tn))) { w.imdb = hit.imdb; if (hit.year) w.year = hit.year; w.title = hit.name || w.title; } } catch { /* sin datos del servidor */ } } // v479: el IMDb de la que de verdad está en su servidor
+    if (!w.imdb) try { const im = (await imdbSuggest(w.title)).filter((x) => imdbKindOk(w.kind, x.q)); if (im[0] && rqNorm(im[0].t) === rqNorm(w.title)) w.imdb = im[0].id; else if (im[0] && im.length === 1) w.imdb = im[0].id; } catch { /* sin IMDb */ } // v428
     const svN = (db.servers.find((x) => x.id === w.sid) || {}).name || '';
-    const txt = (svN ? `🖥️ ${svN} · ` : '') + (w.kind === 'serie' ? `📺 Serie «${w.title}» · temporada ${w.season} · ${w.eps.length === 1 ? 'capítulo' : 'capítulos'} ${cfEpsTxt(w.eps)} · ${w.what} · ${w.when}` : `🎬 Película «${w.title}» · ${w.what} · ${w.when}`);
+    const txt = (svN ? `🖥️ ${svN} · ` : '') + (w.kind === 'serie' ? `📺 Serie «${w.title}»${w.year ? ' (' + w.year + ')' : ''} · temporada ${w.season} · ${w.eps.length === 1 ? 'capítulo' : 'capítulos'} ${cfEpsTxt(w.eps)} · ${w.what} · ${w.when}` : `🎬 Película «${w.title}»${w.year ? ' (' + w.year + ')' : ''} · ${w.what} · ${w.when}`);
     return probReport(chat, list, txt, 'uno', w.dev, null, w);
-  }
 }
 /** Aviso a quien lleva al cliente (y al súper si falla una película): con botón para marcarlo arreglado */
 function faultNotify(f, photo) {
   const c = db.clients.find((x) => x.id === f.clientId) || {}, o = db.users.find((u) => u.id === f.ownerId), rs = o && (o.role === 'reseller' || o.role === 'sub');
-  const msg = photo ? `📸 Foto del aviso de ${f.name} (@${f.emby})` : `🛠️ Aviso de un cliente\n\n${FAULT_WHAT[f.k] || FAULT_WHAT.otro}\n👤 ${f.name} (@${f.emby})\n📌 ${refNo(f.id)}${f.server ? `\n🖥️ Servidor: ${f.server}` : ''}${f.dev ? `\n${PDEV[f.dev]}` : ''}${rs ? `\n💼 Revendedor: ${o.name}` : ''}\n\n📝 «${f.text}»${f.imdb ? `\n🔗 IMDb: ${imdbUrl(f.imdb)}` : ''}\n${whenTxt()}\n\nCuando lo arregles, toca el botón y al cliente le llega el aviso 👇`;
+  const msg = photo ? `📸 Foto del aviso de ${f.name} (@${f.emby})` : `🛠️ Aviso de un cliente\n\n${FAULT_WHAT[f.k] || FAULT_WHAT.otro}\n👤 ${f.name} (@${f.emby})\n📌 ${refNo(f.id)}${f.server ? `\n🖥️ Servidor: ${f.server}` : ''}${f.dev ? `\n${PDEV[f.dev]}` : ''}${rs ? `\n💼 Revendedor: ${o.name}` : ''}\n\n📝 «${f.text}»${f.imdb ? `\n🔗 IMDb: ${imdbUrl(f.imdb)}` : f.cf && f.cf.title ? `\n🔎 Buscar en IMDb: ${imdbFind(f.cf.title)}` : ''}\n${whenTxt()}\n\nCuando lo arregles, toca el botón y al cliente le llega el aviso 👇`;
   const to = new Set(); if (rs) for (const ch of userChats(o)) to.add(ch);
   if (f.k === 'uno' || !rs) for (const u of db.users) if (!u.disabled && u.tgChat && (u.role === 'super' ? (u.secAlerts || {}).payments !== false : u.role === 'admin' && (u.secAlerts || {}).payments === true)) for (const ch of userChats(u)) to.add(ch);
   for (const ch of to) (photo ? tg('sendPhoto', { chat_id: ch, photo, caption: msg }) : tg('sendMessage', { chat_id: ch, text: msg, disable_web_page_preview: !f.imdb, reply_markup: faultKb(f) })).catch(() => {});
@@ -5513,7 +5517,7 @@ async function tkAskReqSrv(chat, list, force) {
   if (!force) { const off = tkAllReqOff(list); if (off) return tkPickReqSrv(chat, list, off.id); } // v440: su servidor no admite peticiones → se lo digo ya, sin preguntar
   if (!force && tkOn() && srvs.length > 1) { // v431: su servidor de siempre, sin preguntar (con botón «Es para otro servidor»)
     const pf = (bestAcc(list) || {}).flowPref || {}, us = pf.rsid ? srvs.find((x) => x.id === pf.rsid && !tkReqOff(x)) : null;
-    if (us) { const pend = tkPendTitle.get(chat); tkPendTitle.delete(chat); tkReqSrvMap.set(chat, { sid: us.id, at: Date.now() }); return pqStart(chat, list, { sid: us.id, title: pend && Date.now() - pend.at < 15 * 60000 ? pend.t : '', usual: true }); }
+    if (us) { const pend = tkPendTitle.get(chat); tkPendTitle.delete(chat); tkReqSrvMap.set(chat, { sid: us.id, at: Date.now() }); const ok = pend && Date.now() - pend.at < 15 * 60000; return pqStart(chat, list, { sid: us.id, title: ok ? pend.t : '', kind: ok ? pend.kind : '', year: ok ? pend.year : '', usual: true }); }
   }
   if (srvs.length <= 1) { if (srvs[0]) return tkPickReqSrv(chat, list, srvs[0].id); reqWait.set(chat, Date.now()); return tkSay(chat, '🙋 ¿Qué película o serie te gustaría ver? Escríbeme el título 🍿'); }
   const pend = tkPendTitle.get(chat);
@@ -5527,7 +5531,7 @@ async function tkPickReqSrv(chat, list, sid) {
   }
   tkReqSrvMap.set(chat, { sid, at: Date.now() });
   const pend = tkPendTitle.get(chat);
-  if (tkOn()) { tkPendTitle.delete(chat); return pqStart(chat, list, { sid, title: pend && Date.now() - pend.at < 15 * 60000 ? pend.t : '' }); } // v425: petición paso a paso
+  if (tkOn()) { tkPendTitle.delete(chat); const ok = pend && Date.now() - pend.at < 15 * 60000; return pqStart(chat, list, { sid, title: ok ? pend.t : '', kind: ok ? pend.kind : '', year: ok ? pend.year : '' }); } // v425: petición paso a paso
   if (pend && Date.now() - pend.at < 15 * 60000) { tkPendTitle.delete(chat); return botRequest(chat, list, pend.t); }
   reqWait.set(chat, Date.now());
   return tkSay(chat, `👍 Perfecto: <b>${hEsc(srv.name)}</b>\n\n✍️ <b>Paso 2:</b> ¿qué película o serie te gustaría ver? Escríbeme el título (y el año, si lo sabes) 🍿`, null, true);
@@ -5558,6 +5562,7 @@ async function pqStart(chat, list, o = {}) {
   { const pf = (bestAcc(list) || {}).flowPref || {}; if (pf.lang) w.prefLang = pf.lang; } // v431
   pqWait.set(chat, w); reqWait.delete(chat); if (pqWait.size > 2000) pqWait.clear();
   const sv = db.servers.find((x) => x.id === w.sid), name = tkFirst(list);
+  if (w.title && ['peli', 'serie', 'doc'].includes(o.kind)) { w.kind = o.kind; return pqTitleOk(chat, w, w.title + (o.year ? ' ' + o.year : '')); } // v479: la IA ya sabe si es peli o serie (y el año): directo a elegir en IMDb
   return cfSay(chat, `${flowBar(1, 5)}🙋 <b>¡Vamos a pedirla bien${name ? ', ' + hEsc(name) : ''}!</b> Así el equipo la encuentra a la primera 💪${sv ? `\n🖥️ Servidor: <b>${hEsc(sv.name)}</b>${o.usual ? ' <i>(como siempre)</i>' : ''}` : ''}${w.title ? `\n✍️ Has escrito: «${hEsc(w.title)}»` : ''}\n\n<b>¿Es una película o una serie?</b> 👇`, pqX([[{ text: '🎬 Película', callback_data: 'pq:k:peli' }, { text: '📺 Serie', callback_data: 'pq:k:serie' }], [{ text: '🎥 Documental', callback_data: 'pq:k:doc' }], ...(o.usual ? [[{ text: '🔀 Es para otro servidor', callback_data: 'pq:srv' }]] : [])]));
 }
 const pqKindTxt = (k) => (k === 'serie' ? 'serie' : k === 'doc' ? 'documental' : 'película');
@@ -7161,7 +7166,7 @@ async function rqGroupMark(r, done) {
 }
 async function faultGroupSend(f) {
   const g = rqG(); if (!g || !rqGSrvOk(g, f.sid)) return;
-  const text = `🛠️ <b>Fallo de contenido</b>\n\n📝 ${hEsc(f.text)}${f.server ? `\n🖥️ Servidor: <b>${hEsc(f.server)}</b>` : ''}${f.imdb ? `\n🔗 ${imdbUrl(f.imdb)}` : ''}`;
+  const text = `🛠️ <b>Fallo de contenido</b>\n\n📝 ${hEsc(f.text)}${f.server ? `\n🖥️ Servidor: <b>${hEsc(f.server)}</b>` : ''}${f.imdb ? `\n🔗 ${imdbUrl(f.imdb)}` : f.cf && f.cf.title ? `\n🔎 Buscar en IMDb: ${imdbFind(f.cf.title)}` : ''}`;
   const m = await tg('sendMessage', { chat_id: g.chat, ...rqGThread(g), parse_mode: 'HTML', text, disable_web_page_preview: !f.imdb, reply_markup: { inline_keyboard: [[{ text: '✅ Arreglado', callback_data: 'fxg:' + f.id }]] } });
   if (m && m.message_id) { f.gMsg = m.message_id; f.gText = text; saveDb(); }
 }
@@ -10507,7 +10512,7 @@ function bizMsg(m, jobs, again, held) {
       const rw = reqWait.get(ch); if (rw && now - rw < 15 * 60000) { reqWait.delete(ch); run(() => botRequest(ch, ll0, text)); return; }
       if (pqWait.has(ch) && now - pqWait.get(ch).at < 2 * 3600e3) { run(async () => { if (await pqText(ch, ll0, text, mm0 && mm0.message_id) === false) await botTalk(ch, ll0, text, mm0); }); return; } // v425
       if (cfWait.has(ch) && now - cfWait.get(ch).at < 2 * 3600e3) { run(async () => { if (await cfText(ch, ll0, text, mm0 && mm0.message_id) === false) await botTalk(ch, ll0, text, mm0); }); return; } // v419
-      const pw = probWait.get(ch); if (pw && now - pw.at < 30 * 60000) { run(() => probReport(ch, ll0, text, pw.k, pw.dev)); return; }
+      const pw = probWait.get(ch); if (pw && now - pw.at < 30 * 60000) { if (aiCfg().biz !== false && aiFor(ll0, ch) && botAlive(ll0)) { probWait.delete(ch); run(async () => { if (!(await aiTalk(ch, ll0, `(Me pediste que te contara qué me pasa) ${text}`, mm0))) await probReport(ch, ll0, text, pw.k, pw.dev); }); return; } run(() => probReport(ch, ll0, text, pw.k, pw.dev)); return; } // v481
       const sw = searchWait.get(ch); if (sw && now - sw < 15 * 60000 && botAlive(ll0)) { searchWait.set(ch, now); run(() => botSearch(ch, ll0, text)); return; }
       const hw = tkHuman.get(ch); if (hw && hw.ask) tkHuman.delete(ch);
       void mm0;
@@ -10517,6 +10522,8 @@ function bizMsg(m, jobs, again, held) {
       x.petAt = now; x.menuAt = now; botStat('bizpet'); if (tkOn()) bizReact(m.chat.id, m.message_id, '👍');
       const it1 = tkIntent(tkSplitHello(text) || text), tt = tkReqTitle(text) || (it1.k === 'pedir' && it1.q) || '', fr1 = m.from;
       jobs.push(() => { bizSeq(m.chat.id, () => bizPetAsk(m.chat.id, fr1, tt)); }); return;
+    } else if (aiBizOn() && bizProbText(text) && !(x.fixAskAt && now - x.fixAskAt < 10 * 60000)) { // v479: avisa de un fallo y no sabemos quién es: su usuario y sigue la IA
+      x.menuAt = now; botStat('bizfix'); const fr2 = m.from, t2 = text; jobs.push(() => { bizSeq(m.chat.id, () => bizFixAccAsk(m.chat.id, fr2, t2)); }); return;
     }
   }
   { const sk = tkOn() && text && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000) && x.menuAt && bizSmall(text); // v437: «gracias», «vale», «adiós»: le contestamos natural (sin sacar el menú)
@@ -10595,6 +10602,21 @@ async function bizHostGo(chat, from, c) {
   await bizWait(1500); // v462: Iban quiere que se unan al bot: se lo repetimos aparte, bien claro
   return bizSend(chat, ['⚠️ <b>Muy importante: únete a tu bot personal</b> 🤖', '', 'Así, si algún día cambia algo (como ahora la dirección), <b>te avisamos al momento</b> y no te quedas sin ver nada.', '', '🔑 Ahí tienes siempre tus datos', '🔔 Te avisa antes de que caduque', '🔄 Renuevas en 1 minuto', '', '👇 Toca el botón y pulsa <b>«Iniciar»</b>. Es gratis y tarda 5 segundos.'].join('\n'), { inline_keyboard: [botBtn] });
 }
+/* v479: con la IA, quien avisa de un fallo en tu chat privado y aún no sabemos quién es: le pedimos su usuario (natural) y sigue la IA */
+const aiBizOn = () => { const a = aiCfg(); return !!(a.on && a.key && a.biz !== false && !LIC_CLIENT && tkOn() && !aiPausedWhy()); };
+const BIZ_PROB = /\b(contenido|no (esta|va|se ve|se oye|funciona|carga|me va|me deja)( bien)?|mal|error|falla\w*|fallo\w*|problema\w*|sin (sonido|audio|subtitulos|imagen)|subtitulo\w*|audio|sonido|idioma|doblaje|pixelad\w*|pantalla negra|se (corta|para|queda)|tirones|caid[oa]s?|no (me )?conecta\w*|conectar\w*|no (me )?entra)\b/;
+const bizProbText = (t) => { const n = tkNorm(t); return n.length >= 4 && n.length < 400 && BIZ_PROB.test(n) && !bizNewText(t); };
+async function bizFixAccAsk(chat, from, text) {
+  const x = bizSt()[String(chat)] || (bizSt()[String(chat)] = {}); x.wait = { k: 'ren', fix: true, t: String(text || '').slice(0, 400), exp: Date.now() + 45 * 60000, tries: 0, user: '' }; x.menuAt = Date.now(); x.fixAskAt = Date.now(); saveDb();
+  const f = bizF(from);
+  return bizSend(chat, [tkPick([`Vaya${f}, perdona las molestias 🙏 Lo miramos ahora mismo.`, `Uy${f}, vamos a arreglarlo 💪`, `Gracias por avisar${f} 🙏 Vamos a mirarlo.`]), '',
+    'Para ver tu cuenta y tu servidor, escríbeme tu <b>usuario</b> y tu <b>contraseña</b> de la app <i>(los que pones para entrar)</i> en un mensaje, así:', '', '<code>usuario contraseña</code>'].join('\n'), BIZ_RNKB());
+}
+async function bizFixGo(chat, from, c, text, known) {
+  const cn = bizCn(chat); if (!cn) return;
+  if (!known) await bizSend(chat, tkPick(['✅ ¡Perfecto, ya te tengo!', '✅ ¡Listo, eres tú!', '✅ ¡Comprobado!']), undefined, null, { whole: true }); await bizWait(400);
+  return tkBizRun(cn.id, chat, [c], async () => { if (!(aiFor([c], chat) && await aiTalk(chat, [c], text || 'Me falla algo', null))) await botTalk(chat, [c], text || 'no me funciona', null); });
+}
 /* v447: pide contenido en tu chat privado y no sabemos qué cuenta es: le pedimos usuario y contraseña (como al renovar) y seguimos con la petición de siempre */
 async function bizPetAsk(chat, from, title) {
   const x = bizSt()[String(chat)] || (bizSt()[String(chat)] = {}); x.wait = { k: 'ren', pet: true, t: String(title || '').slice(0, 80), exp: Date.now() + 45 * 60000, tries: 0, user: '' }; x.menuAt = Date.now(); saveDb();
@@ -10662,6 +10684,7 @@ async function bizRenTry(chat, from, text) {
   delete x.wait; x.acc = c.id; x.accOk = true; x.accAt = Date.now(); saveDb();
   if (w.host) { addLog('aviso', c, 'Le fallaba por la dirección antigua: comprobado con su contraseña desde tu chat privado', null); return bizHostGo(chat, from, c); } // v459
   if (w.pet) { addLog('aviso', c, 'Quiere pedir contenido desde tu chat privado de Telegram (comprobado con su contraseña)', null); return bizPetGo(chat, from, c, w.t); } // v447
+  if (w.fix) { addLog('aviso', c, 'Avisa de un fallo desde tu chat privado de Telegram (comprobado con su contraseña)', null); return bizFixGo(chat, from, c, w.t); } // v479
   addLog('aviso', c, 'Ha pedido renovar desde tu chat privado de Telegram (comprobado con su contraseña)', null);
   return bizRenGo(chat, from, c);
 }
@@ -10943,6 +10966,9 @@ async function bizTri(chat, cq, data) {
       if (hostNewSrv(c) && !(h && h.down) && ['nc', 'ne', 'ot'].includes(b)) return bizHostGo(chat, cq && cq.from, c); // v459
       if (h && h.down) { x.muteUntil = Date.now() + 6 * 3600000; saveDb(); return bizSend(chat, '🛠️ <b>Tienes toda la razón, y perdona las molestias 🙏</b>\n\nAhora mismo el servidor tiene un problema y <b>ya lo estamos arreglando</b>. No tienes que hacer nada: en cuanto vuelva, podrás ver como siempre 💙', { inline_keyboard: [ok] }); } }
     if (!c && hostNewAny() && ['nc', 'ne', 'ot'].includes(b)) return bizHostAsk(chat, cq && cq.from); // v459: seguramente tiene la dirección antigua
+    { const said = `Me falla algo en ${String(bizTriLbl(T.a, a)).replace(/^\S+\s/, '')}: ${String(bizTriLbl(T.b, b)).replace(/^\S+\s/, '')}`; // v479: con la IA, en vez de los pasos de siempre, lo ve ella (y si no sabemos quién es, primero su usuario)
+      if (aiBizOn() && !c) return bizFixAccAsk(chat, cq && cq.from, said);
+      if (aiBizOn() && c && aiFor([c], chat)) return bizFixGo(chat, cq && cq.from, c, said, true); }
     return bizSend(chat, [`🔧 <b>¡Vamos a arreglarlo juntos!</b> (${hEsc(bizTriLbl(T.a, a))})`, '', 'Siento mucho las molestias 🙏 Prueba esto, casi siempre se soluciona así:', '', ...(BIZ_FIXSTEP[b] || BIZ_FIXSTEP.nc), '', '¿Ya funciona? 👇'].join('\n'), { inline_keyboard: [ok, help('❌ Sigue igual: que me escriban')] });
   }
   if (t === 'ins') return bizSend(chat, sdDevText(a, c || { serverId: ((sdCfg().servers || [])[0]) || (db.servers[0] || {}).id, embyName: 'tu usuario', password: '' }, !c), { inline_keyboard: [[{ text: '✅ ¡Ya lo tengo!', callback_data: 'bz:ok' }], help('❌ No me aclaro: que me ayuden'), ...(demo ? [demo] : [])] });
@@ -15912,12 +15938,12 @@ function appFile(req, res, pathname) {
    ====================================================================== */
 const AI_PROV = {
   deepseek: { name: 'DeepSeek', fmt: 'oa', base: 'https://api.deepseek.com', model: 'deepseek-flash', pin: 0.3, pout: 1.2, keyUrl: 'https://platform.deepseek.com/api_keys', note: 'Muy barato. Hay que meter saldo (desde 2 $).' },
-  claude: { name: 'Claude (Anthropic)', fmt: 'an', base: 'https://api.anthropic.com', model: 'claude-haiku-5-5', pin: 0.1, pout: 0.5, keyUrl: 'https://console.anthropic.com/settings/keys', note: 'Barato y el que mejor sigue las normas. Hay que meter saldo (desde 5 $).' },
-  openai: { name: 'OpenAI (ChatGPT)', fmt: 'oa', base: 'https://api.openai.com/v1', model: 'gpt-6-luna', pin: 0.1, pout: 0.5, keyUrl: 'https://platform.openai.com/api-keys', maxc: true, note: 'Barato. Hay que meter saldo (desde 5 $).' },
-  gemini: { name: 'Gemini (Google)', fmt: 'oa', base: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-3.1-flash-lite', pin: 0.25, pout: 1.5, keyUrl: 'https://aistudio.google.com/apikey', note: 'Tiene un poco gratis cada día.' },
+  claude: { name: 'Claude (Anthropic)', fmt: 'an', base: 'https://api.anthropic.com', model: 'claude-haiku-5-5', pin: 0.1, pout: 0.5, keyUrl: 'https://console.anthropic.com/settings/keys', note: 'Barato y el que mejor sigue las normas. Hay que meter saldo (desde 5 $).' , vision: true },
+  openai: { name: 'OpenAI (ChatGPT)', fmt: 'oa', base: 'https://api.openai.com/v1', model: 'gpt-6-luna', pin: 0.1, pout: 0.5, keyUrl: 'https://platform.openai.com/api-keys', maxc: true, note: 'Barato. Hay que meter saldo (desde 5 $).' , vision: true },
+  gemini: { name: 'Gemini (Google)', fmt: 'oa', base: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-3.1-flash-lite', pin: 0.25, pout: 1.5, keyUrl: 'https://aistudio.google.com/apikey', note: 'Tiene un poco gratis cada día.' , vision: true },
   nvidia: { name: 'NVIDIA NIM (gratis)', fmt: 'oa', base: 'https://integrate.api.nvidia.com/v1', model: 'meta/llama-3.3-70b-instruct', pin: 0, pout: 0, keyUrl: 'https://build.nvidia.com', note: 'Gratis para probar (40 mensajes por minuto). Es el que peor sigue las normas.' },
   groq: { name: 'Groq', fmt: 'oa', base: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-20b', pin: 0.17, pout: 0.36, keyUrl: 'https://console.groq.com/keys', note: 'Muy rápido. Tiene un poco gratis.' },
-  openrouter: { name: 'OpenRouter', fmt: 'oa', base: 'https://openrouter.ai/api/v1', model: 'google/gemini-3.1-flash-lite', pin: 0.25, pout: 1.5, keyUrl: 'https://openrouter.ai/keys', note: 'Una sola clave para muchos modelos.' },
+  openrouter: { name: 'OpenRouter', fmt: 'oa', base: 'https://openrouter.ai/api/v1', model: 'google/gemini-3.1-flash-lite', pin: 0.25, pout: 1.5, keyUrl: 'https://openrouter.ai/keys', note: 'Una sola clave para muchos modelos.' , vision: true },
 };
 const AI_DEF = { on: false, prov: 'deepseek', model: '', base: '', key: '', who: 'both', biz: true, perDay: 40, dayMax: 600, monthUsd: 5, back: true, audio: true, audioProv: 'groq', audioKey: '', demo: true, invite: true };
 const aiCfg = () => { if (!db.aiCfg || typeof db.aiCfg !== 'object') db.aiCfg = {}; const c = db.aiCfg; for (const k of Object.keys(AI_DEF)) if (c[k] === undefined) c[k] = AI_DEF[k]; return c; };
@@ -16018,7 +16044,13 @@ function aiSystem(chat, list) {
     '- Precios o «qué plan me conviene»: ver_precios. Si no sabes cuántos aparatos usan a la vez, pregúntaselo en una frase. Recomienda UN plan concreto (pantallas y meses) con su precio y lo que le sale al mes o lo que ahorra; si hay promoción activa, nómbrala de pasada. Después boton_pago. Si quiere verlas todas, mostrar(precios).',
     '- Animaciones: en un momento bueno de verdad (le vuelve a funcionar, se hace cliente o renueva, te da las gracias con cariño) puedes usar celebrar antes de escribir tu mensaje. Poco: no en cada mensaje. Si pregunta cómo funciona o qué es esto: mostrar(video).',
     '- Si el cliente está contento (te da las gracias, dice que ya le va o que le encanta), puedes usar invitar_amigo UNA vez para ofrecerle invitar a un amigo, de pasada. Nunca si está enfadado, tiene un problema sin resolver o está en prueba. Si pregunta cómo invitar o recomendar, invitar_amigo.',
-    '- Una peli o serie que falla → avisar_fallo. Una peli o serie que no está → buscar_titulo y, si no está, pedir_titulo.',
+    '- SU SERVIDOR: si dice que está en un servidor (un número como «236» o un nombre) o pregunta si está caído, mira ver_cuenta. Si su cuenta está en otro, díselo con naturalidad («Tu cuenta está en Saturno, no en el 236 😊») y dale direccionParaLaApp para ponerla en la app (puerto vacío); si se lía, guia_aparato. Si está en ese y va bien, dilo y sigue ayudando. Solo hablas de SUS cuentas: nunca busques ni nombres cuentas de otros por un nombre o un usuario.',
+    '- ERRORES AL REPRODUCIR («error de reproducción», no arranca el vídeo, se queda cargando, se sale): habla como una persona y pregunta de una en una, sin listas, lo que no sepas: en qué aparato lo ve (Fire TV/Fire Stick, Android TV o TV Box, Samsung o LG, móvil…), con qué app (la oficial de Emby, una «Emby mod», «premium» o descargada de internet, Moonfin…), si le pasa con todo o con una peli concreta, y qué mensaje le sale. Si le pasa con todo: ver_cuenta y reparar_cuenta. Si es una peli o serie concreta: fallo_contenido. Si en Fire TV, Android TV o TV Box usa una app de Emby modificada («mod», «premium», APK de internet) o una app antigua: recomiéndale con naturalidad, como un amigo, pasarse a Moonfin (gratis, va mejor con nuestro servidor y es la que soportamos) y mándale los pasos con guia_aparato. Al final, si una guía de GUÍAS CON FOTOS encaja con su caso, mándala con enviar_guia_fotos y dile en una frase que mire las capturas.',
+    ...(aigReady().length ? ['- GUÍAS CON FOTOS (id: nombre → cuándo mandarla): ' + aigReady().map((g) => `${g.id}: ${g.name} → ${g.when}`).join(' | ')] : []),
+    '- «Superó el límite de dispositivos de Premiere», «adquiera el desbloqueo», «Emby Premiere» o «comuníquese con el administrador»: no es su cuenta ni el servidor; es la app de Emby que usa (la oficial en Android TV o Fire TV, o una «mod»), que pide un pago. Díselo con calma y que se pase a Moonfin (gratis, no pide nada y va mejor): pregúntale el aparato si no lo sabes y guia_aparato; si hay una guía con fotos que encaje, mándala. No hace falta avisar al equipo.',
+    '- Si te manda una foto: mírala. Si es un error que conoces, ayúdale como arriba. Si no se ve qué es, pregúntale qué estaba haciendo.',
+    '- PELIS Y SERIES QUE NO ESTÁN: «¿tenéis X?» → buscar_titulo. Si no está, díselo y ofrécele pedirla → pedir_titulo. Si pide una temporada o capítulos nuevos de una serie («falta la temporada 3», «¿cuándo sale el capítulo 5?»), no busques: pedir_titulo con el título y la temporada. Si ya pidió algo (peticionesPendientes en ver_cuenta), dile que está apuntado. ¿Cuándo la subís? Nunca des fechas: en cuanto esté, le avisamos por aquí.',
+    '- PELIS Y SERIES QUE FALLAN (no arranca, tirones, se corta, sin sonido, subtítulos, idioma, se ve mal): primero comprueba que no es todo (si no le va nada, eso es reparar_cuenta). Si es una peli o serie concreta → fallo_contenido con todo lo que ya te haya dicho. Si falta algo (título, temporada, capítulos, qué le pasa), pregúntaselo tú como una persona, todo en una frase, nunca como formulario. Si te dice «contenido mal» o «no se ve bien» sin más, pregunta qué peli o serie es y qué le pasa. Hacen falta los datos exactos porque así el equipo sabe qué arreglar y va más rápido.',
     '- IPTV, canales en directo o fútbol (si no tiene ya IPTV): eso se atiende en persona → pasar_a_persona.',
     '- Bajas, quejas, enfados, dinero, devoluciones, o algo que no sabes resolver → pasar_a_persona con un resumen claro y corto.',
     '- Si habla de cosas que no son del servicio, contesta corto y amable y vuelve a lo suyo.',
@@ -16033,9 +16065,11 @@ const AI_TOOLS = [
   { name: 'reparar_cuenta', d: 'Revisa y resetea su cuenta en el servidor (tarda hasta un minuto) cuando no le va, no carga, se corta o no le deja entrar. Te devuelve qué ha encontrado y pone debajo de tu mensaje los botones «Ya funciona» y «Sigue igual». Tú se lo cuentas en tus palabras.', p: {} },
   { name: 'cambio_direccion', d: 'Si su servidor ha cambiado de dirección, le explica el cambio y le manda la dirección nueva con sus datos. Úsala cuando no le conecta o no encuentra el servidor y ver_cuenta dice direccionNueva=true.', p: {} },
   { name: 'buscar_titulo', d: 'Busca si una película o serie está en su servidor y se lo enseña.', p: { titulo: { type: 'string', description: 'Título de la película o serie' } }, req: ['titulo'] },
-  { name: 'pedir_titulo', d: 'Empieza la petición de una película o serie que no está (el panel le pregunta el servidor y los detalles paso a paso).', p: { titulo: { type: 'string', description: 'Título que pide' } }, req: ['titulo'] },
-  { name: 'avisar_fallo', d: 'Apunta un fallo para el equipo: una peli o capítulo que no se ve, un error, algo que no funciona después de reparar.', p: { descripcion: { type: 'string', description: 'Qué le pasa, con sus palabras' } }, req: ['descripcion'] },
+  { name: 'pedir_titulo', d: 'Empieza la petición de una película o serie que no está. El panel le pregunta el servidor, le enseña las opciones de IMDb para que toque la suya (con año), las temporadas y el idioma, y llega al equipo con el enlace de IMDb. Pasa todo lo que sepas.', p: { titulo: { type: 'string', description: 'Título que pide (sin el año)' }, tipo: { type: 'string', enum: ['peli', 'serie', 'doc'] }, anio: { type: 'integer', description: 'Año, si lo ha dicho' } }, req: ['titulo'] },
+  { name: 'fallo_contenido', d: 'Para avisar de una PELI o SERIE que falla (no arranca, tirones, se corta, sin sonido, subtítulos, idioma, imagen). Pasa todo lo que te haya dicho; si falta algo, te dice qué preguntarle. Con todo, le sale el resumen para confirmar y llega al equipo con el enlace de IMDb.', p: { tipo: { type: 'string', enum: ['peli', 'serie'] }, titulo: { type: 'string' }, temporada: { type: 'integer' }, capitulos: { type: 'string', description: 'Números exactos, por ejemplo «3, 5, 7-9»' }, problema: { type: 'string', enum: ['tirones', 'corta', 'noinicia', 'audio', 'subs', 'idioma', 'imagen', 'otro'] }, detalle: { type: 'string', description: 'Si problema es otro: qué le pasa' }, momento: { type: 'string', enum: ['ini', 'mid', 'fin', 'ns'] }, servidor: { type: 'string', description: 'Solo si tiene varias cuentas en distintos servidores' } } },
+  { name: 'avisar_fallo', d: 'Apunta un fallo que NO es de una peli o serie concreta (un error de la app, algo que sigue sin funcionar después de reparar). Para pelis o series que fallan: fallo_contenido.', p: { descripcion: { type: 'string', description: 'Qué le pasa, con sus palabras' } }, req: ['descripcion'] },
   { name: 'guia_aparato', d: 'Le manda los pasos exactos para poner la app en su aparato, con sus datos listos para copiar. tv = Samsung o LG; fire = Fire TV; atv = Android TV o TV Box; mov = móvil o tablet Android; apple = iPhone, iPad o Apple TV; pc = ordenador.', p: { aparato: { type: 'string', enum: ['tv', 'fire', 'atv', 'mov', 'apple', 'pc'] } }, req: ['aparato'] },
+  { name: 'enviar_guia_fotos', d: 'Le manda una de tus guías con capturas (las que el equipo mandaba a mano). Úsala al final, cuando ya sabes qué le pasa y en qué aparato, si una guía de la lista GUÍAS CON FOTOS encaja. Una vez por conversación.', p: { guia: { type: 'string', description: 'El id de la guía' } }, req: ['guia'] },
   { name: 'celebrar', d: 'Pone una animación de Telegram en tu próximo mensaje (confeti, corazones, pulgar o fuego). Solo en momentos buenos de verdad: le funciona después de un problema, se acaba de hacer cliente o renovar (fiesta); te da las gracias con cariño (corazon); te dice que todo bien (like); una promoción (fuego). Como mucho una vez cada rato; nunca si está molesto.', p: { efecto: { type: 'string', enum: ['fiesta', 'corazon', 'like', 'fuego'] } }, req: ['efecto'] },
   { name: 'invitar_amigo', d: 'Pone debajo de tu mensaje el botón para invitar a un amigo con su código, y te dice qué regalo tiene cada uno. Úsala SOLO si el cliente está contento (da las gracias, dice que le va genial, acaba de renovar) o si pregunta por invitar o recomendar. Si te dice que ahora no toca, no lo menciones.', p: {} },
   { name: 'pasar_a_persona', d: 'Pasa la conversación al dueño del servicio con un resumen. Úsala si pide una persona, quiere darse de baja, pide devolución, se queja, es de dinero o delicado, pregunta por IPTV, o no sabes resolverlo.', p: { resumen: { type: 'string', description: 'Resumen claro y corto de lo que necesita' } }, req: ['resumen'] },
@@ -16049,7 +16083,7 @@ async function aiTool(name, a, chat, list, msg, st, text) {
   if (name === 'ver_cuenta') {
     const accs = list.filter((x) => x.status !== 'trash' && !x.buyPend).slice(0, 5).map((x) => {
       const s = db.servers.find((y) => y.id === x.serverId), h = s && health.get(s.id);
-      return { nombre: x.panelName || '', usuario: x.embyName || '', plataforma: aiNameOf(s), servidor: s ? s.name : '', estado: x.off ? 'desactivada' : x.status === 'active' ? 'activa' : x.status === 'expired' ? 'caducada' : x.status, prueba: !!x.demo,
+      return { nombre: x.panelName || '', usuario: x.embyName || '', plataforma: aiNameOf(s), servidor: s ? s.name : '', direccionParaLaApp: s && s.kind !== 'iptv' && s.kind !== 'plex' ? s.publicUrl || '' : '', estado: x.off ? 'desactivada' : x.status === 'active' ? 'activa' : x.status === 'expired' ? 'caducada' : x.status, prueba: !!x.demo,
         caduca: aiFecha(x.demo ? x.expiresAt : x.expires), diasQueQuedan: tkLeft(x), pantallas: x.screens || 1, renuevaSola: !!(x.sub && x.sub.status === 'active' && !x.sub.cancelAt), servidorCaido: !!(h && h.down && (outWait(chat, s.id) || true)), direccionNueva: !!(hostNewSrv(x) && bizOkAcc(x)), puedePagarOnline: !!tkPayUrl(x), ...(x.demo ? (() => { const w = demoWatch(x); return { haVistoMinutos: w.mins, loQueMasHaVisto: w.top || null }; })() : {}) };
     });
     const ids = new Set(list.map((x) => x.id));
@@ -16096,12 +16130,41 @@ async function aiTool(name, a, chat, list, msg, st, text) {
     return `${r.fixed ? `Reparada: había ${r.fixed === 1 ? 'una cosa mal' : r.fixed + ' cosas mal'} en su cuenta y ya está bien.` : 'Revisada y reseteada: en el servidor está todo bien.'} Dile que espere un minuto, cierre la app del todo, la abra otra vez y pruebe. Debajo de tu mensaje salen los botones «Ya funciona» y «Sigue igual». Pregúntale si ya le va.`;
   }
   if (name === 'cambio_direccion') { if (await hostNewSay(chat, list, true)) return sent('explicación del cambio de dirección con su dirección nueva y sus datos'); return 'Su servidor no ha cambiado de dirección. Sigue con reparar_cuenta.'; }
-  if (name === 'buscar_titulo') { const t = str(a.titulo, 80); if (!t) return 'Falta el título.'; if (!alive) return 'Su cuenta está caducada. Usa mostrar(renovar).'; await botSearch(chat, list, t); return sent(`búsqueda de «${t}»`); }
+  if (name === 'buscar_titulo') { // v479: la IA sabe si está o no (si no está, no le mandamos el «no lo tenemos»: le ofrece pedirla)
+    const t = str(a.titulo, 80); if (!t) return 'Falta el título.'; if (!alive) return 'Su cuenta está caducada. Usa boton_pago.';
+    const live = list.filter((c) => c.status === 'active' && c.embyId && !cliTv(c));
+    if (!live.length) { await botSearch(chat, list, t); return sent(`búsqueda de «${t}»`); }
+    let found = [], failed = 0; const seen = new Set();
+    for (const c of live.filter((x, i, arr) => arr.findIndex((y) => y.serverId === x.serverId) === i).slice(0, 2)) { try { for (const x of await searchFor(c, t)) { const k = String(x.name).toLowerCase() + '|' + (x.year || ''); if (!seen.has(k)) { seen.add(k); found.push(x); } } } catch { failed++; } }
+    if (!found.length && failed) return 'Ahora mismo no se ha podido buscar (el servidor no contesta). Díselo y que lo pruebe en un rato.';
+    if (!found.length) { botStat('miss', live[0]); botMiss(t, live[0]); return `NO está «${t}» en su servidor (ni nada parecido). Díselo en una frase y ofrécele pedirla: si dice que sí (o ya lo pidió claramente), pedir_titulo con ese título. Si crees que lo escribió mal, pregúntale el título exacto o en inglés.`; }
+    await botSearch(chat, list, t);
+    return `SÍ está. Le ha salido la ficha con la carátula. Encontrado: ${found.slice(0, 6).map((x) => `${x.name}${x.year ? ' (' + x.year + ')' : ''} · ${x.type}`).join('; ')}. Si buscaba una temporada o capítulos concretos, eso el buscador no lo sabe: si dice que le faltan, pedir_titulo. No repitas la ficha: como mucho una frase.`;
+  }
   if (name === 'pedir_titulo') {
     const t = str(a.titulo, 80); if (!alive) return 'Su cuenta está caducada. Usa mostrar(renovar).';
     const off = tkAllReqOff(list); if (off) { await tkPickReqSrv(chat, list, off.id); return sent('aviso de que en su servidor ahora no se admiten peticiones'); }
-    if (t) tkPendTitle.set(chat, { t, at: Date.now() }); else tkPendTitle.delete(chat); tkReqSrvMap.delete(chat);
+    if (t) tkPendTitle.set(chat, { t, at: Date.now(), kind: ['peli', 'serie', 'doc'].includes(a.tipo) ? a.tipo : '', year: Number(a.anio) >= 1920 && Number(a.anio) <= 2040 ? String(a.anio) : '' }); else tkPendTitle.delete(chat); tkReqSrvMap.delete(chat); // v479: con tipo y año
     await tkAskReqSrv(chat, list); return sent('pregunta de para qué servidor es la petición (sigue el panel paso a paso)');
+  }
+  if (name === 'fallo_contenido') { // v479: la IA pregunta con naturalidad lo que falta; con todo, sale el resumen para confirmar (en tu chat privado se envía directo)
+    if (!alive) return 'Su cuenta está caducada: por eso no le va. Usa boton_pago.';
+    if (outDownFor(chat, list)) return 'Su servidor está caído ahora mismo: no es de esa peli. Díselo con calma; cuando vuelva le escribimos.';
+    const w = { step: 'confirm', dev: '', at: Date.now() };
+    if (['peli', 'serie'].includes(a.tipo)) w.kind = a.tipo;
+    const srvs = [...new Set(list.filter((c) => c.status === 'active' && !c.off).map((c) => c.serverId))].map((id) => db.servers.find((x) => x.id === id)).filter(Boolean);
+    if (srvs.length === 1) w.sid = srvs[0].id; else if (a.servidor) { const sv = srvs.find((x) => tkNorm(x.name) === tkNorm(a.servidor) || tkNorm(x.name).includes(tkNorm(a.servidor))); if (sv) w.sid = sv.id; }
+    const tt = str(a.titulo, 80); if (tt.length >= 2 && !/^(todo|todas?|todos|nada|la serie|una serie|la peli|una peli|varias|muchas)$/i.test(tt)) w.title = tt;
+    if (w.kind === 'serie' && Number(a.temporada) >= 1) w.season = Number(a.temporada);
+    if (w.kind === 'serie' && a.capitulos) { const e = cfEps(String(a.capitulos)); if (e.length) w.eps = e; }
+    if (CF_WHAT[a.problema] && a.problema !== 'otro') w.what = CF_WHAT[a.problema].replace(/^\S+\s/, '') + (str(a.detalle, 160) ? ` (${str(a.detalle, 160)})` : ''); else if (str(a.detalle, 200).length >= 6) w.what = str(a.detalle, 200);
+    w.when = CF_WHEN[a.momento] ? CF_WHEN[a.momento].replace(/^\S+\s/, '') : 'No lo sé';
+    const miss = [!w.kind && 'si es una película o una serie', !w.title && 'el nombre exacto', w.kind === 'serie' && !w.season && 'la temporada', w.kind === 'serie' && !w.eps && 'los números de los capítulos que fallan (si dice «todos», que pruebe el 1, el 2 y el último y te diga cuáles fallan)', !w.what && 'qué le pasa exactamente (no arranca, tirones, se corta, sin sonido, subtítulos, idioma, se ve mal…)', !w.sid && `en qué servidor lo ve (${srvs.map((x) => x.name).join(', ')})`].filter(Boolean);
+    if (miss.length) return `Todavía no se puede apuntar. Falta: ${miss.join('; ')}. Pregúntaselo TÚ, natural y en una sola frase (sin listas ni formularios), por ejemplo «¿Qué serie es, y qué temporada y capítulos?». Cuando te lo diga, vuelve a usar fallo_contenido con todo.`;
+    if (tkInBiz()) { await cfSend(chat, list, w); st.sent = true; return 'Hecho: el aviso ya está enviado al equipo con todos los datos y el enlace de IMDb (o ya estaba apuntado y le ha salido el aviso). No repitas nada: como mucho una frase corta y cálida.'; }
+    cfWait.set(chat, w); probWait.delete(chat); searchWait.delete(chat);
+    await cfConfirm(chat, w); st.sent = true;
+    return 'Hecho: le ha salido el resumen del aviso para que lo confirme con «Sí, enviar». Como mucho una frase corta o nada.';
   }
   if (name === 'avisar_fallo') { const t = str(a.descripcion, 400); if (t.length < 3) return 'Pídele que cuente un poco más qué le pasa.'; await probReport(chat, list, t, 'otro', ''); return sent('fallo apuntado para el equipo (o ficha del fallo si es una peli o serie)'); }
   if (name === 'guia_aparato') { // v478
@@ -16109,6 +16172,11 @@ async function aiTool(name, a, chat, list, msg, st, text) {
     const c = list.filter((x) => x.status === 'active' && !x.off && !x.buyPend).sort((p, q) => (q.demo ? 1 : 0) - (p.demo ? 1 : 0))[0];
     if (!c) return alive ? 'No hay cuenta activa para darle los pasos.' : 'Su cuenta está caducada: primero boton_pago.';
     await tkSay(chat, sdDevText(kk, c), tkInBiz() ? null : sdDevKb(c, true), true); return sent(`pasos para ${(SD_DEV.find((x) => x[0] === kk) || [])[1]} con sus datos`);
+  }
+  if (name === 'enviar_guia_fotos') { // v481
+    const g = aigReady().find((x) => x.id === String(a.guia || '').trim()); if (!g) return 'Esa guía no existe. Sigue sin ella.';
+    try { await aigSend(chat, g); } catch (e) { return 'No se ha podido mandar la guía. Explícaselo tú en pocas palabras.'; }
+    return sent(`guía con fotos «${g.name}»${g.text ? ' (con su texto: ' + String(g.text).slice(0, 200) + ')' : ''}`);
   }
   if (name === 'celebrar') { // v477: efectos animados de Telegram en el mensaje de la IA
     const fx = { fiesta: TK_FX.party, corazon: TK_FX.heart, like: TK_FX.like, fuego: TK_FX.fire }[a.efecto];
@@ -16151,7 +16219,7 @@ async function aiSay(chat, text, st) {
 /** Formato OpenAI (DeepSeek, NVIDIA, OpenAI, Gemini, Groq, OpenRouter) */
 async function aiRunOa(cfg, sys, hist, text, run, st, noTools) {
   const P = aiProv(cfg), url = aiBase(cfg) + '/chat/completions';
-  const msgs = [{ role: 'system', content: sys }, ...hist, { role: 'user', content: text }];
+  const msgs = [{ role: 'system', content: sys }, ...hist, { role: 'user', content: st && st.img && P.vision ? [{ type: 'image_url', image_url: { url: `data:${st.img.type};base64,${st.img.b64}` } }, { type: 'text', text }] : text }]; // v481: con foto
   const tools = AI_TOOLS.map((t) => ({ type: 'function', function: { name: t.name, description: t.d, parameters: aiSchema(t) } }));
   for (let round = 0; round < 5; round++) {
     const body = { model: aiModel(cfg), messages: msgs, ...(noTools ? {} : { tools, tool_choice: round === 4 ? 'none' : 'auto' }), ...(P.maxc ? { max_completion_tokens: 1500 } : { max_tokens: 1500 }) };
@@ -16173,7 +16241,7 @@ async function aiRunOa(cfg, sys, hist, text, run, st, noTools) {
 }
 /** Claude (API propia de Anthropic) */
 async function aiRunAn(cfg, sys, hist, text, run, st, noTools) {
-  const url = aiBase(cfg) + '/v1/messages', msgs = [...hist, { role: 'user', content: text }];
+  const url = aiBase(cfg) + '/v1/messages', msgs = [...hist, { role: 'user', content: st && st.img ? [{ type: 'image', source: { type: 'base64', media_type: st.img.type, data: st.img.b64 } }, { type: 'text', text }] : text }]; // v481: con foto
   const tools = AI_TOOLS.map((t) => ({ name: t.name, description: t.d, input_schema: aiSchema(t) }));
   let effort = true;
   for (let round = 0; round < 5; round++) {
@@ -16213,7 +16281,7 @@ async function aiTalk(chat, list, text, msg) { // v475: mientras contesta la IA,
   try { return await aiTalk0(chat, list, text, msg); } finally { aiQuiet.delete(k); }
 }
 async function aiTalk0(chat, list, text, msg) {
-  const cfg = aiCfg(), t0 = Date.now(), st = { sent: false, tools: [], tin: 0, tout: 0, hand: false, chat, kb: [], notes: [] };
+  const cfg = aiCfg(), t0 = Date.now(), st = { sent: false, tools: [], tin: 0, tout: 0, hand: false, chat, kb: [], notes: [], img: msg && msg.aiImg ? msg.aiImg : null };
   const clean = aiRedact(text, list), h = aiHist.get(String(chat)), hist = h && Date.now() - h.at < 30 * 60000 ? h.m.slice(-10) : [];
   tgTyping(chat);
   let reply = '';
@@ -16376,11 +16444,83 @@ async function aiInvitePing(c, why) {
   await lock(async () => { c.aiInvAt = new Date().toISOString(); addLog('aviso', c, '🤖 La IA le ha ofrecido invitar a un amigo', null); saveDb(); });
   return true;
 }
+/* v481: fotos del cliente (una captura del error): la IA la mira y le ayuda. Solo con IA que ve fotos (Claude, OpenAI, Gemini, OpenRouter) */
+const aiSees = () => !!aiProv().vision;
+async function aiPhoto(chat, list, msg) {
+  const ph = msg.photo[msg.photo.length - 1]; if (!ph || Number(ph.file_size) > 6e6) return false;
+  let img = null;
+  try { const info = await tg('getFile', { file_id: ph.file_id }), tok = db.settings.notices.telegram.token; const r = await fetch(`${TG_API}/file/bot${tok}/${info.file_path}`, { signal: AbortSignal.timeout(20000) }); if (!r.ok) throw new Error('sin foto'); const buf = Buffer.from(await r.arrayBuffer()); img = { b64: buf.toString('base64'), type: aigType(buf) || 'image/jpeg' }; } catch { return false; }
+  probWait.delete(chat);
+  const cap = String(msg.caption || '').trim();
+  return aiTalk(chat, list, cap ? `(Me manda esta foto) ${cap}` : '(Me manda esta foto, sin texto. Mírala: seguramente es un error que le sale en la pantalla.)', { ...msg, aiImg: img });
+}
+/* v481: guías con fotos para la IA (las capturas que mandáis a mano: «en Fire TV haz esto…»). Se suben en Bot › IA del bot y la IA las manda al final, en el momento justo */
+const AIG_DIR = path.join(DATA_DIR, 'aiguides');
+const aigList = () => (Array.isArray(db.aiGuides) ? db.aiGuides : (db.aiGuides = []));
+const aigReady = () => aigList().filter((g) => g.on !== false && (g.imgs || []).length);
+const aigType = (b) => (b[0] === 0xff && b[1] === 0xd8 ? 'image/jpeg' : b.slice(0, 4).toString('latin1') === '\x89PNG' ? 'image/png' : b.slice(0, 4).toString('latin1') === 'RIFF' && b.slice(8, 12).toString('latin1') === 'WEBP' ? 'image/webp' : '');
+async function aigUpload(req, res, id) {
+  const me = currentUser(req);
+  if (!me) return send(res, 401, { error: 'Inicia sesión.' });
+  if (me.role !== 'super' || LIC_CLIENT) return send(res, 403, { error: 'Solo el superadministrador.' });
+  const g = aigList().find((x) => x.id === id); if (!g || req.headers['x-aig-upload'] !== '1') return send(res, 400, { error: 'Subida no válida.' });
+  if ((g.imgs || []).length >= 8) return send(res, 400, { error: 'Como mucho 8 fotos por guía.' });
+  const chunks = []; let size = 0;
+  try { await new Promise((ok, ko) => { req.on('data', (ch) => { size += ch.length; if (size > 8e6) { ko(new HttpError(413, 'La foto pesa demasiado (máximo 8 MB).')); req.destroy(); } else chunks.push(ch); }); req.on('end', ok); req.on('error', ko); }); }
+  catch (e) { return send(res, e.status || 400, { error: e.message }); }
+  const buf = Buffer.concat(chunks), type = aigType(buf);
+  if (buf.length < 500 || !type) return send(res, 400, { error: 'Tiene que ser una foto (JPG, PNG o WEBP).' });
+  const f = `${id}-${crypto.randomBytes(4).toString('hex')}.${type.split('/')[1].replace('jpeg', 'jpg')}`;
+  fs.mkdirSync(AIG_DIR, { recursive: true }); fs.writeFileSync(path.join(AIG_DIR, f), buf);
+  await lock(async () => { g.imgs = [...(g.imgs || []), { f, type, at: new Date().toISOString() }].slice(0, 8); addLog('ajustes', null, `IA del bot: foto añadida a la guía «${g.name}»`, me); saveDb(); });
+  return send(res, 200, { ok: true });
+}
+function aigImg(req, res, id, n) {
+  const me = currentUser(req); if (!me || me.role !== 'super') return send(res, 403, { error: 'No.' });
+  const g = aigList().find((x) => x.id === id), im = g && (g.imgs || [])[Number(n)];
+  if (!im) return send(res, 404, { error: 'No existe.' });
+  try { const b = fs.readFileSync(path.join(AIG_DIR, im.f)); res.writeHead(200, { 'Content-Type': im.type, 'Cache-Control': 'private, max-age=300', 'Content-Length': b.length }); return res.end(b); } catch { return send(res, 404, { error: 'No existe.' }); }
+}
+/** Manda la guía: una foto, o un álbum con el texto en la primera */
+async function aigSend(chat, g) {
+  const imgs = (g.imgs || []).map((im) => { try { return { ...im, buf: fs.readFileSync(path.join(AIG_DIR, im.f)) }; } catch { return null; } }).filter(Boolean);
+  if (!imgs.length) throw new Error('La guía no tiene fotos');
+  const cap = String(g.text || '').trim().slice(0, 1000);
+  if (imgs.length === 1) return tgPhoto(chat, imgs[0].buf, cap ? hEsc(cap) : '', null, true, imgs[0].type);
+  const cfg = db.settings.notices.telegram, form = new FormData();
+  const bz = tkBizAls.getStore(); if (bz && String(bz.chat) === String(chat)) form.append('business_connection_id', bz.bc);
+  form.append('chat_id', String(chat));
+  form.append('media', JSON.stringify(imgs.map((im, i) => ({ type: 'photo', media: 'attach://p' + i, ...(i === 0 && cap ? { caption: hEsc(cap), parse_mode: 'HTML' } : {}) }))));
+  imgs.forEach((im, i) => form.append('p' + i, new Blob([im.buf], { type: im.type }), im.f));
+  const r = await fetch(`${TG_API}/bot${cfg.token}/sendMediaGroup`, { method: 'POST', body: form, signal: AbortSignal.timeout(45000) });
+  const j = await r.json().catch(() => ({})); if (!j.ok) throw new Error(`Telegram no aceptó las fotos: ${j.description || r.status}`);
+  return j.result;
+}
+const aigView = () => aigList().map((g) => ({ id: g.id, name: g.name, when: g.when || '', text: g.text || '', on: g.on !== false, n: (g.imgs || []).length }));
+route('POST', '/api/ai/guides', SUPER, ({ me, body }) => lock(async () => {
+  if (LIC_CLIENT) throw new HttpError(403, 'Solo en el panel principal.');
+  const b = body || {}, name = str(b.name, 60), when = str(b.when, 300), text = str(b.text, 1000);
+  let g = b.id ? aigList().find((x) => x.id === b.id) : null;
+  if (b.id && !g) throw new HttpError(404, 'No existe.');
+  if (b.del && g) { for (const im of g.imgs || []) { try { fs.unlinkSync(path.join(AIG_DIR, im.f)); } catch { /* ya no estaba */ } } db.aiGuides = aigList().filter((x) => x !== g); addLog('ajustes', null, `IA del bot: guía con fotos «${g.name}» borrada`, me); saveDb(); return { ok: true, guides: aigView() }; }
+  if (g && b.delImg != null) { const im = (g.imgs || [])[Number(b.delImg)]; if (im) { try { fs.unlinkSync(path.join(AIG_DIR, im.f)); } catch { /* nada */ } g.imgs = g.imgs.filter((x) => x !== im); } saveDb(); return { ok: true, guides: aigView() }; }
+  if (g && b.on !== undefined && b.name === undefined) { g.on = !!b.on; saveDb(); return { ok: true, guides: aigView() }; }
+  if (name.length < 3) throw new HttpError(400, 'Ponle un nombre (por ejemplo «Fire TV: error al reproducir»).');
+  if (when.length < 8) throw new HttpError(400, 'Explica cuándo hay que mandarla (por ejemplo «cuando en Fire TV o Android TV sale error al reproducir»).');
+  if (!g) { if (aigList().length >= 12) throw new HttpError(400, 'Como mucho 12 guías.'); g = { id: crypto.randomBytes(4).toString('hex'), imgs: [], on: true, at: new Date().toISOString() }; aigList().push(g); }
+  Object.assign(g, { name, when, text }); addLog('ajustes', null, `IA del bot: guía con fotos «${name}» guardada`, me); saveDb(); return { ok: true, id: g.id, guides: aigView() };
+}));
+route('POST', '/api/ai/guides/:id/test', SUPER, async ({ me, params }) => {
+  const g = aigList().find((x) => x.id === params.id); if (!g) throw new HttpError(404, 'No existe.');
+  const ch = (userChats(me) || [])[0] || me.tgChat; if (!ch) throw new HttpError(400, 'Enlaza tu Telegram en Ajustes › Seguridad para recibir la prueba.');
+  try { await aigSend(ch, g); } catch (e) { throw new HttpError(400, e.message); }
+  return { ok: true };
+});
 /* Panel: Bot › IA del bot (solo superadministrador) */
 const aiView = () => {
   const c = aiCfg(), P = aiProv(c), d = aiDay(), k = String(c.key || '');
   const days = Object.entries(aiUse().days).sort(([a], [b]) => b.localeCompare(a)).slice(0, 14).map(([day, v]) => ({ day, ...v }));
-  return { lic: LIC_CLIENT, cfg: { on: !!c.on, prov: c.prov, model: c.model || '', base: c.base || '', who: c.who, biz: c.biz !== false, perDay: c.perDay, dayMax: c.dayMax, monthUsd: c.monthUsd, hasKey: !!k, keyEnd: k ? k.slice(-4) : '', testOk: c.testOk || '', testErr: c.testErr || '', back: c.back !== false, audio: c.audio !== false, audioProv: c.audioProv || 'groq', hasAudioKey: !!c.audioKey, audioKeyEnd: c.audioKey ? String(c.audioKey).slice(-4) : '', audioReady: !!aiAudioKey(c), demo: c.demo !== false, invite: c.invite !== false, refOn: refNow().on },
+  return { lic: LIC_CLIENT, cfg: { on: !!c.on, prov: c.prov, model: c.model || '', base: c.base || '', who: c.who, biz: c.biz !== false, perDay: c.perDay, dayMax: c.dayMax, monthUsd: c.monthUsd, hasKey: !!k, keyEnd: k ? k.slice(-4) : '', testOk: c.testOk || '', testErr: c.testErr || '', back: c.back !== false, audio: c.audio !== false, audioProv: c.audioProv || 'groq', hasAudioKey: !!c.audioKey, audioKeyEnd: c.audioKey ? String(c.audioKey).slice(-4) : '', audioReady: !!aiAudioKey(c), demo: c.demo !== false, invite: c.invite !== false, refOn: refNow().on }, guides: aigView(),
     audios: Object.fromEntries(Object.entries(AI_AUDIO).map(([id, a]) => [id, { name: a.name, keyUrl: a.keyUrl }])),
     provs: Object.fromEntries(Object.entries(AI_PROV).map(([id, p]) => [id, { name: p.name, base: p.base, model: p.model, pin: p.pin, pout: p.pout, keyUrl: p.keyUrl, note: p.note, fmt: p.fmt }])),
     model: aiModel(c), base: aiBase(c), provName: P.name, paused: c.on ? aiPausedWhy() : '', today: d, month: Math.round(aiMonthUsd() * 10000) / 10000, days, log: (aiUse().log || []).slice(0, 60) };
@@ -16389,6 +16529,7 @@ route('GET', '/api/ai', SUPER, () => aiView());
 route('PUT', '/api/ai', SUPER, ({ me, body }) => lock(async () => {
   if (LIC_CLIENT) throw new HttpError(400, 'La IA del bot solo está en el panel principal.');
   const c = aiCfg(), was = { on: !!c.on, prov: c.prov };
+  if (typeof body.base === 'string' && str(body.base, 200) && !/^https:\/\/[^\s]+$/i.test(str(body.base, 200))) throw new HttpError(400, 'La dirección tiene que empezar por https://'); // v481: antes de cambiar nada
   if (typeof body.prov === 'string' && AI_PROV[body.prov]) { if (body.prov !== c.prov) { c.model = ''; c.base = ''; delete c.testOk; delete c.testErr; } c.prov = body.prov; }
   if (typeof body.model === 'string') c.model = str(body.model, 120).replace(/\s/g, '');
   if (typeof body.base === 'string') { const b = str(body.base, 200); if (b && !/^https:\/\/[^\s]+$/i.test(b)) throw new HttpError(400, 'La dirección tiene que empezar por https://'); c.base = b; }
@@ -16759,6 +16900,8 @@ const server = http.createServer(async (req, res) => {
     if ((pathname === '/condiciones' || pathname === '/privacidad') && req.method === 'GET') return condPage(res); // v368
     if (pathname.startsWith('/pagar/') && (req.method === 'GET' || req.method === 'POST')) return await cpRoute(req, res, pathname);
     if (pathname.startsWith('/cripto/') && req.method === 'GET') return usdcCreditPage(res, pathname); // v315
+    if (req.method === 'POST' && pathname.startsWith('/api/ai-guide-upload/')) return await aigUpload(req, res, decodeURIComponent(pathname.slice('/api/ai-guide-upload/'.length))); // v481
+    if (req.method === 'GET' && /^\/api\/ai-guide-img\/[\w]+\/\d+$/.test(pathname)) { const [, , , gid, gn] = pathname.split('/'); return aigImg(req, res, gid, gn); } // v481
     if (req.method === 'POST' && pathname.startsWith('/api/anim-upload/')) return await animUpload(req, res, decodeURIComponent(pathname.slice('/api/anim-upload/'.length))); // v371/v382: corregido (cortaba la primera letra)
     if (req.method === 'POST' && pathname === '/api/app-upload') return await appUpload(req, res);
     if ((req.method === 'GET' || req.method === 'HEAD') && /^\/app(\/|\.apk$|$)/.test(pathname) && (pathname === '/app' || pathname === '/app/' || pathname === '/app.apk' || pathname === '/app/version.json' || /^\/app\/[\w.-]+\.apk$/.test(pathname))) return appDownload(req, res, pathname);

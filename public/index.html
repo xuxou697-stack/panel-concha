@@ -6374,6 +6374,7 @@ function vIaBot() {
         <p class="muted small"><a href="${esc(((a.audios || {})[c.audioProv] || {}).keyUrl || '#')}" target="_blank" rel="noopener">🔑 Crear la clave de audios</a></p>
         <label class="f">Clave de audios<input name="audioKey" type="password" autocomplete="off" placeholder="${c.hasAudioKey ? `•••• ${esc(c.audioKeyEnd)} (ya guardada)` : 'Pega aquí la clave (Groq: empieza por gsk_)'}"></label>
         <button type="button" class="btn primary" data-act="ai-save" data-k="extra">Guardar</button></div></form>
+    ${aigCard(a)}
     <form class="gr-card c4 on" id="aiLim" onsubmit="return false"><div class="gr-h"><span class="gr-i">🛡️</span><div><h3>A quién y cuánto</h3><p>Si se pasa de un tope, contesta el bot de siempre y te aviso por Telegram.</p></div></div>
       <div class="gr-b"><label class="f">A quién atiende<select name="who"><option value="both"${c.who !== 'super' ? ' selected' : ''}>Mis clientes y los de mis administradores/socios</option><option value="super"${c.who === 'super' ? ' selected' : ''}>Solo mis clientes</option></select></label>
         <label class="gr-sw"><input type="checkbox" name="biz"${c.biz ? ' checked' : ''}><span class="sw"></span><b>En mi chat privado (Telegram Business) también de día</b></label>
@@ -6388,6 +6389,30 @@ function vIaBot() {
     <form class="gr-card c3 on" onsubmit="return false"><div class="gr-h"><span class="gr-i">📝</span><div><h3>Lo que ha hecho</h3><p>Los últimos mensajes: lo que escribió el cliente, lo que contestó y qué herramientas usó.</p></div></div>
       <div class="gr-b">${log}${(a.log || []).length ? '<p><button type="button" class="btn sm" data-act="ai-logclr">Borrar la lista</button></p>' : ''}</div></form></div>`;
 }
+/* v481: guías con fotos para la IA */
+function aigCard(a) {
+  const gs = a.guides || [], ed = S.aigEdit ? gs.find((g) => g.id === S.aigEdit) || null : null, nw = S.aigEdit === 'new';
+  const item = (g) => `<div style="border:1px solid rgba(127,127,127,.25);border-radius:14px;padding:10px 12px;margin-bottom:10px">
+    <label class="gr-sw"><input type="checkbox" data-act="aig-on" data-id="${g.id}"${g.on ? ' checked' : ''}><span class="sw"></span><b>${esc(g.name)}</b></label>
+    <p class="muted small">📌 Cuándo: ${esc(g.when)}</p>${g.text ? `<p class="small">💬 ${esc(g.text)}</p>` : ''}
+    ${g.n ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0">${Array.from({ length: g.n }, (_, i) => `<div style="position:relative"><img src="/api/ai-guide-img/${g.id}/${i}?v=${g.n}" alt="" style="width:64px;height:112px;object-fit:cover;border-radius:8px;display:block"><button type="button" class="btn sm" data-act="aig-delimg" data-id="${g.id}" data-n="${i}" title="Quitar" style="position:absolute;top:3px;right:3px;padding:0 7px;min-height:0;line-height:20px">✕</button></div>`).join('')}</div>` : '<p class="gr-warn small">Aún sin fotos: la IA no la usa hasta que subas alguna.</p>'}
+    <div style="display:flex;gap:6px;flex-wrap:wrap">${g.n < 8 ? `<label class="btn sm" style="display:inline-block">📷 Añadir fotos<input type="file" accept="image/jpeg,image/png,image/webp" multiple hidden data-aig="${g.id}"></label>` : ''}<button type="button" class="btn sm" data-act="aig-edit" data-id="${g.id}">✏️ Editar</button>${g.n ? `<button type="button" class="btn sm" data-act="aig-test" data-id="${g.id}">📨 Probar en mi Telegram</button>` : ''}<button type="button" class="btn sm" data-act="aig-del" data-id="${g.id}">🗑️</button></div></div>`;
+  const form = (ed || nw) ? `<div id="aigForm" style="border:1px dashed rgba(127,127,127,.4);border-radius:14px;padding:10px 12px;margin-bottom:10px"><input type="hidden" name="id" value="${ed ? ed.id : ''}">
+      <label>Nombre<input name="name" maxlength="60" value="${esc(ed ? ed.name : '')}" placeholder="Fire TV / Android TV: error al reproducir"></label>
+      <label>¿Cuándo la manda la IA?<textarea name="when" rows="2" maxlength="300" placeholder="Cuando en Fire TV, Fire Stick o Android TV sale «error de reproducción» o el vídeo no arranca">${esc(ed ? ed.when : '')}</textarea></label>
+      <label>Texto que va con las fotos <span class="muted">(opcional)</span><textarea name="text" rows="3" maxlength="1000" placeholder="Sigue estos pasos de las capturas y me dices si ya te va 😊">${esc(ed ? ed.text : '')}</textarea></label>
+      <div style="display:flex;gap:6px"><button type="button" class="btn primary" data-act="aig-save">Guardar</button><button type="button" class="btn" data-act="aig-cancel">Cancelar</button></div></div>` : '';
+  return `<form class="gr-card c1 on" id="aiGuides" onsubmit="return false"><div class="gr-h"><span class="gr-i">📸</span><div><h3>Guías con fotos</h3><p>Las capturas que mandáis a mano. La IA hace las preguntas con naturalidad y, al final, manda la guía que toca.</p></div></div>
+    <div class="gr-b">${gs.map(item).join('')}${form}${!form && gs.length < 12 ? '<button type="button" class="btn" data-act="aig-new">➕ Nueva guía con fotos</button>' : ''}
+    <p class="muted small">💡 Ejemplo: «Fire TV: error al reproducir» con las capturas de lo que le decís que toque. Hasta 8 fotos por guía.</p></div></form>`;
+}
+function aigPost(b, ok) { return api('POST', '/api/ai/guides', b).then((r) => { if (S.ai) S.ai.guides = r.guides; if (ok) ok(r); render(); }, (e) => toast(e.message, true)); }
+document.addEventListener('change', async (ev) => { const inp = ev.target; if (!inp || !inp.dataset || !inp.dataset.aig || !inp.files || !inp.files.length) return;
+  const files = [...inp.files].slice(0, 8); let n = 0;
+  for (const f of files) { if (f.size > 8e6) { toast(`«${f.name}» pesa demasiado (máximo 8 MB).`, true); continue; }
+    toast(`Subiendo foto ${n + 1} de ${files.length}…`);
+    try { const r = await fetch('/api/ai-guide-upload/' + inp.dataset.aig, { method: 'POST', headers: { 'x-aig-upload': '1', 'Content-Type': f.type || 'image/jpeg' }, body: f, credentials: 'same-origin' }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'No se pudo subir'); n++; } catch (e) { toast(e.message, true); break; } }
+  if (n) toast(`✅ ${n === 1 ? 'Foto subida' : n + ' fotos subidas'}`); S.ai = null; render(); });
 function aiSave(el) {
   const f = $('#aiForm'), l = $('#aiLim'), b = {};
   if (el.dataset.k === 'extra') { const x = $('#aiExtra'); b.back = x.elements.back.checked; b.demo = x.elements.demo.checked; b.invite = x.elements.invite.checked; b.audio = x.elements.audio.checked; b.audioProv = x.elements.audioProv.value; if (x.elements.audioKey.value.trim()) b.audioKey = x.elements.audioKey.value.trim(); }
@@ -9020,6 +9045,9 @@ document.addEventListener('submit', async (e) => {
 /* ---------- Novedades: lo que ha ido cambiando en el panel (lo más nuevo arriba) ---------- */
 let MAIN_PANEL = true; /* v404: false en los paneles alquilados */
 const NEWS = [
+  { v: 481, d: '2026-12-20', items: ['🎬 <b>Errores al reproducir con la IA</b>: pregunta con naturalidad, de una en una, en qué aparato lo ve, con qué app, si le pasa con todo o con una peli y qué mensaje sale. Con todo: repara la cuenta. Con una peli: el aviso de fallo', '📲 Si en Fire TV o Android TV usa una app de Emby «mod» o descargada de internet, le recomienda como un amigo pasarse a Moonfin y le manda los pasos', '📸 <b>Guías con fotos</b> (Bot › IA del bot): sube las capturas que mandáis a mano y di cuándo usarlas; la IA las manda al final, en el momento justo'] },
+  { v: 480, d: '2026-12-20', items: ['🖥️ <b>La IA mira en qué servidor está de verdad el cliente</b>: si dice «estoy en el 236» y su cuenta está en otro, se lo dice con naturalidad y le da la dirección buena para la app', '🔒 Solo mira SUS cuentas (las del cliente que ya sabemos quién es, o tras comprobar usuario y contraseña). Nunca busca cuentas de otros por un nombre', '💬 En el chat privado, «¿está caído el servidor?» o «no me conecta» de alguien que aún no sabemos quién es: le pide su usuario y contraseña y sigue la IA'] },
+  { v: 479, d: '2026-12-20', items: ['🔎 <b>Peticiones con la IA</b>: ahora sabe si la peli o serie está en su servidor; si no está, se lo dice y le ofrece pedirla. Temporadas que faltan: directo a la petición. Nunca promete fechas', '🎬 Las peticiones van directas a elegir la buena en IMDb (con año), y luego temporadas e idioma: te llegan con su enlace de IMDb', '🛠️ <b>Fallos de pelis y series</b>: la IA pregunta como una persona lo que falta (qué serie, temporada, capítulos, qué le pasa) y le saca el resumen para confirmar. Te llega con el enlace de IMDb de la que está en tu servidor (o el de búsqueda)', '💬 <b>Chat privado</b>: si alguien que aún no sabemos quién es avisa de un fallo («el contenido no está bien»), le pide su usuario y contraseña y sigue la IA. «Algo no me funciona» del menú también lo lleva la IA'] },
   { v: 478, d: '2026-12-20', items: ['📚 <b>La IA del bot se sabe todo el bot</b>: qué app va en cada aparato (Samsung/LG, Fire TV, Android TV, móvil, iPhone, ordenador; Plex e IPTV también), los trucos para entrar (puerto vacío, «iniciar sesión manualmente»), cortes, calidad, pantallas, perfiles y favoritos, cambio de servidor, peticiones, avisos, renovar paso a paso, otra cuenta, regalar una prueba e invitar', '📲 Si le dicen el aparato, manda los pasos exactos de ese aparato con sus datos listos para copiar', '🎥 Manda tu vídeo «Así funciona» cuando preguntan cómo funciona. Nada de lo tuyo (ganancias, vendedores, ajustes) lo sabe ni lo cuenta'] },
   { v: 477, d: '2026-12-20', items: ['🎉 <b>La IA del bot usa las animaciones de Telegram</b> (confeti, corazones, pulgar, fuego) en los momentos buenos: cuando a un cliente le vuelve a funcionar, se hace cliente, renueva o da las gracias. Como mucho una cada 20 minutos', '🎥 Si alguien pregunta «cómo funciona», la IA le manda tu vídeo «Así funciona» (Bot › Animaciones)', '💛 El mensaje de invitar a un amigo sale con confeti'] },
   { v: 476, d: '2026-12-20', items: ['🎁 <b>Pruebas que acaban en venta</b>: la IA habla con quien está probando y, antes de que se acabe, le escribe un mensaje personal con el plan que le encaja, su precio y el botón para quedarse', '💛 <b>Invitar a un amigo a los contentos</b>: cuando a un cliente le acaba de funcionar, renueva o da las gracias, la IA le ofrece de pasada su invitación (como mucho cada 60 días)', '⚙️ Los dos se encienden o apagan en Bot › IA del bot › Lo que hace sola'] },
@@ -12148,6 +12176,14 @@ document.addEventListener('click', (e) => {
   if (a === 'fd-cfg') { dFeedCfg(+el.dataset.id); return; }
   if (a === 'ak-new') { apiNew(); return; } // v470
   if (a === 'ai-save') { aiSave(el); return; } // v471
+  if (a === 'aig-new') { S.aigEdit = 'new'; render(); return; } // v481
+  if (a === 'aig-edit') { S.aigEdit = el.dataset.id; render(); return; }
+  if (a === 'aig-cancel') { S.aigEdit = null; render(); return; }
+  if (a === 'aig-save') { const f = $('#aigForm'), v = (k) => f.querySelector(`[name=${k}]`).value; el.disabled = true; aigPost({ id: v('id') || undefined, name: v('name'), when: v('when'), text: v('text') }, () => { S.aigEdit = null; toast('✅ Guardada. Ahora añádele las fotos 📷'); }).finally(() => { el.disabled = false; }); return; }
+  if (a === 'aig-on') { aigPost({ id: el.dataset.id, on: el.checked }); return; }
+  if (a === 'aig-delimg') { aigPost({ id: el.dataset.id, delImg: +el.dataset.n }); return; }
+  if (a === 'aig-del') { if (confirm('¿Borrar esta guía y sus fotos?')) aigPost({ id: el.dataset.id, del: true }); return; }
+  if (a === 'aig-test') { el.disabled = true; api('POST', `/api/ai/guides/${el.dataset.id}/test`, {}).then(() => toast('Mira tu Telegram 📸'), (e) => toast(e.message, true)).finally(() => { el.disabled = false; }); return; }
   if (a === 'ai-test') { aiTest(el); return; }
   if (a === 'ai-models') { aiModelsGet(el); return; }
   if (a === 'ai-delkey') { openDlg({ title: 'Quitar clave', body: '<p>La IA se apaga y el bot contesta como siempre. ¿Seguro?</p>', submit: 'Quitar', danger: true, onSubmit: async () => { const r = await api('PUT', '/api/ai', { delKey: true }); S.ai = { ...r, at: Date.now() }; render(); return 'Clave quitada'; } }); return; }
