@@ -4573,12 +4573,12 @@ function pricesCard(c) {
   const eur = (n) => cardTxt(`${(Math.round(n * 100) / 100).toLocaleString('es-ES', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 })} €`);
   const NAME = { 1: '1 mes', 3: '3 meses', 6: '6 meses', 12: '1 año' }, cols = [[56, 189, 248], [139, 92, 246], [236, 72, 153], [249, 115, 22]], green = [34, 197, 94], amber = [250, 204, 21];
   const mine = c && c.id && !c.demo ? Number(c.screens) || 1 : 0;
-  const rowsN = Math.max(...scs.map((sc) => OFFER_M(c).filter((m) => P(m, sc) >= 0.5).length)), boxH = 92 + rowsN * 62 + 14;
+  const rowsN = Math.max(...scs.map((sc) => OFFER_M(c).filter((m) => P(m, sc) >= 0.5).length)), RH = 76, boxH = 92 + rowsN * RH + 14; // v473: filas más altas, con lo que sale al mes
   const W = 1000, gap = 20, perRow = scs.length === 1 ? 1 : 2, bw = (W - 120 - gap * (perRow - 1)) / perRow, gridY = 236, lines = Math.ceil(scs.length / perRow);
   const H = gridY + lines * boxH + (lines - 1) * gap + 96;
   const { cv, white, soft } = cardBase(W, H, [139, 92, 246], `Cuentas ${bizPlat()} · Elige tu plan`, 'TARIFAS', amber);
   cv.glow(W * 0.5, H * 0.55, 420, [56, 189, 248], 0.12); cv.glow(W - 60, H - 40, 360, [249, 115, 22], 0.16);
-  cv.text('Precios', 60, 150, 'b40', white); cv.text(cardTxt(recM() ? `Recomendado: ${mTxt(recM())} (lo verás resaltado)` : 'Cuanto más tiempo, más ahorras'), 62, 198, 'r22', cardMix(amber, white, 0.45), 1);
+  cv.text('Precios', 60, 150, 'b40', white); cv.text(cardTxt(recM() ? `Cuanto más tiempo, más ahorras · Recomendado: ${mTxt(recM())}` : 'Cuanto más tiempo, más ahorras'), 62, 198, 'r22', cardMix(amber, white, 0.45), 1);
   scs.forEach((sc, i) => {
     const col = cols[(sc - 1) % 4], x = 60 + (i % perRow) * (bw + gap), y = gridY + Math.floor(i / perRow) * (boxH + gap);
     cv.rect(x, y, bw, boxH, (xx) => cardMix(col, [11, 16, 32], 0.55 + 0.25 * Math.min(1, (xx - x) / bw)), 0.55, 26);
@@ -4588,11 +4588,13 @@ function pricesCard(c) {
     const base = P(1, sc); let yy = y + 92;
     for (const m of OFFER_M(c).filter((mm) => P(mm, sc) >= 0.5)) {
       const v = P(m, sc), off = base >= 0.5 && m > 1 ? Math.round((1 - v / (base * m)) * 100) : 0, best = m === recM();
-      if (best) cv.rect(x + 14, yy - 6, bw - 28, 56, amber, 0.12, 16);
-      cv.text(cardTxt(NAME[m]), x + 30, yy + 8, 'r22', best ? cardMix(amber, white, 0.35) : soft, 1);
-      cv.text(eur(v), x + bw - 30, yy, 'b28', best ? cardMix(amber, white, 0.2) : white, 1, 'right');
-      if (off >= 1) { const t = `-${off}%`, tw = cv.measure(t, 'r22') + 22, px = x + bw - 30 - cv.measure(eur(v), 'b28') - 16 - tw; cv.rect(px, yy + 4, tw, 32, green, 0.25, 16); cv.text(t, px + tw / 2, yy + 8, 'r22', cardMix(green, white, 0.45), 1, 'center'); }
-      yy += 62;
+      if (best) cv.rect(x + 14, yy - 10, bw - 28, RH - 4, amber, 0.12, 16);
+      cv.text(cardTxt(NAME[m]), x + 30, yy - 2, 'b28', best ? cardMix(amber, white, 0.35) : white, best ? 1 : 0.92);
+      if (m > 1) cv.text(cardTxt(`${eur(v / m).replace(' €', '')} €/mes`), x + 30, yy + 32, 'r22', best ? cardMix(amber, white, 0.5) : soft, 0.75); // v473: lo que sale al mes, para comparar fácil
+      else cv.text('pago mensual', x + 30, yy + 32, 'r22', soft, 0.6);
+      cv.text(eur(v), x + bw - 30, yy + 8, 'b28', best ? cardMix(amber, white, 0.2) : white, 1, 'right');
+      if (off >= 1) { const t = `-${off}%`, tw = cv.measure(t, 'r22') + 22, px = x + bw - 30 - cv.measure(eur(v), 'b28') - 16 - tw; cv.rect(px, yy + 12, tw, 32, green, 0.25, 16); cv.text(t, px + tw / 2, yy + 16, 'r22', cardMix(green, white, 0.45), 1, 'center'); }
+      yy += RH;
     }
   });
   cv.text(cardTxt('Pantallas = aparatos viendo a la vez · Se activa al momento'), W / 2, H - 62, 'r22', soft, 0.75, 'center');
@@ -6418,14 +6420,17 @@ function priceCard(c, chat) {
   const P = (m, sc) => Number(pr[`${m}-${sc}`]) || 0;
   const scs = [1, 2, 3, 4].filter((sc) => OFFER_M(c).some((m) => P(m, sc) >= 0.5));
   if (!scs.length) return null;
-  const NAME = { 1: '1 mes', 3: '3 meses', 6: '6 meses', 12: '12 meses' }, mine = c.id && !c.demo ? Number(c.screens) || 1 : 0;
-  const L = [`💎 <b>TARIFAS ${hEsc(botName()).toUpperCase()}</b>`, '', '📺 <b>Elige cuántas pantallas necesitas</b>', '<i>Pantallas = aparatos viendo a la vez</i>', '━━━━━━━━━━━━━━━'];
+  const NAME = { 1: '1 mes', 3: '3 meses', 6: '6 meses', 12: '1 año' }, mine = c.id && !c.demo ? Number(c.screens) || 1 : 0;
+  /* v473: más claro y moderno: una «tarjeta» (cita) por pantallas, un precio por línea (no se parte en el móvil) y el descuento a la vista */
+  const L = [`💎 <b>Tarifas ${hEsc(botName())}</b>`, '<i>📺 Pantallas = aparatos viendo a la vez</i>'];
   for (const sc of scs) {
-    const ms = OFFER_M(c).filter((m) => P(m, sc) >= 0.5), it = ms.map((m) => `${NAME[m]} → <b>${money(P(m, sc))}</b>${m === recM() ? ' ⭐' : ''}`);
-    L.push('', `📺 <b>${sc === 1 ? '1 PANTALLA' : sc + ' PANTALLAS'}</b>${sc === mine ? '  <i>· tu plan</i>' : ''}`);
-    for (let k = 0; k < it.length; k += 2) L.push('      ' + it.slice(k, k + 2).join('   ·   '));
+    const ms = OFFER_M(c).filter((m) => P(m, sc) >= 0.5), base = P(1, sc);
+    const it = ms.map((m) => { const v = P(m, sc), off = base >= 0.5 && m > 1 ? Math.round((1 - v / (base * m)) * 100) : 0;
+      return `${m === recM() ? '⭐' : '▫️'} ${NAME[m]}  <b>${money(v)}</b>${off >= 1 ? `  <i>(-${off}%)</i>` : ''}`; });
+    L.push('', `<blockquote><b>📺 ${sc === 1 ? '1 pantalla' : sc + ' pantallas'}</b>${sc === mine ? '  · <i>tu plan</i>' : ''}\n${it.join('\n')}</blockquote>`);
   }
-  L.push('', '━━━━━━━━━━━━━━━', '', '🎁 <b>¡Cuanto más tiempo, más ahorras!</b>', '⭐ Los planes largos tienen descuento.', '🚀 Elige tu plan y ten tu cuenta en pocos pasos.');
+  L.push('', `${recM() ? `⭐ <b>Recomendado: ${hEsc(mTxt(recM()))}</b> · ` : ''}cuanto más tiempo, <b>más ahorras</b>`);
+  const cap = [`💎 <b>Tarifas ${hEsc(botName())}</b>`, '', '📺 Elige cuántas <b>pantallas</b> <i>(aparatos viendo a la vez)</i> y cuánto <b>tiempo</b>.', `⭐ Cuanto más tiempo, <b>más ahorras</b>${recM() ? ` (recomendado: ${hEsc(mTxt(recM()))})` : ''}.`];
   // botones: 1) pagar · 2) probar gratis (solo si puede) · 3) cómo funciona (+ menú si es cliente)
   const kb = [], canPay = !!(c.id && cpEligible(c) && cpScreens(c, cpCtx(c)).length && siteBase());
   if (canPay) kb.push([{ text: '💳 ELEGIR PLAN Y PAGAR', url: cpLink(c), style: 'primary' }]);
@@ -6434,8 +6439,16 @@ function priceCard(c, chat) {
   if (!c.id && sdCfg().on && licFeat('demoauto') && !used) kb.push([{ text: '🎁 PROBAR GRATIS', callback_data: 'sd:go', style: 'success' }]);
   const row = []; if (animOn('howto')) row.push({ text: '🎬 Cómo funciona', callback_data: 'hw:go' }); if (c.id) row.push({ text: '🏠 Menú', callback_data: 'bm:menu' });
   if (row.length) kb.push(row);
-  if (!canPay && c.id && botContact()) L.push('', `💬 Para contratar, escríbenos:\n${hEsc(botContact())}`);
-  return { text: L.join('\n'), kb: { inline_keyboard: kb } };
+  if (!canPay && c.id && botContact()) { const t = `💬 Para contratar, escríbenos:\n${hEsc(botContact())}`; L.push('', t); cap.push('', t); }
+  else if (kb.length && kb[0][0].text.includes('PAGAR')) cap.push('', '👇 Toca <b>«Elegir plan y pagar»</b> y en pocos pasos tienes tu cuenta 🚀');
+  return { text: L.join('\n'), cap: cap.join('\n'), kb: { inline_keyboard: kb }, c };
+}
+/** v473: las tarifas como imagen bonita (la misma del asistente) con un texto corto y los botones; si la imagen falla, el texto */
+async function priceSend(chat, r, extra = '') {
+  if (!r) return null;
+  try { const png = pricesCard(r.c); if (png) { const cap = (r.cap + extra).length <= 1000 ? r.cap + extra : r.cap; return await tgPhoto(chat, png, cap, r.kb, true); } } catch (e) { console.error('Bot (tarifas en imagen):', e.message); }
+  const text = r.text + extra;
+  return tg('sendMessage', { chat_id: chat, text, parse_mode: 'HTML', disable_web_page_preview: true, reply_markup: r.kb });
 }
 function pricesSimple(c, chat) { return priceCard(c, chat); } // v383: antes había 2 mensajes distintos de precios; ahora es el mismo
 function pricesMsg(c, scr, chat) { return priceCard(c, chat); }
@@ -6573,7 +6586,7 @@ async function botReply(chat, kind, list) {
   }
   if (kind === 'precios') {
     const r = pricesSimple(bestAcc(accs), chat); // v299/v383
-    return r ? send(r.text, r.kb, true) : send(`💶 Para conocer los precios, escríbenos:${botContact() ? '\n\n' + botContact() : ''}`);
+    return r ? priceSend(chat, r) : send(`💶 Para conocer los precios, escríbenos:${botContact() ? '\n\n' + botContact() : ''}`);
   }
   if (kind === 'invitar') return refBot(chat, accs.find(refCanInvite) || bestAcc(accs)); /* v395 */
   if (kind === 'regalo') return sdGiftBot(chat, accs.find((x) => sdGiftOk(x)) || accs[0]); // v303
@@ -6829,8 +6842,7 @@ async function botCallback(cq) {
   if (/^pr:([1-4]|all)$/.test(data)) { // v282/v299: tabla completa de precios (también para quien todavía no es cliente)
     const mine = db.clients.filter((c) => tkIsMine(c, chat));
     const r = pricesMsg(bestAcc(mine) || { id: 0, ownerId: (ownerUser() || {}).id, screens: 1, demo: true }, 0, chat); if (!r) return; // v383: el mismo mensaje de tarifas
-    return tg('editMessageText', { chat_id: chat, message_id: cq.message.message_id, text: r.text, parse_mode: 'HTML', disable_web_page_preview: true, reply_markup: r.kb })
-      .catch(() => tg('sendMessage', { chat_id: chat, text: r.text, parse_mode: 'HTML', disable_web_page_preview: true, reply_markup: r.kb }).catch(() => {}));
+    return priceSend(chat, r).catch(() => {}); // v473: en imagen, como un mensaje nuevo
   }
   if (data.startsWith('bm:')) { // botones del menú del cliente
     const k = data.slice(3), mine = db.clients.filter((c) => tkIsMine(c, chat));
@@ -11407,7 +11419,7 @@ async function sdCreate(chat, from, src = '') {
 /** Precios para quien todavía no es cliente (con los del dueño) */
 function sdPrices(chat) {
   const r = priceCard({ id: 0, ownerId: (ownerUser() || {}).id, screens: 1, demo: true }, chat); // v383: un solo mensaje de tarifas
-  if (r) { r.text += revTxt(); return tg('sendMessage', { chat_id: chat, text: r.text, parse_mode: 'HTML', disable_web_page_preview: true, reply_markup: r.kb }); } // v368: opiniones reales
+  if (r) return priceSend(chat, r, revTxt()); // v368: opiniones reales · v473: en imagen
   const kb = { inline_keyboard: [...(sdCfg().on ? [[{ text: '🎁 PROBAR GRATIS', callback_data: 'sd:go' }]] : [])] };
   return tg('sendMessage', { chat_id: chat, text: `💶 Para conocer los precios, escríbenos:${botContact() ? '\n\n' + botContact() : ''}`, reply_markup: kb });
 }
