@@ -6383,11 +6383,11 @@ function aiSave(el) {
 }
 function aiTest(el) {
   el.disabled = true; toast('Probando… (puede tardar unos segundos)');
-  api('POST', '/api/ai/test').then((r) => { aiLoad(); showDlg('✅ La IA funciona', `<p>Ha contestado en ${(r.ms / 1000).toFixed(1)} segundos${r.tools ? ' y ha sabido usar las herramientas del panel' : ''}:</p><blockquote>${esc(r.reply || '(sin texto)')}</blockquote>${r.tools ? '' : '<p class="gr-warn">⚠️ No ha usado las herramientas. Prueba otro modelo: sin herramientas no puede mirar la cuenta del cliente.</p>'}<p class="muted small">Modelo: ${esc(r.model)}</p>`); }, (e) => { aiLoad(); toast(e.message, true); el.disabled = false; });
+  api('POST', '/api/ai/test', {}).then((r) => { aiLoad(); showDlg('✅ La IA funciona', `<p>Ha contestado en ${(r.ms / 1000).toFixed(1)} segundos${r.tools ? ' y ha sabido usar las herramientas del panel' : ''}:</p><blockquote>${esc(r.reply || '(sin texto)')}</blockquote>${r.tools ? '' : '<p class="gr-warn">⚠️ No ha usado las herramientas. Prueba otro modelo: sin herramientas no puede mirar la cuenta del cliente.</p>'}<p class="muted small">Modelo: ${esc(r.model)}</p>`); }, (e) => { aiLoad(); toast(e.message, true); el.disabled = false; });
 }
 function aiModelsGet(el) {
   el.disabled = true;
-  api('POST', '/api/ai/models').then((r) => { S.aiModels = { prov: S.ai.cfg.prov, list: r.models }; toast(`${r.models.length} modelos: toca en «Modelo» para elegir`); render(); }, (e) => { toast(e.message, true); el.disabled = false; });
+  api('POST', '/api/ai/models', {}).then((r) => { S.aiModels = { prov: S.ai.cfg.prov, list: r.models }; toast(`${r.models.length} modelos: toca en «Modelo» para elegir`); render(); }, (e) => { toast(e.message, true); el.disabled = false; });
 }
 function vMisNov() {
   const sub = '🧑‍💼 Para ti como vendedor: recibe las pelis y series nuevas de tus servidores para pasárselas a tus clientes.';
@@ -9005,6 +9005,7 @@ document.addEventListener('submit', async (e) => {
 /* ---------- Novedades: lo que ha ido cambiando en el panel (lo más nuevo arriba) ---------- */
 let MAIN_PANEL = true; /* v404: false en los paneles alquilados */
 const NEWS = [
+  { v: 472, d: '2026-12-20', items: ['🔧 Arreglado: en Bot › IA del bot, los botones «Probar» y «Ver modelos» daban «Formato no admitido»'] },
   { v: 471, d: '2026-12-19', items: ['🧠 <b>IA del bot</b> (Bot › IA del bot): tus clientes hablan con el bot con sus palabras y les contesta como una persona, usando lo que ya hace el bot (mirar su cuenta, renovar, reparar, cambio de dirección, pantallas, peticiones y fallos). Eliges la IA (DeepSeek, NVIDIA gratis, Claude, OpenAI, Gemini, Groq u OpenRouter), pegas tu clave, pruebas y la enciendes. Con topes de gasto y la lista de lo que ha hecho. Apagada o si falla, el bot contesta como siempre. De momento solo para tus clientes y los de tus socios'] },
   { v: 470, d: '2026-12-19', items: ['🤖 <b>API para tu bot</b> (Bot › API para tu bot): crea una clave para que un bot con lenguaje natural atienda a tus clientes: mira su cuenta y cuándo caduca, si el servidor va bien o si cambió la dirección, sus aparatos, le repara la cuenta, avisa de fallos al equipo y, si lo enciendes, renueva o crea cuentas con tus créditos. Cada clave solo ve tus clientes y la puedes borrar cuando quieras. Documentación para el programador en <b>/api/v1/docs</b>'] },
   { v: 469, d: '2026-12-19', items: ['🔁 <b>Cambio de dirección</b>: en los servidores con dirección <b>w6y.pro</b> (145 y 236) ya funciona solo, aunque la casilla «Ha cambiado la dirección» no estuviera marcada. El bot ayuda a cualquier cliente de esos servidores que diga que no le conecta, que elija «No carga o no abre» en el menú o que mande la foto del error.'] },
