@@ -3507,6 +3507,7 @@ async function tg(method, body, token, ms = 15000) {
       if (method === 'setMessageReaction' || method === 'forwardMessage') return null;
       if (TK_BIZ_M.has(method) && !body.business_connection_id) { body = { ...body, business_connection_id: bz.bc }; delete body.message_effect_id; }
     } }
+  if (!token && aiQuiet.size && /^(send|edit)/.test(method)) body = aiStripMenu(body); // v475: con la IA, sin el botón «Menú»
   const tk = token || db.settings.notices.telegram.token;
   let res;
   try { res = await fetch(`${TG_API}/bot${tk}/${method}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}), signal: AbortSignal.timeout(ms) }); }
@@ -3557,7 +3558,7 @@ async function telegramPoll() {
         }
         if (msg && msg.chat && msg.chat.type === 'private' && typeof msg.text !== 'string' && tkOn() && (msg.voice || msg.audio || msg.video_note || msg.sticker || msg.animation || msg.video || msg.document)) { // v404: audios, stickers…
           const pm = db.clients.filter((c) => c.tgChat === msg.chat.id);
-          if (pm.length && !botTooFast(msg.chat.id)) jobs.push(() => botTalkMedia(msg.chat.id, pm, msg));
+          if (pm.length && !botTooFast(msg.chat.id)) jobs.push(() => ((msg.voice || msg.audio) && aiFor(pm, msg.chat.id) && aiAudioKey() ? aiVoice(msg.chat.id, pm, msg) : botTalkMedia(msg.chat.id, pm, msg))); // v475: audios → texto → IA
           continue;
         }
         if (!msg || !msg.chat || msg.chat.type !== 'private' || typeof msg.text !== 'string') continue;
@@ -3821,7 +3822,8 @@ async function telegramNotices() {
     } else if (left < 0 && after > 0 && -left >= after && -left <= after + 2 && !sent(c, 'r')) due.push([c, 'r']);
     else if (left < 0) { // v263: recuperar caducados a los 7 y a los 30 días
       const wb = db.settings.grow.winback;
-      if (wb.on && c.status === 'expired') for (const d of [7, 30]) if (wb['d' + d] !== false && -left >= d && -left <= d + 3 && !sent(c, 'w' + d)) { due.push([c, 'w' + d]); break; }
+      const ab = !wb.on && aiBackOn(c); // v475: con la IA, también a los 7 días aunque «Recuperar caducados» esté apagado
+      if ((wb.on || ab) && c.status === 'expired') for (const d of [7, 30]) if ((ab ? d === 7 : wb['d' + d] !== false) && -left >= d && -left <= d + 3 && !sent(c, 'w' + d)) { due.push([c, 'w' + d]); break; }
     }
   }
   // v263: a los de la papelera también (siguen en el panel hasta que se borran del todo)
@@ -3833,6 +3835,10 @@ async function telegramNotices() {
     } }
   demoFollowSend().catch((e) => console.error('Demo (seguimiento):', e.message)); // v309
   for (const [c, k] of due.slice(0, 25)) {
+    if ((k === 'r' || k[0] === 'w') && aiBackOn(c)) { // v475: lo escribe la IA (fuera del candado, uno a uno), con el mismo botón
+      try { aiBackQ.push({ cid: c.id, k, msg: k === 'r' ? rescueTg(c) : await winbackTg(c, +k.slice(1)) }); c.tgSent = [...(c.tgSent || []), c.expires + ':' + k].slice(-12); addLog('aviso', c, `🤖 La IA le escribe para recuperarle (${k === 'r' ? 'rescate' : k.slice(1) + ' días después de caducar'})`, null); } catch (e) { console.error('IA (recuperar):', e.message); }
+      continue;
+    }
     try {
       await tg('sendMessage', k === 'r' ? rescueTg(c) : k[0] === 'w' ? await winbackTg(c, +k.slice(1)) : expiringTg(c));
       c.tgSent = [...(c.tgSent || []), c.expires + ':' + k].slice(-12);
@@ -3844,6 +3850,7 @@ async function telegramNotices() {
     }
   }
   if (due.length) saveDb();
+  if (aiBackQ.length) setTimeout(() => aiBackRun().catch((e) => console.error('IA (recuperar):', e.message)), 200);
   await surveySend();
   await wrapSend(); // v291
 }
@@ -4928,7 +4935,9 @@ function outWait(chat, sid) { const h = health.get(sid); if (!h || !h.down || !o
 function outDownFor(chat, list) { const seen = new Set(); let n = 0; for (const x of list) { if (!x || x.status === 'trash' || seen.has(x.serverId)) continue; seen.add(x.serverId); if (outWait(chat, x.serverId)) n++; } return n; }
 async function outBackTell(s, h) {
   const w = [...(h.wait || [])]; h.wait = new Set(); if (!w.length || !outBotOn()) return;
-  for (const ch of w) { await tg('sendMessage', { chat_id: ch, parse_mode: 'HTML', text: '✅ <b>¡Ya funciona!</b>\n\nEl problema del servidor está arreglado. Ya puedes volver a ver todo con normalidad 🍿\n\n🙏 Perdona las molestias.', reply_markup: { inline_keyboard: [[{ text: '🏠 Menú', callback_data: 'bm:menu' }]] } }).catch(() => {}); await new Promise((r) => setTimeout(r, 80)); }
+  const mins = h.since ? Math.max(1, Math.round((Date.now() - Date.parse(h.since)) / 60000)) : 10;
+  for (const ch of w) { const ai = await aiBackUp(ch, s, mins).catch(() => null); if (ai) { await tg('sendMessage', { chat_id: ch, parse_mode: 'HTML', text: ai }).catch(() => {}); await new Promise((r) => setTimeout(r, 80)); continue; } /* v475: con la IA, con calma y su nombre */
+    await tg('sendMessage', { chat_id: ch, parse_mode: 'HTML', text: '✅ <b>¡Ya funciona!</b>\n\nEl problema del servidor está arreglado. Ya puedes volver a ver todo con normalidad 🍿\n\n🙏 Perdona las molestias.', reply_markup: { inline_keyboard: [[{ text: '🏠 Menú', callback_data: 'bm:menu' }]] } }).catch(() => {}); await new Promise((r) => setTimeout(r, 80)); }
   notifyStaff('servers', `📣 He avisado a ${w.length === 1 ? '1 cliente que preguntó' : w.length + ' clientes que preguntaron'} por el bot mientras «${s.name}» estaba caído: ya funciona.`);
 }
 async function botMenu(chat, list) {
@@ -10476,6 +10485,10 @@ function bizMsg(m, jobs, again, held) {
   const st = bizSt(), k = String(m.chat.id), x = st[k] || (st[k] = {}), now = Date.now(); x.cid = cn.id; // v336: por qué Telegram (tuyo o de tu socio) ha llegado
   if (m.from && String(m.from.id) === String(cn.user)) { x.ownerAt = now; if (x.wait && x.wait.k === 'note') delete x.wait; return; } // escribes tú: el asistente se calla en este chat
   if (m.from && m.from.is_bot) return;
+  if ((m.voice || m.audio) && !m.text && tkOn() && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000) && aiAudioKey()) { // v475: audio en tu chat privado → texto → como si lo hubiera escrito
+    const tb = tkBizClients(m.chat.id, m.from);
+    if (tb.list.length && aiFor(tb.list, m.chat.id)) { const m0 = m; jobs.push(async () => { const t = await aiHear(m0.voice || m0.audio, bestAcc(tb.list)); if (!t) return; const j2 = []; await lock(async () => { bizMsg({ ...m0, voice: undefined, audio: undefined, text: t }, j2, false, true); }); for (const f of j2) await f(); }); return; }
+  }
   if (!held && tkOn() && typeof m.text === 'string' && m.text.trim() && !m.text.trim().startsWith('/') && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000)) { x.lastIn = now; bizHold(m); return; } // v437: por si escribe en varios mensajes seguidos
   const text = String(m.text || m.caption || '').trim();
   if ((text ? !text.startsWith('/') && hostTxt(text) : !!(m.photo || m.document || m.video)) && hostNewAny() && !(x.wait && x.wait.k === 'ren' && x.wait.exp > now) && !(x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000) && !hostRecent(m.chat.id)) { // v466: también si solo manda la foto del error (y aunque el bot estuviera callado por un aviso anterior) // v462: no le entra (dirección antigua), aunque estuviéramos esperando otra cosa
@@ -15895,7 +15908,7 @@ const AI_PROV = {
   groq: { name: 'Groq', fmt: 'oa', base: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-20b', pin: 0.17, pout: 0.36, keyUrl: 'https://console.groq.com/keys', note: 'Muy rápido. Tiene un poco gratis.' },
   openrouter: { name: 'OpenRouter', fmt: 'oa', base: 'https://openrouter.ai/api/v1', model: 'google/gemini-3.1-flash-lite', pin: 0.25, pout: 1.5, keyUrl: 'https://openrouter.ai/keys', note: 'Una sola clave para muchos modelos.' },
 };
-const AI_DEF = { on: false, prov: 'deepseek', model: '', base: '', key: '', who: 'both', biz: true, perDay: 40, dayMax: 600, monthUsd: 5 };
+const AI_DEF = { on: false, prov: 'deepseek', model: '', base: '', key: '', who: 'both', biz: true, perDay: 40, dayMax: 600, monthUsd: 5, back: true, audio: true, audioProv: 'groq', audioKey: '' };
 const aiCfg = () => { if (!db.aiCfg || typeof db.aiCfg !== 'object') db.aiCfg = {}; const c = db.aiCfg; for (const k of Object.keys(AI_DEF)) if (c[k] === undefined) c[k] = AI_DEF[k]; return c; };
 const aiProv = (c = aiCfg()) => AI_PROV[c.prov] || AI_PROV.deepseek;
 const aiModel = (c = aiCfg()) => String(c.model || aiProv(c).model);
@@ -15928,12 +15941,14 @@ function aiFor(list, chat) {
   if (chat != null && Number(c.perDay) > 0) { const x = aiChatN.get(String(chat)); if (x && x.d === today() && x.n >= Number(c.perDay)) return false; }
   return true;
 }
+const aiBackOn = (c) => aiCfg().back !== false && !c.leftWhy && !c.demo && aiFor([c], null); // v475: recuperar caducados con la IA
 /** Quita su contraseña si la escribe (la IA nunca la ve) */
 function aiRedact(text, list) {
   let t = String(text || '').slice(0, 1500);
   for (const c of list || []) if (c.password && String(c.password).length >= 3) t = t.split(String(c.password)).join('[contraseña]');
   return t;
 }
+const aiFecha = (v) => { if (!v) return ''; const d = new Date(/T/.test(v) ? v : v + 'T12:00:00'); if (isNaN(d)) return String(v); return d.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long', ...(d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) }) + (/T/.test(v) ? ' a las ' + d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }) : ''); };
 const aiNameOf = (s) => (s && s.kind === 'jellyfin' ? 'Jellyfin' : s && s.kind === 'plex' ? 'Plex' : s && s.kind === 'iptv' ? 'IPTV' : 'Emby');
 function aiSystem(chat, list) {
   const name = tkFirst(list), c = bestAcc(list), s = c && db.servers.find((x) => x.id === c.serverId), r = tkNight(), d = new Date();
@@ -15942,20 +15957,30 @@ function aiSystem(chat, list) {
     `Hoy es ${DIAS[d.getDay()]} ${d.toLocaleDateString('es-ES')} y son las ${d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })} (hora de España). ${r ? `La atención personal está cerrada hasta ${r.when} a las ${r.open}, pero tú le ayudas ahora con todo lo que puedas.` : 'La atención personal está abierta.'}`,
     tkInBiz() ? 'Estás contestando en el chat privado del dueño (él ve esta conversación).' : 'Estás contestando en su bot personal.',
     '',
-    'CÓMO HABLAS',
-    '- Español de España, cercano, amable y educado, como una persona del equipo. Frases cortas: 1 a 4 líneas. Algún emoji, sin pasarte.',
-    '- No te repitas. Las herramientas que envían fichas ya le mandan el mensaje con botones: después escribe como mucho una frase corta, o nada.',
-    '- Texto normal. Para resaltar usa **negrita**. Sin tablas, sin enlaces que no te den las herramientas.',
+    'CÓMO HABLAS (lo más importante: que parezca una persona del equipo escribiendo por WhatsApp, no un bot)',
+    '- Contesta primero a lo que pregunta, con sus datos reales. Luego, si hace falta, una cosa más. Nada de rodeos.',
+    '- Corto: normalmente 1 o 2 frases; como mucho 4 líneas. Nada de listas, títulos ni menús.',
+    '- Habla de tú, cercano y educado, en español de España. Adapta el tono al suyo: si escribe seco, tú directo; si bromea, una sonrisa.',
+    '- Varía: no empieces siempre igual («¡Claro!», «¡Hola!», «Entiendo»). No uses su nombre en cada mensaje: de vez en cuando.',
+    '- Como mucho 1 o 2 emojis por mensaje, y no en todos.',
+    '- Nunca digas que eres una IA, un asistente virtual ni un bot, ni hables de herramientas, sistemas o fichas. Si te preguntan directamente si eres un bot, di con naturalidad que eres el asistente automático del equipo y que una persona lo ve si hace falta.',
+    '- No repitas lo que ya le ha llegado (mira tus mensajes anteriores). Si algo le llega con botón, dile en tus palabras qué hacer: «toca el botón de abajo y en un minuto la tienes».',
+    '- Si vas a hacer algo que tarda (reparar la cuenta), avisa antes en una frase natural: «Dame un minuto, que te la miro».',
+    '- Fechas en cristiano: «el lunes 5 de enero», «dentro de 17 días», no 2027-01-05.',
+    '- Para resaltar algo importante, **negrita** (poco). Sin tablas ni enlaces que no te den.',
+    '- Ejemplos del tono: «Te quedan 17 días, vence el lunes 5 de enero 😊» · «Vaya, qué rabia. Dame un minuto que te miro la cuenta 🔧» · «Listo, la he reseteado y ya está todo bien. Cierra la app, ábrela otra vez y me dices».',
     '',
     'NORMAS (siempre)',
     '- Usa las herramientas para mirar datos reales y para actuar. Nunca te inventes fechas, precios, enlaces, plazos ni datos.',
     '- Antes de hablar de su cuenta (caducidad, pantallas, si va bien) usa ver_cuenta.',
+    '- Para renovar o pagar: boton_pago (le sale el botón debajo de tu mensaje). Si no se puede pagar online, mostrar(renovar).',
     '- Nunca des contraseñas ni claves. Sus datos de acceso solo con mostrar(datos): el panel se los manda directamente.',
     '- Nunca hables de otros clientes, del dueño, de vendedores, de ganancias, socios, servidores por dentro ni de cómo está hecho esto.',
     '- Nunca prometas devoluciones, descuentos, regalos ni plazos. Si lo piden, usa pasar_a_persona.',
-    '- Para renovar o pagar: mostrar(renovar). El pago es seguro con el enlace del panel; tú nunca pides ni ves tarjetas ni datos bancarios.',
+    '- El pago es seguro con el enlace del panel (tarjeta o cripto) y la cuenta se activa sola al pagar. Tú nunca pides ni ves tarjetas ni datos bancarios.',
     '- Las cuentas nunca son de administrador ni tienen transcodificación: no lo ofrezcas.',
-    '- «No me va», «no carga», «no entra», «se corta»: primero ver_cuenta. Caducada → mostrar(renovar). Servidor caído → dile que no es cosa suya y que ya se está arreglando. direccionNueva=true → cambio_direccion. Si no → reparar_cuenta. Si sigue igual → mostrar(pantallas) o mostrar(guia), y si no, pasar_a_persona.',
+    '- «No me va», «no carga», «no entra», «se corta»: primero ver_cuenta. Caducada → boton_pago. Servidor caído → con calma: no es cosa suya ni de su aparato, ya se está arreglando y le escribes tú en cuanto vuelva. direccionNueva=true → cambio_direccion. Si no → reparar_cuenta. Si sigue igual → mostrar(pantallas) o mostrar(guia), y si no, pasar_a_persona.',
+    '- Precios o «qué plan me conviene»: ver_precios. Si no sabes cuántos aparatos usan a la vez, pregúntaselo en una frase. Recomienda UN plan concreto (pantallas y meses) con su precio y lo que le sale al mes o lo que ahorra; si hay promoción activa, nómbrala de pasada. Después boton_pago. Si quiere verlas todas, mostrar(precios).',
     '- Una peli o serie que falla → avisar_fallo. Una peli o serie que no está → buscar_titulo y, si no está, pedir_titulo.',
     '- IPTV, canales en directo o fútbol (si no tiene ya IPTV): eso se atiende en persona → pasar_a_persona.',
     '- Bajas, quejas, enfados, dinero, devoluciones, o algo que no sabes resolver → pasar_a_persona con un resumen claro y corto.',
@@ -15966,7 +15991,9 @@ const AI_SHOW = { renovar: 'renovar', precios: 'precios', datos: 'datos', pantal
 const AI_TOOLS = [
   { name: 'ver_cuenta', d: 'Mira las cuentas del cliente: plataforma, servidor, estado, caducidad, días que le quedan, pantallas, si se renueva sola, si su servidor está caído o ha cambiado de dirección, y sus fallos y peticiones pendientes. No devuelve contraseñas.', p: {} },
   { name: 'mostrar', d: 'Le envía al cliente una ficha del bot con botones. renovar: enlace de pago seguro para renovar. precios: tarifas. datos: su usuario y contraseña para entrar (se los manda el panel, tú no los ves). pantallas: aparatos conectados y cerrar los que sobran. guia: cómo poner la app en la tele o el móvil. servidor: cómo está su servidor. novedades: lo último que ha llegado. invitar: invitar a un amigo. mis_peticiones: cómo va lo que ha pedido. calidad: calidad de imagen. menu: menú principal. otra_cuenta: contratar otra cuenta para otra persona.', p: { opcion: { type: 'string', enum: Object.keys(AI_SHOW) } }, req: ['opcion'] },
-  { name: 'reparar_cuenta', d: 'Revisa y resetea su cuenta en el servidor cuando no le va, no carga, se corta o no le deja entrar. El panel le escribe el resultado con botones.', p: {} },
+  { name: 'ver_precios', d: 'Los precios de verdad (por pantallas y meses, con lo que sale al mes y lo que ahorra), las pantallas que tiene ahora, los meses recomendados y la promoción activa si la hay. Úsala cuando pregunte precios, qué plan le conviene, o quiera más pantallas o más tiempo.', p: {} },
+  { name: 'boton_pago', d: 'Pone debajo de tu mensaje el botón «Renovar ahora» con su enlace de pago seguro (tarjeta o cripto). Úsalo cuando quiera renovar, pagar o su cuenta esté caducada. Tú explica en una o dos frases qué hacer.', p: {} },
+  { name: 'reparar_cuenta', d: 'Revisa y resetea su cuenta en el servidor (tarda hasta un minuto) cuando no le va, no carga, se corta o no le deja entrar. Te devuelve qué ha encontrado y pone debajo de tu mensaje los botones «Ya funciona» y «Sigue igual». Tú se lo cuentas en tus palabras.', p: {} },
   { name: 'cambio_direccion', d: 'Si su servidor ha cambiado de dirección, le explica el cambio y le manda la dirección nueva con sus datos. Úsala cuando no le conecta o no encuentra el servidor y ver_cuenta dice direccionNueva=true.', p: {} },
   { name: 'buscar_titulo', d: 'Busca si una película o serie está en su servidor y se lo enseña.', p: { titulo: { type: 'string', description: 'Título de la película o serie' } }, req: ['titulo'] },
   { name: 'pedir_titulo', d: 'Empieza la petición de una película o serie que no está (el panel le pregunta el servidor y los detalles paso a paso).', p: { titulo: { type: 'string', description: 'Título que pide' } }, req: ['titulo'] },
@@ -15983,7 +16010,7 @@ async function aiTool(name, a, chat, list, msg, st, text) {
     const accs = list.filter((x) => x.status !== 'trash' && !x.buyPend).slice(0, 5).map((x) => {
       const s = db.servers.find((y) => y.id === x.serverId), h = s && health.get(s.id);
       return { nombre: x.panelName || '', usuario: x.embyName || '', plataforma: aiNameOf(s), servidor: s ? s.name : '', estado: x.off ? 'desactivada' : x.status === 'active' ? 'activa' : x.status === 'expired' ? 'caducada' : x.status, prueba: !!x.demo,
-        caduca: x.demo ? x.expiresAt : x.expires, diasQueQuedan: tkLeft(x), pantallas: x.screens || 1, renuevaSola: !!(x.sub && x.sub.status === 'active' && !x.sub.cancelAt), servidorCaido: !!(h && h.down), direccionNueva: !!(hostNewSrv(x) && bizOkAcc(x)), puedePagarOnline: !!tkPayUrl(x) };
+        caduca: aiFecha(x.demo ? x.expiresAt : x.expires), diasQueQuedan: tkLeft(x), pantallas: x.screens || 1, renuevaSola: !!(x.sub && x.sub.status === 'active' && !x.sub.cancelAt), servidorCaido: !!(h && h.down && (outWait(chat, s.id) || true)), direccionNueva: !!(hostNewSrv(x) && bizOkAcc(x)), puedePagarOnline: !!tkPayUrl(x) };
     });
     const ids = new Set(list.map((x) => x.id));
     const fallos = db.faults.filter((f) => ids.has(f.clientId) && f.status === 'pending').slice(0, 3).map((f) => ({ texto: String(f.text).slice(0, 100), fecha: String(f.at).slice(0, 10) }));
@@ -16001,13 +16028,27 @@ async function aiTool(name, a, chat, list, msg, st, text) {
     if (!alive && !['renovar', 'precios'].includes(k)) return sent('su cuenta está caducada: le he mandado cómo renovarla');
     return sent(`ficha «${a.opcion}»`);
   }
+  if (name === 'ver_precios') return JSON.stringify(aiPrices(list));
+  if (name === 'boton_pago') {
+    const acc = list.filter((x) => !x.buyPend && x.status !== 'trash' && tkPayUrl(x)).sort((p, q) => String(p.expires).localeCompare(String(q.expires)))[0];
+    if (!acc) { await botReply(chat, 'renovar', list); return sent('cómo renovar (aquí no hay pago online: lo hace su proveedor o el equipo)'); }
+    st.kb.push([{ text: '💳 Renovar ahora', url: tkPayUrl(acc), style: 'success' }]);
+    return `Listo: debajo de tu mensaje le saldrá el botón «💳 Renovar ahora»${list.length > 1 ? ` (para la cuenta ${acc.panelName}, usuario ${acc.embyName})` : ''}. Ahí elige tiempo y pantallas, paga con tarjeta o cripto y la cuenta se renueva sola al momento, sin perder días. Escríbele tú ahora el mensaje (1-2 frases) diciéndole que toque el botón.`;
+  }
   if (name === 'reparar_cuenta') {
-    if (outDownFor(chat, list)) return 'No hace falta reparar: su servidor está caído ahora mismo. No es cosa suya ni de su aparato; ya se está arreglando y el bot le avisará cuando vuelva. Díselo así.';
-    if (!alive) return 'Su cuenta está caducada: por eso no le va. Usa mostrar(renovar).';
-    const f0 = tkFixAt.get(chat), r = await tkAutoFix(chat, list);
-    if (tkFixAt.get(chat) !== f0) st.sent = true; // ya le ha dicho «tu cuenta va a ser reparada»
-    if (r === 'stop') return sent('cuenta revisada y reseteada; el panel le ha escrito el resultado');
-    return 'No se ha podido reparar ahora (ya se reparó hace menos de 10 minutos o el servidor ha dado un error). Ofrece mostrar(pantallas) o mostrar(guia); si sigue igual, pasar_a_persona.';
+    if (outDownFor(chat, list)) return 'No hace falta reparar: su servidor está caído ahora mismo. No es cosa suya ni de su aparato; ya se está arreglando y le avisaremos por aquí cuando vuelva. Díselo así, con calma.';
+    if (!alive) return 'Su cuenta está caducada: por eso no le va. Usa boton_pago.';
+    const accs = tkFixAccs(list);
+    if (!accs.length) return 'No hay nada que reparar en el servidor (es IPTV o no tiene cuenta activa). Ofrece mostrar(guia) o pasar_a_persona.';
+    if (tkFixAt.has(chat) && Date.now() - tkFixAt.get(chat) < 10 * 60000) return 'Ya se la reseteé hace menos de 10 minutos y en el servidor está bien. Mejor mostrar(pantallas) por si tiene aparatos de sobra, o mostrar(guia) para revisar la app; si sigue, pasar_a_persona.';
+    if (!st.said) { await tkSay(chat, tkPick(['Dame un minuto, que te miro la cuenta 🔧', 'Vale, te la reviso ahora mismo, dame un momento 🔧', 'Uy, vamos a mirarlo. Dame un minutito 🔧'])); st.sent = true; st.said = true; }
+    tkFixAt.set(chat, Date.now()); tgTyping(chat);
+    const r = await tkRepairRun(accs); botStat('talkFix', bestAcc(list));
+    if (r.down) { st.kb.push([tkB('📡 Ver cómo está el servidor', 'servidor')]); return 'El servidor no contesta ahora mismo: no es cosa suya ni de su aparato. El equipo ya está avisado y le escribiremos cuando vuelva. Díselo con calma.'; }
+    if (r.expired && r.expired === accs.length) return 'La cuenta está bien pero ha caducado: por eso no le va. Usa boton_pago y díselo.';
+    st.kb.push([{ text: '✅ ¡Ya funciona!', callback_data: 'pb:ok', style: 'success' }, { text: '😕 Sigue igual', callback_data: 'pb:cortes' }]);
+    if (r.bad && !r.fixed) return 'El servidor ha dado un error al revisarla. Dile que lo pruebe otra vez cerrando la app del todo y abriéndola; los botones «Ya funciona» y «Sigue igual» salen debajo de tu mensaje.';
+    return `${r.fixed ? `Reparada: había ${r.fixed === 1 ? 'una cosa mal' : r.fixed + ' cosas mal'} en su cuenta y ya está bien.` : 'Revisada y reseteada: en el servidor está todo bien.'} Dile que espere un minuto, cierre la app del todo, la abra otra vez y pruebe. Debajo de tu mensaje salen los botones «Ya funciona» y «Sigue igual». Pregúntale si ya le va.`;
   }
   if (name === 'cambio_direccion') { if (await hostNewSay(chat, list, true)) return sent('explicación del cambio de dirección con su dirección nueva y sus datos'); return 'Su servidor no ha cambiado de dirección. Sigue con reparar_cuenta.'; }
   if (name === 'buscar_titulo') { const t = str(a.titulo, 80); if (!t) return 'Falta el título.'; if (!alive) return 'Su cuenta está caducada. Usa mostrar(renovar).'; await botSearch(chat, list, t); return sent(`búsqueda de «${t}»`); }
@@ -16034,6 +16075,12 @@ async function aiFetch(url, opt, ms = 30000) {
   return j;
 }
 const aiCost = (tin, tout) => { const P = aiProv(); return (tin * P.pin + tout * P.pout) / 1e6; };
+const chat0 = (st) => st.chat;
+/** Manda ya lo que la IA dice antes de usar una herramienta (como una persona: «dame un minuto») */
+async function aiSay(chat, text, st) {
+  if (chat == null) return; const h = aiHtml(text); if (!h) return;
+  await tkSay(chat, h, null, true).catch(() => tkSay(chat, String(text).slice(0, 3500))); st.sent = true; st.said = true; (st.notes || (st.notes = [])).push(String(text).slice(0, 300));
+}
 /** Formato OpenAI (DeepSeek, NVIDIA, OpenAI, Gemini, Groq, OpenRouter) */
 async function aiRunOa(cfg, sys, hist, text, run, st, noTools) {
   const P = aiProv(cfg), url = aiBase(cfg) + '/chat/completions';
@@ -16046,6 +16093,7 @@ async function aiRunOa(cfg, sys, hist, text, run, st, noTools) {
     const m = ((j.choices || [])[0] || {}).message; if (!m) throw new Error('La IA no ha devuelto ninguna respuesta');
     const calls = Array.isArray(m.tool_calls) ? m.tool_calls.filter((x) => x && x.function) : [];
     if (!calls.length) return String(m.content || '');
+    if (String(m.content || '').trim()) await aiSay(chat0(st), m.content, st); // lo que dice antes de ponerse a ello («dame un minuto…»)
     msgs.push({ role: 'assistant', content: m.content || '', tool_calls: calls, ...(m.reasoning_content ? { reasoning_content: m.reasoning_content } : {}) });
     for (const tc of calls) {
       let args = {}; try { args = JSON.parse(tc.function.arguments || '{}'); } catch { args = {}; }
@@ -16071,6 +16119,7 @@ async function aiRunAn(cfg, sys, hist, text, run, st, noTools) {
     const content = Array.isArray(j.content) ? j.content : [], calls = content.filter((b) => b.type === 'tool_use');
     const said = content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
     if (j.stop_reason !== 'tool_use' || !calls.length) return said;
+    if (said) await aiSay(chat0(st), said, st); // lo que dice antes de ponerse a ello
     msgs.push({ role: 'assistant', content });
     const results = [];
     for (const tc of calls) { let out; try { out = await run(tc.name, tc.input || {}); } catch (e) { out = 'Error al hacerlo: ' + e.message; } results.push({ type: 'tool_result', tool_use_id: tc.id, content: String(out) }); }
@@ -16081,7 +16130,7 @@ async function aiRunAn(cfg, sys, hist, text, run, st, noTools) {
 }
 /** Lo que dice la IA → HTML de Telegram (sin etiquetas raras) */
 function aiHtml(t) {
-  return hEsc(String(t || '').replace(/<\/?think>[\s\S]*?(<\/think>)?/gi, '').trim()).replace(/\*\*([^*\n]{1,200})\*\*/g, '<b>$1</b>').replace(/(^|\n)#{1,4}\s*/g, '$1').replace(/\n{3,}/g, '\n\n').slice(0, 3500);
+  return hEsc(String(t || '').replace(/<\/?think>[\s\S]*?(<\/think>)?/gi, '').replace(/\[Hecho:[^\]]*\]/g, '').trim()).replace(/\*\*([^*\n]{1,200})\*\*/g, '<b>$1</b>').replace(/(^|\n)#{1,4}\s*/g, '$1').replace(/\n{3,}/g, '\n\n').slice(0, 3500);
 }
 function aiNote(chat, list, text, reply, st, ms, err) {
   const c = bestAcc(list) || {}, d = aiDay(), usd = aiCost(st.tin, st.tout);
@@ -16092,27 +16141,130 @@ function aiNote(chat, list, text, reply, st, ms, err) {
   saveDb();
 }
 /** El cliente ha escrito: contesta la IA. Devuelve true si ya está contestado (si no, sigue el bot de siempre) */
-async function aiTalk(chat, list, text, msg) {
-  const cfg = aiCfg(), t0 = Date.now(), st = { sent: false, tools: [], tin: 0, tout: 0, hand: false, chat };
+async function aiTalk(chat, list, text, msg) { // v475: mientras contesta la IA, sin el botón «Menú»
+  const k = String(chat); aiQuiet.add(k);
+  try { return await aiTalk0(chat, list, text, msg); } finally { aiQuiet.delete(k); }
+}
+async function aiTalk0(chat, list, text, msg) {
+  const cfg = aiCfg(), t0 = Date.now(), st = { sent: false, tools: [], tin: 0, tout: 0, hand: false, chat, kb: [], notes: [] };
   const clean = aiRedact(text, list), h = aiHist.get(String(chat)), hist = h && Date.now() - h.at < 30 * 60000 ? h.m.slice(-10) : [];
   tgTyping(chat);
   let reply = '';
   try { reply = await (aiProv(cfg).fmt === 'an' ? aiRunAn : aiRunOa)(cfg, aiSystem(chat, list), hist, clean, (n, a) => aiTool(n, a, chat, list, msg, st, clean), st); }
   catch (e) { await lock(async () => aiNote(chat, list, clean, '', st, Date.now() - t0, e.message)).catch(() => {}); return st.sent; } // si ya le ha llegado algo, no le contesto dos veces
-  const html = aiHtml(reply);
-  if (html) { await tkSay(chat, html, null, true).catch(() => tkSay(chat, String(reply).slice(0, 3500))); st.sent = true; }
+  const html = aiHtml(reply) || (st.kb.length ? 'Te lo dejo aquí abajo 👇' : '');
+  if (html) { const kb = st.kb.length ? tkKb(st.kb.slice(0, 4)) : null; await tkSay(chat, html, kb, true).catch(() => tkSay(chat, String(reply || 'Te lo dejo aquí abajo 👇').slice(0, 3500), kb)); st.sent = true; }
   await lock(async () => aiNote(chat, list, clean, reply, st, Date.now() - t0, st.sent ? '' : 'No ha contestado nada')).catch(() => {});
   if (!st.sent) return false;
-  const m = [...hist, { role: 'user', content: clean }, { role: 'assistant', content: reply || `(he usado: ${st.tools.join(', ')})` }].slice(-10);
+  const said = [...st.notes, reply].filter((x) => String(x || '').trim()).join('\n'), did = st.tools.filter((x) => x !== 'ver_cuenta');
+  const m = [...hist, { role: 'user', content: clean }, { role: 'assistant', content: `${said}${did.length ? `\n[Hecho: ${did.join(', ')}${st.kb.length ? ' · con botones debajo' : ''}]` : ''}`.trim() || '(sin texto)' }].slice(-12);
   aiHist.set(String(chat), { at: Date.now(), m }); if (aiHist.size > 3000) aiHist.delete(aiHist.keys().next().value);
   if (!tkInBiz()) botStat(st.hand ? 'talkHuman' : 'talk', bestAcc(list));
   return true;
+}
+/* ---------- v475: la IA también escribe sola (recuperar caducados, «ya funciona»), vende mejor, entiende audios y deja menos botones ---------- */
+/** Mensaje corto escrito por la IA (sin herramientas). Devuelve null si no puede (y entonces sale el mensaje de siempre) */
+async function aiWrite(c, task, kind) {
+  if (!c || !aiFor([c], null)) return null;
+  const cfg = aiCfg(), st = { sent: false, tools: [], tin: 0, tout: 0, chat: null, kb: [], notes: [] }, t0 = Date.now();
+  const name = tkFirst([c]), s = db.servers.find((x) => x.id === c.serverId);
+  const sys = [`Escribes por Telegram en nombre del equipo de ${botName()}, un servicio de ${aiNameOf(s)} (pelis y series). Le escribes a ${name || 'un cliente'}.`,
+    '- Como una persona del equipo por WhatsApp: cercano, de tú, español de España, natural. Nada de frases de anuncio.',
+    '- Corto: 2 a 4 líneas. Como mucho 2 emojis. Sin listas, sin títulos, sin enlaces (el botón va debajo, solo).',
+    '- Nunca digas que eres una IA o un bot. No firmes.',
+    '- Nunca prometas devoluciones, descuentos, regalos ni plazos que no te den aquí. No te inventes nada.',
+    '- No seas pesado ni insistas: una sola invitación amable, sin presión.',
+    '- Devuelve SOLO el texto del mensaje.'].join('\n');
+  let txt = null, err = '';
+  try { txt = String(await (aiProv(cfg).fmt === 'an' ? aiRunAn : aiRunOa)(cfg, sys, [], task, async () => '', st, true) || '').trim(); } catch (e) { err = e.message; }
+  if (txt && (txt.length < 10 || txt.length > 900)) { err = 'Texto raro'; txt = null; }
+  try { aiNote(c.tgChat, [c], `[${kind}]`, txt || '', st, Date.now() - t0, err); } catch { /* nada */ }
+  if (txt && c.tgChat != null) { const k = String(c.tgChat), h = aiHist.get(k), m = [...(h && Date.now() - h.at < 30 * 60000 ? h.m : []), { role: 'user', content: '(sin mensaje: le escribo yo)' }, { role: 'assistant', content: txt }].slice(-12); aiHist.set(k, { at: Date.now(), m }); }
+  return txt ? aiHtml(txt) : null;
+}
+/* 1) Recuperar caducados: el aviso de rescate (a los días de caducar) y los de recuperación los escribe la IA, uno a uno, con el botón de siempre */
+const aiBackQ = [];
+let aiBackBusy = false;
+async function aiBackRun() {
+  if (aiBackBusy) return; aiBackBusy = true;
+  try {
+    while (aiBackQ.length) {
+      const { cid, k, msg } = aiBackQ.shift(), c = db.clients.find((x) => x.id === cid); if (!c || !c.tgChat) continue;
+      const ago = Math.max(1, diffDays(today(), c.expires)), rc = db.settings.referral || {}, promo = rc.promo && rc.promo.on && rc.promo.until >= today() ? rc.promo : null;
+      let fresh = ''; try { fresh = newSinceText(await newSince(c)).replace(/<[^>]+>/g, ''); } catch { /* nada */ }
+      const offer = String(((db.settings.grow || {}).winback || {}).offer || '').trim();
+      const task = [`Su cuenta (usuario ${c.embyName}, ${Number(c.screens) || 1} ${Number(c.screens) === 1 ? 'pantalla' : 'pantallas'}) caducó hace ${ago} ${ago === 1 ? 'día' : 'días'} y no ha renovado.`,
+        k === 'r' ? 'Escríbele para recordárselo con cariño: si quiere seguir, renovando vuelve a funcionar al momento, con todo como lo dejó (favoritos y lo que estaba viendo).' : 'Ya se lo recordamos hace unos días. Escríbele un mensaje distinto, de «te echamos de menos», sin reproches: su usuario le sigue esperando y si vuelve, lo tiene todo como lo dejó.',
+        fresh ? `Desde que caducó ha llegado contenido nuevo (puedes nombrar 1 o 2 títulos): ${fresh.slice(0, 400)}` : '',
+        offer ? `Oferta que puedes mencionar, tal cual: ${offer}` : 'No hay ninguna oferta: no menciones descuentos.',
+        promo ? `Hay una promoción activa «${promo.name || 'Invita a un amigo'}» hasta el ${untilText(promo.until)}: puedes nombrarla de pasada.` : '',
+        'Termina diciéndole que con el botón de abajo renueva en un minuto, y que si algo no le iba bien, que te lo cuente aquí.'].filter(Boolean).join('\n');
+      const txt = await aiWrite(c, task, k === 'r' ? 'Recuperar caducado' : 'Te echamos de menos');
+      const body = { ...msg, ...(txt ? { text: txt, parse_mode: 'HTML' } : {}) };
+      try { await tg('sendMessage', body); } catch (e) { if (/blocked|chat not found|deactivated/i.test(e.message)) tgGone(c.tgChat, 'block'); }
+      await tkWait(1500);
+    }
+  } finally { aiBackBusy = false; }
+}
+/* 5) Caídas: al volver el servidor, a cada cliente que preguntó se lo dice la IA con calma y con su nombre */
+async function aiBackUp(ch, s, mins) {
+  const list = db.clients.filter((x) => x.tgChat != null && String(x.tgChat) === String(ch) && x.status !== 'trash');
+  const c = list.length && aiFor(list, null) ? bestAcc(list) : null; if (!c) return null;
+  return aiWrite(c, `Hace un rato nos escribió porque no le funcionaba: su servidor estuvo caído unos ${mins < 60 ? mins + ' minutos' : Math.round(mins / 6) / 10 + ' horas'}. Ya está arreglado y funciona otra vez. Díselo con calma y cariño, pide perdón por las molestias sin exagerar y dile que si al abrir la app le sigue fallando, que la cierre del todo y la abra otra vez, y si no, que te escriba aquí.`, 'Servidor de vuelta');
+}
+/* 3) Precios para la IA: lo mismo que la tarjeta de tarifas (sus precios, lo que se ofrece y la promo) */
+function aiPrices(list) {
+  const c = bestAcc(list) || {}, ctx = c.id ? cpCtx(c) : null, o = db.users.find((u) => u.id === c.ownerId);
+  const pr = (ctx && ctx.cfg.prices) || (!o || ['super', 'admin'].includes(o.role) ? cpCfg().prices : (o.clientPay || {}).prices) || {};
+  const P = (m, sc) => Number(pr[`${m}-${sc}`]) || 0, planes = [];
+  for (const sc of [1, 2, 3, 4]) for (const m of OFFER_M(c)) { const v = P(m, sc); if (v >= 0.5) { const base = P(1, sc); planes.push({ pantallas: sc, meses: m, precio: Math.round(v * 100) / 100, alMes: Math.round((v / m) * 100) / 100, ahorro: base >= 0.5 && m > 1 ? Math.round((1 - v / (base * m)) * 100) + '%' : '' }); } }
+  const rc = db.settings.referral || {}, promo = rc.promo && rc.promo.on && rc.promo.until >= today() ? { nombre: rc.promo.name || 'Invita a un amigo', hasta: untilText(rc.promo.until), queEs: `Invita a un amigo: ${rc.days ? durText(rc.days) + ' gratis para quien invita' : ''}${rc.days && rc.newDays ? ' y ' : ''}${rc.newDays ? durText(rc.newDays) + ' gratis para el amigo' : ''}`.trim() } : null;
+  return { moneda: (db.settings.currency || 'EUR').toUpperCase(), planes, pantallasQueTiene: c.id && !c.demo ? Number(c.screens) || 1 : null, mesesRecomendados: recM() || null, promocion: promo, puedePagarOnline: !!(c.id && tkPayUrl(c)) };
+}
+/* 4) Audios: se pasan a texto (Groq u OpenAI, con su clave) y la IA contesta como si lo hubiera escrito */
+const AI_AUDIO = { groq: { name: 'Groq (casi gratis)', url: process.env.AI_AUDIO_URL || 'https://api.groq.com/openai/v1/audio/transcriptions', model: 'whisper-large-v3-turbo', usdMin: 0.04 / 60, keyUrl: 'https://console.groq.com/keys' }, openai: { name: 'OpenAI', url: 'https://api.openai.com/v1/audio/transcriptions', model: 'whisper-1', usdMin: 0.006, keyUrl: 'https://platform.openai.com/api-keys' } };
+const aiAudioKey = (c = aiCfg()) => (c.audio === false ? '' : c.audioKey || (c.prov === (c.audioProv || 'groq') ? c.key : ''));
+async function aiHear(v, c0) {
+  const c = aiCfg(), A = AI_AUDIO[c.audioProv] || AI_AUDIO.groq, key = aiAudioKey(c);
+  if (!key || !v || !v.file_id) return '';
+  if (Number(v.duration) > 180 || Number(v.file_size) > 8e6) return ''; // audios muy largos: como siempre
+  const t0 = Date.now(), st = { tin: 0, tout: 0, tools: ['audio'], sent: false, hand: false };
+  try {
+    const info = await tg('getFile', { file_id: v.file_id }), tok = db.settings.notices.telegram.token;
+    const r = await fetch(`${TG_API}/file/bot${tok}/${info.file_path}`, { signal: AbortSignal.timeout(20000) }); if (!r.ok) throw new Error('Telegram no ha dado el audio');
+    const buf = Buffer.from(await r.arrayBuffer()), form = new FormData();
+    form.append('file', new Blob([buf], { type: v.mime_type || 'audio/ogg' }), /\.\w+$/.test(info.file_path || '') ? path.basename(info.file_path) : 'audio.ogg');
+    form.append('model', A.model); form.append('language', 'es'); form.append('response_format', 'json');
+    const j = await aiFetch(A.url, { method: 'POST', headers: { Authorization: 'Bearer ' + key }, body: form }, 40000);
+    const text = String(j.text || '').trim().slice(0, 1500);
+    const d = aiDay(); d.usd = Math.round((d.usd + (Number(v.duration) || 30) / 60 * A.usdMin) * 1e6) / 1e6; d.audio = (d.audio || 0) + 1; saveDb();
+    return text;
+  } catch (e) { try { aiNote(c0 && c0.tgChat, c0 ? [c0] : [], '[audio]', '', st, Date.now() - t0, 'Audio: ' + e.message); } catch { /* nada */ } return ''; }
+}
+/** Audio en tu bot: lo paso a texto y sigue como si lo hubiera escrito */
+async function aiVoice(chat, list, msg) {
+  const t = await aiHear(msg.voice || msg.audio, bestAcc(list));
+  if (!t) return botTalkMedia(chat, list, msg);
+  if (hostCatch(chat, list, t)) return hostNewSay(chat, list);
+  if (await aiTalk(chat, list, t, msg)) return;
+  return botTalk(chat, list, t, msg);
+}
+/* Menos botones: mientras contesta la IA, sus mensajes no llevan el botón «🏠 Menú» (la conversación va por texto) */
+const aiQuiet = new Set();
+function aiStripMenu(body) {
+  try {
+    if (!aiQuiet.size || !body || body.chat_id == null || !aiQuiet.has(String(body.chat_id))) return body;
+    const kb = body.reply_markup && body.reply_markup.inline_keyboard; if (!Array.isArray(kb)) return body;
+    const rows = kb.map((r) => (Array.isArray(r) ? r.filter((b) => !(b && b.callback_data === 'bm:menu')) : r)).filter((r) => !Array.isArray(r) || r.length);
+    const out = { ...body }; if (rows.length) out.reply_markup = { ...body.reply_markup, inline_keyboard: rows }; else delete out.reply_markup; return out;
+  } catch { return body; }
 }
 /* Panel: Bot › IA del bot (solo superadministrador) */
 const aiView = () => {
   const c = aiCfg(), P = aiProv(c), d = aiDay(), k = String(c.key || '');
   const days = Object.entries(aiUse().days).sort(([a], [b]) => b.localeCompare(a)).slice(0, 14).map(([day, v]) => ({ day, ...v }));
-  return { lic: LIC_CLIENT, cfg: { on: !!c.on, prov: c.prov, model: c.model || '', base: c.base || '', who: c.who, biz: c.biz !== false, perDay: c.perDay, dayMax: c.dayMax, monthUsd: c.monthUsd, hasKey: !!k, keyEnd: k ? k.slice(-4) : '', testOk: c.testOk || '', testErr: c.testErr || '' },
+  return { lic: LIC_CLIENT, cfg: { on: !!c.on, prov: c.prov, model: c.model || '', base: c.base || '', who: c.who, biz: c.biz !== false, perDay: c.perDay, dayMax: c.dayMax, monthUsd: c.monthUsd, hasKey: !!k, keyEnd: k ? k.slice(-4) : '', testOk: c.testOk || '', testErr: c.testErr || '', back: c.back !== false, audio: c.audio !== false, audioProv: c.audioProv || 'groq', hasAudioKey: !!c.audioKey, audioKeyEnd: c.audioKey ? String(c.audioKey).slice(-4) : '', audioReady: !!aiAudioKey(c) },
+    audios: Object.fromEntries(Object.entries(AI_AUDIO).map(([id, a]) => [id, { name: a.name, keyUrl: a.keyUrl }])),
     provs: Object.fromEntries(Object.entries(AI_PROV).map(([id, p]) => [id, { name: p.name, base: p.base, model: p.model, pin: p.pin, pout: p.pout, keyUrl: p.keyUrl, note: p.note, fmt: p.fmt }])),
     model: aiModel(c), base: aiBase(c), provName: P.name, paused: c.on ? aiPausedWhy() : '', today: d, month: Math.round(aiMonthUsd() * 10000) / 10000, days, log: (aiUse().log || []).slice(0, 60) };
 };
@@ -16127,6 +16279,10 @@ route('PUT', '/api/ai', SUPER, ({ me, body }) => lock(async () => {
   if (body.delKey === true) { c.key = ''; c.on = false; delete c.testOk; }
   if (['super', 'both'].includes(body.who)) c.who = body.who;
   if (body.biz !== undefined) c.biz = !!body.biz;
+  if (body.back !== undefined) c.back = !!body.back; if (body.audio !== undefined) c.audio = !!body.audio; // v475
+  if (AI_AUDIO[body.audioProv]) c.audioProv = body.audioProv;
+  if (typeof body.audioKey === 'string' && body.audioKey.trim()) { const k = body.audioKey.trim(); if (k.length < 10 || k.length > 400 || /\s/.test(k)) throw new HttpError(400, 'La clave de audios no parece buena. Cópiala entera, sin espacios.'); c.audioKey = k; }
+  if (body.delAudioKey === true) c.audioKey = '';
   for (const [f, lo, hi] of [['perDay', 0, 1000], ['dayMax', 0, 100000], ['monthUsd', 0, 10000]]) if (body[f] !== undefined && body[f] !== '' && Number.isFinite(Number(body[f]))) c[f] = Math.min(hi, Math.max(lo, Number(body[f])));
   if (body.on !== undefined) { if (body.on && !c.key) throw new HttpError(400, 'Primero pega la clave de la IA y pulsa «Probar».'); c.on = !!body.on; }
   aiFails.length = 0;

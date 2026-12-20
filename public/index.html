@@ -6360,6 +6360,16 @@ function vIaBot() {
         ${test}
         <label class="gr-sw"><input type="checkbox" name="on"${c.on ? ' checked' : ''}><span class="sw"></span><b>IA encendida</b></label>
         <p><button type="button" class="btn primary" data-act="ai-save">Guardar</button> <button type="button" class="btn" data-act="ai-test"${c.hasKey && same ? '' : ' disabled'}>🧪 Probar</button> <button type="button" class="btn" data-act="ai-models"${c.hasKey && same ? '' : ' disabled'}>📋 Ver modelos</button>${c.hasKey ? ' <button type="button" class="btn danger" data-act="ai-delkey">Quitar clave</button>' : ''}</p></div></form>
+    <form class="gr-card c1 on" id="aiExtra" onsubmit="return false"><div class="gr-h"><span class="gr-i">✨</span><div><h3>Lo que hace sola</h3><p>Siempre con naturalidad, como una persona del equipo.</p></div></div>
+      <div class="gr-b"><label class="gr-sw"><input type="checkbox" name="back"${c.back ? ' checked' : ''}><span class="sw"></span><b>💌 Recuperar caducados</b></label>
+        <p class="muted small">A los días de caducar le escribe un mensaje personal (con lo nuevo que ha llegado) y el botón para renovar. Como mucho 2 mensajes por caducidad (a los ${esc((S.d.settings.notices && S.d.settings.notices.chat && S.d.settings.notices.chat.after) || 3)} y a los 7 días). Nunca a quien dijo que no iba a renovar.</p>
+        <p class="muted small">🔴 <b>Caídas del servidor:</b> a quien pregunte se lo explica con calma y, cuando vuelve, le escribe ella. 💎 <b>Precios:</b> recomienda el plan que le encaja y nombra tu promoción si está activa. No hay que tocar nada.</p>
+        <label class="gr-sw"><input type="checkbox" name="audio"${c.audio ? ' checked' : ''}><span class="sw"></span><b>🎤 Entender audios</b></label>
+        <p class="muted small">Pasa los audios de Telegram a texto y contesta como si lo hubiera escrito. Claude no oye audios: hace falta una clave de <b>Groq</b> (casi gratis: unos 0,04 $ por hora de audio) u OpenAI.${c.audioReady ? ' <b>✅ Lista.</b>' : ''}</p>
+        <label class="f">Para los audios<select name="audioProv">${Object.entries(a.audios || {}).map(([id, x]) => `<option value="${id}"${id === c.audioProv ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+        <p class="muted small"><a href="${esc(((a.audios || {})[c.audioProv] || {}).keyUrl || '#')}" target="_blank" rel="noopener">🔑 Crear la clave de audios</a></p>
+        <label class="f">Clave de audios<input name="audioKey" type="password" autocomplete="off" placeholder="${c.hasAudioKey ? `•••• ${esc(c.audioKeyEnd)} (ya guardada)` : 'Pega aquí la clave (Groq: empieza por gsk_)'}"></label>
+        <button type="button" class="btn primary" data-act="ai-save" data-k="extra">Guardar</button></div></form>
     <form class="gr-card c4 on" id="aiLim" onsubmit="return false"><div class="gr-h"><span class="gr-i">🛡️</span><div><h3>A quién y cuánto</h3><p>Si se pasa de un tope, contesta el bot de siempre y te aviso por Telegram.</p></div></div>
       <div class="gr-b"><label class="f">A quién atiende<select name="who"><option value="both"${c.who !== 'super' ? ' selected' : ''}>Mis clientes y los de mis administradores/socios</option><option value="super"${c.who === 'super' ? ' selected' : ''}>Solo mis clientes</option></select></label>
         <label class="gr-sw"><input type="checkbox" name="biz"${c.biz ? ' checked' : ''}><span class="sw"></span><b>En mi chat privado (Telegram Business) también de día</b></label>
@@ -6376,7 +6386,8 @@ function vIaBot() {
 }
 function aiSave(el) {
   const f = $('#aiForm'), l = $('#aiLim'), b = {};
-  if (el.dataset.k === 'lim') { b.who = l.elements.who.value; b.biz = l.elements.biz.checked; for (const k of ['perDay', 'dayMax', 'monthUsd']) b[k] = l.elements[k].value; }
+  if (el.dataset.k === 'extra') { const x = $('#aiExtra'); b.back = x.elements.back.checked; b.audio = x.elements.audio.checked; b.audioProv = x.elements.audioProv.value; if (x.elements.audioKey.value.trim()) b.audioKey = x.elements.audioKey.value.trim(); }
+  else if (el.dataset.k === 'lim') { b.who = l.elements.who.value; b.biz = l.elements.biz.checked; for (const k of ['perDay', 'dayMax', 'monthUsd']) b[k] = l.elements[k].value; }
   else { b.prov = f.elements.prov.value; b.model = f.elements.model.value; b.base = f.elements.base.value; if (f.elements.key.value.trim()) b.key = f.elements.key.value.trim(); b.on = f.elements.on.checked; }
   el.disabled = true;
   api('PUT', '/api/ai', b).then((r) => { S.ai = { ...r, at: Date.now() }; S.aiProv = null; toast('✅ Guardado'); render(); }, (e) => { toast(e.message, true); el.disabled = false; });
@@ -9005,6 +9016,8 @@ document.addEventListener('submit', async (e) => {
 /* ---------- Novedades: lo que ha ido cambiando en el panel (lo más nuevo arriba) ---------- */
 let MAIN_PANEL = true; /* v404: false en los paneles alquilados */
 const NEWS = [
+  { v: 475, d: '2026-12-20', items: ['🧠 <b>La IA del bot hace más cosas sola</b> (Bot › IA del bot › Lo que hace sola): escribe a los caducados un mensaje personal para que vuelvan, recomienda el plan que encaja al preguntar precios (y nombra tu promoción), entiende los audios de Telegram (con una clave de Groq, casi gratis) y, si se cae un servidor, se lo explica con calma a quien pregunte y le escribe cuando vuelve. Mientras habla la IA, sus mensajes van sin el botón «Menú»: la conversación va por texto'] },
+  { v: 474, d: '2026-12-20', items: ['🧠 <b>IA del bot más natural</b>: contesta como una persona del equipo (corto, al grano, sin repetir, fechas en palabras), avisa «dame un minuto» antes de revisar la cuenta y luego cuenta en sus palabras qué ha encontrado, y para renovar escribe ella el mensaje con el botón de pago debajo (en vez de las fichas de siempre). Recuerda lo que ya te ha mandado para no repetirlo'] },
   { v: 473, d: '2026-12-20', items: ['💎 <b>Tarifas del bot más bonitas</b>: al pedir precios o «Quiero contratar», el bot manda una <b>imagen</b> clara con un recuadro por pantallas, el descuento y lo que sale <b>al mes</b>, con un texto corto y los botones. Si la imagen fallara, manda un texto nuevo más ordenado (un precio por línea).'] },
   { v: 472, d: '2026-12-20', items: ['🔧 Arreglado: en Bot › IA del bot, los botones «Probar» y «Ver modelos» daban «Formato no admitido»'] },
   { v: 471, d: '2026-12-19', items: ['🧠 <b>IA del bot</b> (Bot › IA del bot): tus clientes hablan con el bot con sus palabras y les contesta como una persona, usando lo que ya hace el bot (mirar su cuenta, renovar, reparar, cambio de dirección, pantallas, peticiones y fallos). Eliges la IA (DeepSeek, NVIDIA gratis, Claude, OpenAI, Gemini, Groq u OpenRouter), pegas tu clave, pruebas y la enciendes. Con topes de gasto y la lista de lo que ha hecho. Apagada o si falla, el bot contesta como siempre. De momento solo para tus clientes y los de tus socios'] },
