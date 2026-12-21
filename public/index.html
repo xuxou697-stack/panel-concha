@@ -2458,6 +2458,7 @@ body{--pc:var(--brand,#3fa9f5)} body.jf{--pc:#a46bff} body.px{--pc:#e5a00d}
 .fu-bottom{display:flex;justify-content:center;margin:16px 0 0}
 .ak-k{display:flex;gap:10px;justify-content:space-between;align-items:flex-start;padding:9px 0;border-top:1px dashed var(--line,#1f2937)}.ak-k>div{min-width:0;overflow-wrap:anywhere}
 .ak-fix{margin-top:6px}
+.sg-chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 14px}.sg-chip{font-size:13px;padding:5px 10px;border-radius:99px;background:rgba(148,163,184,.12);border:1px solid rgba(148,163,184,.2)}.sg-box p{margin:0 0 8px}
 .ak-hk{margin:6px 0 0;overflow-wrap:anywhere}
 .ak-btns{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.ak-sug{background:rgba(250,204,21,.05);border-radius:12px;padding:10px;border-top:none;margin-bottom:6px}
 .fu-why{margin:-2px 0 10px;font-size:13px;padding:6px 10px;border-radius:10px;background:rgba(234,179,8,.1);color:#fde68a;display:inline-block}
@@ -8312,10 +8313,25 @@ function vApariencia() {
   ${ajSections().brand.replace('<h2>Marca del panel</h2>', '<h2>Marca y colores</h2>')}`;
 }
 /* ---------- Ajustes: Notificaciones ---------- */
+/* v495: grupo del equipo con apartados */
+function sgCard() {
+  const g = S.d.settings.staffGroup, on = g && g.on !== false && g.chat, bot = (S.d.settings.notices.telegram || {}).bot;
+  const T = [['🎬', 'Fallos de contenido'], ['🙋', 'Peticiones'], ['💬', 'Mensajes de clientes'], ['💶', 'Pagos y renovaciones'], ['🎁', 'Demos'], ['📊', 'Resúmenes'], ['🖥️', 'Servidores'], ['🔐', 'Seguridad y sistema']];
+  const chips = T.map(([e, t]) => `<span class="sg-chip">${e} ${t}</span>`).join('');
+  if (on) return `<section><h2>📂 Grupo del equipo</h2><div class="panel pad sg-box"><p>✅ <b>Conectado a «${esc(g.title)}»</b>. Todo lo que el panel os manda a ti y a tu socio llega ahí, ordenado:</p><div class="sg-chips">${chips}</div>
+    <label class="gr-sw"><input type="checkbox" data-act="sg-urg"${g.privUrgent !== false ? ' checked' : ''}><span class="sw"></span><b>Lo urgente, también por privado</b></label><p class="muted small">Un servidor caído o un problema con un pago os llega también a cada uno por privado, para no perderlo. Si lo apagas, todo va solo al grupo.</p>
+    <p class="muted small">💬 Para contestar a un cliente desde el grupo: mantén pulsado su mensaje › <b>Responder</b>. Si hablas tú con el bot por privado, te contesta a ti.</p>
+    <button type="button" class="btn sm ghost" data-act="sg-off">Desconectar el grupo</button></div></section>`;
+  return `<section><h2>📂 Grupo del equipo</h2><div class="panel pad sg-box"><p>¿Te llega todo mezclado? Crea un grupo solo para ti y tu socio y el panel lo ordena en apartados:</p><div class="sg-chips">${chips}</div>
+    <ol class="fd-steps"><li><b>Crea un grupo en Telegram</b><span>Solo con tu socio. Ponle de nombre, por ejemplo, «Panel · Avisos».</span></li>
+      <li><b>Activa los Temas</b><span>Editar grupo › <b>Temas</b> (encendido).</span></li>
+      <li><b>Añade el bot como administrador</b><span>${bot ? '@' + esc(bot) : 'Tu bot'}, con permiso para <b>gestionar temas</b>.</span></li>
+      <li><b>Escribe <code>/avisos</code> en el grupo</b><span>El panel crea los apartados solo y empieza a mandar ahí.</span></li></ol></div></section>`;
+}
 function vNotifs() {
   const al = S.d.settings.alerts;
   const row = (on, t, hint, view) => `<div class="k ${on ? 'ok' : 'todo'}">${ic(on ? 'check' : 'alert')}<div>${t}<small>${hint}</small></div><button class="btn sm" data-view="${view}">Configurar</button></div>`;
-  return head('Notificaciones', 'Avisos a tus clientes y alertas para ti.') + `
+  return head('Notificaciones', 'Avisos a tus clientes y alertas para ti.') + (isSuper() ? sgCard() : '') + `
   <section><h2>Alertas del panel</h2><div class="panel pad"><div class="klist">
     ${row(al.transcode.on, 'Control de transcodificación', al.transcode.on ? 'Encendido' + (al.transcode.stop ? ': detiene la reproducción' : ': solo avisa') : 'Apagado', 'altrans')}
     ${row(al.sessions.on, 'Sesiones excedidas', al.sessions.on ? 'Encendido' + (al.sessions.stop ? ': detiene la reproducción' : ': solo avisa') : 'Apagado', 'tiempos')}
@@ -9140,6 +9156,7 @@ document.addEventListener('submit', async (e) => {
 /* ---------- Novedades: lo que ha ido cambiando en el panel (lo más nuevo arriba) ---------- */
 let MAIN_PANEL = true; /* v404: false en los paneles alquilados */
 const NEWS = [
+  { v: 495, d: '2026-12-21', items: [], own: ['📂 Grupo del equipo con apartados: crea un grupo de Telegram con Temas para ti y tu socio, añade el bot de administrador y escribe /avisos. El panel crea solo los apartados (fallos de contenido, peticiones, mensajes de clientes, pagos, demos, resúmenes, servidores y sistema) y manda cada aviso a su sitio, una sola vez para los dos', '💬 Desde el grupo contestáis a los clientes (Responder a su mensaje) y los botones funcionan igual', '🔔 Lo urgente (servidor caído, problemas con un pago) os sigue llegando también por privado (se cambia en Ajustes › Notificaciones)'] },
   { v: 494, d: '2026-12-21', items: [], own: ['🤖 Tu chat privado y el bot: cuando un cliente demuestra quién es (usuario y contraseña), su Telegram queda apuntado en su cuenta: si luego abre el bot por su cuenta, le reconoce al momento aunque no use el botón', '✨ Lo de «únete a tu bot» va ahora en un solo mensaje claro (antes el botón salía dos veces)', '🔔 Si al día siguiente todavía no se ha unido, se lo recordamos una sola vez en tu chat privado'] },
   { v: 493, d: '2026-12-21', items: ['🛒 Bot › API para tu bot: nueva tarjeta «Esperando el pago» con las cuentas preparadas que aún no han pagado (del botón «Comprar» del bot y de la API): plan, cuánto les queda, su enlace y botón para anular', '🛡️ API: tope de altas pendientes por hora con cada clave (10 por defecto, se cambia en «📣 Avisos»), contra abusos', '🔁 API: con la cabecera Idempotency-Key, si el bot repite la petición no se crea otra cuenta', '🔄 API: POST /api/v1/clients/{id}/paylink da el enlace para renovar pagando con el plan ya marcado (sin gastar créditos)', '📣 API: avisos a tu bot (webhook) cuando alguien paga, una cuenta caduca en 3 días o un servidor se cae o vuelve. Se pone en cada clave con «📣 Avisos»'] },
   { v: 492, d: '2026-12-21', items: ['🤖 API para bots: altas pendientes de pago. POST /api/v1/clients/pending (o «pending»: true) crea la cuenta APAGADA con su enlace de pago (con el plan ya marcado); se enciende sola al pagar y, si no paga en el plazo (1 a 48 h), se borra sola. Opcional: aviso a tu bot (callbackUrl) cuando paga o caduca', '🗑️ API: DELETE /api/v1/clients/{id}/pending anula una demo o un alta pendiente (nunca toca cuentas activas, pagadas o con un pago en curso)', '🖥️ API: GET /api/v1/servers ahora dice cuántas cuentas activas tiene cada servidor y las plazas libres'] },
@@ -12310,6 +12327,8 @@ document.addEventListener('click', (e) => {
   if (a === 'ai-delkey') { openDlg({ title: 'Quitar clave', body: '<p>La IA se apaga y el bot contesta como siempre. ¿Seguro?</p>', submit: 'Quitar', danger: true, onSubmit: async () => { const r = await api('PUT', '/api/ai', { delKey: true }); S.ai = { ...r, at: Date.now() }; render(); return 'Clave quitada'; } }); return; }
   if (a === 'ai-logclr') { api('DELETE', '/api/ai/log').then((r) => { S.ai = { ...r, at: Date.now() }; render(); }, (e) => toast(e.message, true)); return; }
   if (a === 'ak-copy') { copyText(S.akKey || '', null, true).then(() => toast('Clave copiada'), (x) => toast(x.message, true)); return; }
+  if (a === 'sg-urg') { api('PUT', '/api/staff-group', { privUrgent: el.checked }).then(async () => { await reload(); toast('Guardado'); }, (e) => toast(e.message, true)); return; } // v495
+  if (a === 'sg-off') { dConfirm('Desconectar el grupo', 'Los avisos volverán a llegaros por privado, como antes. Para volver a conectarlo, escribe /avisos en el grupo.', 'Desconectar', async () => { await api('PUT', '/api/staff-group', { on: false }); await reload(); toast('Desconectado'); }); return; }
   if (a === 'ak-hook') { apiHookDlg(el.dataset.id); return; } // v493
   if (a === 'ak-htest') { el.disabled = true; api('PUT', '/api/api-keys/' + el.dataset.id + '/hook', { test: true }).then((r) => toast(r.status >= 200 && r.status < 300 ? '✅ Aviso de prueba recibido por tu bot' : `⚠️ Tu bot no lo ha recibido bien (${r.status || 'sin respuesta'})`, !(r.status >= 200 && r.status < 300)), (e) => toast(e.message, true)).finally(() => { el.disabled = false; apiLoad(); }); return; }
   if (a === 'ak-pcopy') { navigator.clipboard.writeText(el.dataset.url).then(() => toast('📋 Enlace copiado'), () => toast(el.dataset.url)); return; }
