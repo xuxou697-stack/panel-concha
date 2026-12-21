@@ -1470,7 +1470,8 @@ async function lifecycle() {
       if (c.status === 'trash') {
         const days = diffDays(t, c.trashedAt || t);
         const dfKeep = c.demo && c.tgChat && c.demoEndAt && dfOn() && !(c.dfSent || []).includes('f3') && Date.now() - Date.parse(c.demoEndAt) < 5 * 86400000 ? 4 : 0; // v309: se guarda hasta su 2.º mensaje
-        if (c.demo ? days >= Math.max(demoPurgeDays, dfKeep) : (purgeDays > 0 && days >= purgeDays)) {
+        const dfHold = c.demo && (c.dfSent || []).includes('f3') && Date.now() < Date.parse(c.dfF3At || c.demoEndAt) + DF_HOLD_MS; // v488: tras el mensaje de los 3 días, 2 días más (antes se borraba a los minutos y el enlace ya no valía)
+        if (c.demo ? days >= Math.max(demoPurgeDays, dfKeep) && !dfHold : (purgeDays > 0 && days >= purgeDays)) {
           await deleteEmbyUser(c);
           db.clients = db.clients.filter((x) => x.id !== c.id);
           addLog('eliminada', c, c.demo ? 'Demo eliminada de Emby' : `Eliminada definitivamente tras ${purgeDays} días en la papelera`);
@@ -4068,6 +4069,8 @@ async function winbackTg(c, d) {
   return { chat_id: c.tgChat, text, disable_web_page_preview: true, reply_markup: { inline_keyboard: [[{ text: '🙋 Quiero volver, escríbeme', callback_data: 'wb:' + c.id }]] } };
 }
 /** v309: segunda oportunidad para las demos: al día siguiente y a los 3 días de terminar, con lo nuevo y el botón para quedarse */
+const DF_HOLD_MS = 2 * 86400000; // v488
+const dfHoldTxt = () => { const d = new Date(Date.now() + DF_HOLD_MS); return `${d.getDate()}/${d.getMonth() + 1}`; };
 const dfOn = () => { const f = (db.settings.grow || {}).demoFollow; return !f || f.on !== false; };
 async function demoFollowTg(c, k) {
   const nm = botName(), first = String(c.panelName || '').split(/\s+/)[0], w = demoWatch(c);
@@ -4076,7 +4079,7 @@ async function demoFollowTg(c, k) {
   const pay = cpEligible(c) && cpScreens(c, cpCtx(c)).length && siteBase();
   const L = k === 'f1'
     ? [`🍿 <b>${first ? hEsc(first) + ', ¿te' : '¿Te'} quedaste con ganas?</b>`, '', `Ayer terminó tu prueba en ${hEsc(nm)}. Tu usuario <b>${hEsc(c.embyName)}</b> sigue guardado${w.top ? `, y también por dónde ibas con <b>«${hEsc(w.top)}»</b>` : ', con todo como lo dejaste'}.`]
-    : [`🎬 <b>${first ? hEsc(first) + ', mira' : 'Mira'} lo que te estás perdiendo</b>`, '', `⏳ Tu usuario <b>${hEsc(c.embyName)}</b> se borra pronto. Si vuelves hoy, lo tienes todo como lo dejaste.`];
+    : [`🎬 <b>${first ? hEsc(first) + ', mira' : 'Mira'} lo que te estás perdiendo</b>`, '', `⏳ Tu usuario <b>${hEsc(c.embyName)}</b> se guarda solo hasta el <b>${dfHoldTxt()}</b>. Si vuelves antes, lo tienes todo como lo dejaste.`];
   if (fresh) L.push('', hEsc(fresh));
   L.push('', pay ? '🚀 <b>Vuelve en 1 minuto:</b> pagas con el enlace y sigues al momento ⚡' : '🙋 ¿Quieres volver? Pulsa el botón y te escribimos.');
   const kb = [...(pay ? [[{ text: k === 'f1' ? '🚀 Quiero volver' : '🚀 Volver hoy', url: cpLink(c) }]] : []), [{ text: '🙋 Prefiero que me escribas', callback_data: 'wb:' + c.id }]];
@@ -4132,6 +4135,10 @@ async function dwAnswer(chat, data, mid) {
     pienso: ['¡Claro, sin prisa! 😊', '', `Tu usuario <b>${hEsc(c.embyName || '')}</b> se guarda unos días, con todo como lo dejaste. Cuando quieras, un toque y sigues:`, [buyB]],
     otro: ['¡Gracias por decírnoslo! 🙏', '', 'Si un día te apetece volver, aquí estaremos 💛', []],
   }[k];
+  if (aiCfg().why !== false && aiFor([c], chat)) { // v489: le contesta la IA, como una conversación
+    const how = { entrar: 'No pudo entrar: ofrécele ayudarle paso a paso ahora mismo; pregúntale en qué aparato lo intentó y guíale (guia_aparato / mostrar(datos)).', tiempo: 'No le dio tiempo a probarlo: entiéndelo, cuéntale que con el botón vuelve con su mismo usuario y todo como lo dejó (boton_pago).', precio: 'Le parece caro: sin discutir, recomiéndale el plan que más le compensa con su precio real (ver_precios) y por qué; si sirve, que cuanto más tiempo, más barato sale el mes. Dale boton_pago.', contenido: 'No vio lo que buscaba: pregúntale qué título buscaba; si no está, que lo puede pedir (pedir_titulo). Cuéntale que llegan novedades cada día.', cortes: 'Le iba lento o con cortes: ayúdale a arreglarlo (cerrar la app, otra app como Moonfin, reiniciar el router) y pregúntale en qué aparato.', pienso: 'Se lo está pensando: sin presión; dile que su usuario se guarda unos días con todo como lo dejó y que si tiene alguna duda, te la pregunte aquí.', otro: 'Ha dicho «otro motivo»: pregúntale con cariño qué fue, para mejorar.' }[k];
+    if (await aiTalk(chat, [c], `(Al terminar su prueba gratis le preguntamos qué le faltó para quedarse y ha tocado: «${r[1]}». ${how} Corto y cercano.)`, null).catch(() => false)) return;
+  }
   const kb2 = A[3].length ? { inline_keyboard: A[3] } : undefined;
   return tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: A.slice(0, 3).join('\n'), ...(kb2 ? { reply_markup: kb2 } : {}) }).catch(() => {});
 }
@@ -4169,7 +4176,7 @@ async function demoFollowSend() {
     const h = (Date.now() - Date.parse(c.demoEndAt)) / 3600000, sent = c.dfSent || [];
     const k = f.d1 !== false && h >= 20 && h < 60 && !sent.includes('f1') ? 'f1' : f.d3 !== false && h >= 68 && h < 110 && !sent.includes('f3') ? 'f3' : '';
     if (!k) continue;
-    try { const m = await demoFollowTg(c, k), aiT = k === 'f1' ? await aiDemoEnd(c, 'f1').catch(() => null) : null; if (aiT) m.text = aiT; /* v476: el del día siguiente lo escribe la IA */ await tg('sendMessage', m); c.dfSent = [...sent, k]; n++; addLog('aviso', c, k === 'f1' ? 'Demo: mensaje del día siguiente enviado' : 'Demo: mensaje de los 3 días enviado', null); }
+    try { const m = await demoFollowTg(c, k), aiT = await aiDemoEnd(c, k).catch(() => null); if (aiT) m.text = aiT; /* v476: el del día siguiente lo escribe la IA; v488: y el de los 3 días también */ await tg('sendMessage', m); c.dfSent = [...sent, k]; if (k === 'f3') c.dfF3At = new Date().toISOString(); n++; addLog('aviso', c, k === 'f1' ? 'Demo: mensaje del día siguiente enviado' : 'Demo: mensaje de los 3 días enviado', null); }
     catch (e) { if (/blocked|chat not found|deactivated/i.test(e.message)) delete c.tgChat; else break; }
   }
   if (n) saveDb();
@@ -6971,7 +6978,20 @@ async function botCallback(cq) {
   }
   if (data.startsWith('wb:')) { // v263: «quiero volver» desde el mensaje de recuperación
     const c = db.clients.find((x) => x.id === Number(data.slice(3)));
-    if (!c || String(c.tgChat) !== String(chat)) return;
+    if (!c) { // v488: su demo o su cuenta ya no está: te avisamos igual, para no perderle
+      const fr = cq.from || {}, who = [fr.first_name, fr.last_name].filter(Boolean).join(' ') || 'Alguien', nick = fr.username ? ' (@' + fr.username + ')' : '';
+      const txt = `🙋 ${who}${nick} quiere volver.\n\nPulsó «Escríbeme» en un mensaje de recuperación, pero su cuenta de prueba ya estaba borrada. Escríbele y hazle una nueva.`;
+      const kb = { inline_keyboard: [[{ text: '💬 Escribirle', url: fr.username ? 'https://t.me/' + fr.username : 'tg://user?id=' + (fr.id || chat) }]] };
+      for (const u of db.users.filter((x) => !x.disabled && x.role === 'super')) for (const ch of userChats(u)) tg('sendMessage', { chat_id: ch, text: txt, reply_markup: kb }).catch(() => tg('sendMessage', { chat_id: ch, text: txt }).catch(() => {}));
+      return tg('sendMessage', { chat_id: chat, text: '🙌 ¡Genial! Ya hemos avisado y te escribimos enseguida para dejártelo listo.' }).catch(() => {});
+    }
+    if (String(c.tgChat) !== String(chat)) return;
+    if (aiCfg().wb !== false && aiFor([c], chat)) { // v489: le contesta la IA al momento; solo te avisa si hace falta una persona
+      const first = !c.wantsBack;
+      if (first) await lock(async () => { c.wantsBack = new Date().toISOString(); addLog('aviso', c, '🤖 Pulsó «Escríbeme» en un mensaje de recuperación: le atiende la IA', null); saveDb(); });
+      const ctx = c.demo ? `su prueba gratis terminó${c.demoEndAt ? ' el ' + aiFecha(c.demoEndAt) : ''} y no se ha quedado` : c.status === 'active' ? `su cuenta está activa hasta el ${aiFecha(c.expires)}` : `su cuenta caducó el ${aiFecha(c.expires)}`;
+      if (await aiTalk(chat, [c], `(Acaba de pulsar «Prefiero que me escribas» en un mensaje nuestro para que vuelva: ${ctx}. Escríbele tú ahora, como una persona del equipo: salúdale con cariño, pregúntale en una frase qué le frenó o qué necesita, y si quiere volver dale boton_pago. Resuelve sus dudas. Solo si pide hablar con una persona o no puedes ayudarle, pásaselo al equipo.)`, null).catch(() => false)) return;
+    }
     if (!c.wantsBack) {
       await lock(async () => { c.wantsBack = new Date().toISOString(); addLog('aviso', c, 'Quiere volver (pulsó el botón del mensaje de recuperación)', null); saveDb(); });
       const ow = db.users.find((u) => u.id === c.ownerId);
@@ -11398,7 +11418,8 @@ async function sdTick() {
       c.sdHelp = true; let inside = !!c.seenAt;
       const s = db.servers.find((x) => x.id === c.serverId);
       if (!inside && s && c.embyId) { try { const u = await emby(s, 'GET', `/Users/${c.embyId}`); inside = !!(validDate(u && u.LastActivityDate) || validDate(u && u.LastLoginDate)); } catch { inside = true; /* sin datos: mejor no molestar */ } }
-      if (!inside) await tg('sendMessage', { chat_id: c.tgChat, parse_mode: 'HTML', text: `🙋 <b>¿Ya has podido entrar?</b>\n\nTodavía no te vemos dentro 😊 Es muy fácil: elige tu aparato y te digo los pasos, con tus datos listos para copiar.\n\n⏳ Te quedan <b>${Math.floor(left / 3600000) ? Math.floor(left / 3600000) + ' h ' : ''}${Math.floor((left % 3600000) / 60000)} min</b> de prueba.`, reply_markup: sdDevKb(c) }).catch(() => {});
+      const aiH = !inside ? await aiDemoHola(c, 'help', left).catch(() => null) : null; // v489
+      if (!inside) await tg('sendMessage', { chat_id: c.tgChat, parse_mode: 'HTML', text: aiH || `🙋 <b>¿Ya has podido entrar?</b>\n\nTodavía no te vemos dentro 😊 Es muy fácil: elige tu aparato y te digo los pasos, con tus datos listos para copiar.\n\n⏳ Te quedan <b>${Math.floor(left / 3600000) ? Math.floor(left / 3600000) + ' h ' : ''}${Math.floor((left % 3600000) / 60000)} min</b> de prueba.`, reply_markup: sdDevKb(c) }).catch(() => {});
     }
     if (!c.sdHour && cf.nudgeHour !== false && (Number(c.sdHours) || 4) >= 2 && left <= 60 * 60000 && left > 5 * 60000) {
       c.sdHour = true;
@@ -11489,7 +11510,8 @@ async function sdCreate(chat, from, src = '') {
     let sent = false;
     try { await tgPhoto(chat, demoCard(c, s, hours, when), cap2, acts(true), true); sent = true; }
     catch (e) { try { await tgPhoto(chat, demoCard(c, s, hours, when), cap2, acts(false), true); sent = true; } catch (e2) { console.error('Demo (tarjeta):', e2.message); await sendOld(); } }
-    if (sent) await tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: `📺 <b>¿En qué dispositivo quieres disfrutar de ${nm}?</b>\n\nElige el tuyo y te explico los pasos 👇`, reply_markup: { inline_keyboard: sdDevRows() } }).catch(() => {});
+    const aiHi = sent ? await aiDemoHola(c, 'hola').catch(() => null) : null; // v489: la escribe la IA
+    if (sent) await tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: aiHi || `📺 <b>¿En qué dispositivo quieres disfrutar de ${nm}?</b>\n\nElige el tuyo y te explico los pasos 👇`, reply_markup: { inline_keyboard: sdDevRows() } }).catch(() => {});
     if (gv && gv.tgChat) tg('sendMessage', { chat_id: gv.tgChat, parse_mode: 'HTML', text: `🎉 <b>${hEsc(full.split(' ')[0])}</b> ya está usando la prueba que le has regalado.${sdGiftRew() ? `\n\n🎁 ${refMinTxt() ? `Si contrata ${refMinTxt()}` : 'Si se queda con nosotros'}, <b>te regalamos ${sdGiftRewTxt()}</b>. ¡Crucemos los dedos! 🤞` : ''}\n\n¡Gracias por recomendarnos! 💛`, reply_markup: { inline_keyboard: [[{ text: '🎟️ Regalar otra', callback_data: 'bm:regalo' }, { text: '🏠 Menú', callback_data: 'bm:menu' }]] } }).catch(() => {}); // v303
     const txt = `🤖 <b>Demo automática</b>: ${hEsc(full)}${from && from.username ? ' (@' + hEsc(from.username) + ')' : ''}\n${hEsc(s.name)} · ${sdHoursText(hours)} · usuario <code>${hEsc(c.embyName)}</code>${ln ? `\n🔗 Viene de: <b>${hEsc(ln.name)}</b>` : gv ? '' : '\n🔗 Viene de: <b>Enlace general</b> <i>(o escribió al bot directamente)</i>'}${gv ? `\n🎟️ Regalo de tu cliente <b>${hEsc(gv.panelName)}</b>` : ''}\nHoy van ${sdToday()}${cf.perDay ? ' de ' + cf.perDay : ''}.`;
     for (const u of db.users.filter((x) => !x.disabled && x.role === 'super')) for (const ch of userChats(u)) tg('sendMessage', { chat_id: ch, text: txt, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: '⏸️ Pausar las demos', callback_data: 'sdx:off' }]] } }).catch(() => {}); // v296: pausar con un toque
@@ -12299,6 +12321,7 @@ async function cpPaid(o, via) {
   if (c.tgChat) { if (o.wasDemo && !c.buyExtraOf && animOn('family') && (o.famAnim = true)) tgAnim(c.tgChat, 'family').catch(() => {}).then(() => receiptTg(c, o)); else receiptTg(c, o); } // v371: animación de bienvenida al nuevo cliente
   if (!wasBuy && !o.wasDemo && !c.buyExtraOf && c.tgChat && aiInviteOk(c)) setTimeout(() => aiInvitePing(c, `Acaba de renovar su cuenta (${Number(o.months) === 1 ? '1 mes' : (Number(o.months) || '') + ' meses'}) y ya le ha llegado el recibo. Dale las gracias por seguir con nosotros, en una frase.`).catch((e) => console.error('IA (invitar):', e.message)), Number(process.env.AI_INV_WAIT_MS) || 90000); // v476
   if (wasBuy && c.tgChat) setTimeout(() => buyWelcome(c, o).catch((e) => console.error('Alta (datos):', e.message)), 2500); // v358: sus datos, después del recibo
+  if (c.tgChat && !c.buyExtraOf && (wasBuy || o.wasDemo || !aiInviteOk(c))) setTimeout(() => aiThanks(c, o, wasBuy || o.wasDemo).catch((e) => console.error('IA (gracias):', e.message)), Number(process.env.AI_THX_WAIT_MS) || (wasBuy ? 120000 : 60000)); // v489
   if (c.sdGift && !c.sdGiftRewarded && (Number(o.months) || 0) >= refMin()) sdGiftReward(c, null); // v377: con el mínimo de meses // v303/v346: el amigo al que regaló la prueba se ha hecho cliente → Plan amigo
   return true;
 }
@@ -15980,7 +16003,7 @@ const AI_PROV = {
   groq: { name: 'Groq', fmt: 'oa', base: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-20b', pin: 0.17, pout: 0.36, keyUrl: 'https://console.groq.com/keys', note: 'Muy rápido. Tiene un poco gratis.' },
   openrouter: { name: 'OpenRouter', fmt: 'oa', base: 'https://openrouter.ai/api/v1', model: 'google/gemini-3.1-flash-lite', pin: 0.25, pout: 1.5, keyUrl: 'https://openrouter.ai/keys', note: 'Una sola clave para muchos modelos.' , vision: true },
 };
-const AI_DEF = { on: false, prov: 'deepseek', model: '', base: '', key: '', who: 'both', biz: true, perDay: 40, dayMax: 600, monthUsd: 5, back: true, audio: true, audioProv: 'groq', audioKey: '', demo: true, invite: true, guest: true, soon: true, daily: true };
+const AI_DEF = { on: false, prov: 'deepseek', model: '', base: '', key: '', who: 'both', biz: true, perDay: 40, dayMax: 600, monthUsd: 5, back: true, audio: true, audioProv: 'groq', audioKey: '', demo: true, invite: true, guest: true, soon: true, daily: true, wb: true, why: true, thanks: true, hola: true };
 const aiCfg = () => { if (!db.aiCfg || typeof db.aiCfg !== 'object') db.aiCfg = {}; const c = db.aiCfg; for (const k of Object.keys(AI_DEF)) if (c[k] === undefined) c[k] = AI_DEF[k]; return c; };
 const aiProv = (c = aiCfg()) => AI_PROV[c.prov] || AI_PROV.deepseek;
 const aiModel = (c = aiCfg()) => String(c.model || aiProv(c).model);
@@ -16621,20 +16644,49 @@ function aiStripMenu(body) {
 const aiFxAt = new Map(); // v477: última animación por chat (como mucho 1 cada 20 min)
 const aiDemoOn = (c) => !!(c && c.demo && aiCfg().demo !== false && c.tgChat != null && aiFor([c], null));
 /** El final de la prueba lo escribe la IA: lo que ha visto, un plan que le encaja con su precio real y el botón de siempre */
+/** v489: bienvenida al hacerse cliente y gracias al renovar, escritos por la IA (después del recibo; sin repetir más de 1 vez cada 20 días) */
+async function aiThanks(c, o, isNew) {
+  if (aiCfg().thanks === false || c.tgChat == null || c.leftWhy || !aiFor([c], null)) return;
+  if (c.aiThxAt && Date.now() - Date.parse(c.aiThxAt) < 20 * 86400000) return;
+  const auto = !!(o.subId || o.cycle); if (auto && !isNew) return; // renovación automática de cada mes: no le escribimos cada vez
+  const since = c.createdAt ? Math.max(0, Math.round((Date.now() - Date.parse(c.createdAt)) / (30 * 86400000))) : 0;
+  const task = isNew
+    ? [`Se acaba de hacer cliente de ${botName()} (${rcPlan(o)}, hasta el ${aiFecha(o.expiresAfter || c.expires)}). Ya le han llegado el recibo y sus datos.`, o.wasDemo ? 'Venía de su prueba gratis.' : '',
+      'Dale la bienvenida con alegría, como una persona del equipo. Pregúntale si ya lo tiene funcionando en su tele y dile que, para cualquier cosa (que no le va algo, pedir una peli o serie), te escriba aquí mismo, a cualquier hora. 2-3 líneas.']
+    : [`Acaba de renovar su cuenta de ${botName()} (${rcPlan(o)}); ahora la tiene hasta el ${aiFecha(o.expiresAfter || c.expires)}. Ya le ha llegado el recibo.`, since >= 3 ? `Lleva unos ${since} meses con nosotros.` : '',
+      'Dale las gracias de forma cercana y distinta, sin repetir los datos del recibo. Si lleva tiempo, menciónalo con cariño. Añade un consejo útil de una frase (que puede pedir pelis o series escribiendo aquí, o avisar si algo falla). 2-3 líneas.'];
+  const txt = await aiWrite(c, task.filter(Boolean).join('\n'), isNew ? 'Bienvenida al comprar' : 'Gracias al renovar');
+  if (!txt) return;
+  await tg('sendMessage', { chat_id: c.tgChat, parse_mode: 'HTML', text: txt }).catch(() => {});
+  await lock(async () => { c.aiThxAt = new Date().toISOString(); addLog('aviso', c, `🤖 La IA le ha escrito ${isNew ? 'la bienvenida' : 'las gracias por renovar'}`, null); saveDb(); });
+}
+/** v489: la bienvenida de la prueba y el «¿ya has podido entrar?», escritos por la IA (con los mismos botones de aparato) */
+async function aiDemoHola(c, k, left) {
+  if (aiCfg().hola === false || !aiDemoOn(c)) return null;
+  const first = tkFirst([c]), h = new Date().getHours(), sal = h >= 6 && h < 13 ? 'buenos días' : h >= 13 && h < 21 ? 'buenas tardes' : 'buenas noches';
+  const task = k === 'hola'
+    ? [`${first ? first + ' acaba' : 'Acaba'} de pedir su prueba gratis de ${botName()} (${Number(c.sdHours) || 4} horas) y ya le han llegado sus datos justo arriba. Ahora son las ${h} (${sal}).`, 'Escríbele una bienvenida corta y alegre (1-2 líneas) y pregúntale en qué aparato lo va a ver, para explicarle los pasos: debajo van los botones de los aparatos. No repitas sus datos.']
+    : [`Hace media hora que pidió su prueba gratis de ${botName()} y todavía no ha entrado. Le quedan ${Math.floor(left / 3600000) ? Math.floor(left / 3600000) + ' h y ' : ''}${Math.round((left % 3600000) / 60000)} minutos.`, 'Escríbele con cariño, sin agobiar (2 líneas): pregúntale si ha podido entrar y dile que es muy fácil, que elija su aparato en los botones de abajo y le dices los pasos con sus datos listos para copiar.'];
+  return aiWrite(c, task.join('\n'), k === 'hola' ? 'Prueba: bienvenida' : 'Prueba: ¿ya has entrado?');
+}
 async function aiDemoEnd(c, k, left) {
   if (!aiDemoOn(c)) return null;
   const w = demoWatch(c), p = aiPrices([c]), rec = p.mesesRecomendados || 3, sc = Number(c.screens) || 1;
   const plan = p.planes.find((x) => x.pantallas === sc && x.meses === rec) || p.planes.find((x) => x.pantallas === sc) || p.planes[0];
   const bonus = sdBonus(), mins = Math.max(1, Math.round((left || 0) / 60000));
+  const fresh0 = k === 'f3' ? newSinceText(await newSince({ ...c, expires: String(c.createdAt || today()).slice(0, 10) }).catch(() => null)).replace(/\s+/g, ' ').slice(0, 400) : '';
   const watched = w.mins >= 5 ? `Durante la prueba ha visto unos ${minsTxt(w.mins)}${w.top ? `, sobre todo «${w.top}»` : ''}.` : w.mins > 0 ? 'Ha entrado un poco, pero casi no ha visto nada.' : 'No sabemos si ha llegado a ver algo.';
   const planTxt = plan ? `Plan que le encaja: ${plan.pantallas} ${plan.pantallas === 1 ? 'pantalla' : 'pantallas'} ${plan.meses === 1 ? '1 mes' : plan.meses + ' meses'} por ${String(plan.precio).replace('.', ',')} ${p.moneda === 'EUR' ? '€' : p.moneda}${plan.meses > 1 ? ` (le sale a ${String(plan.alMes).replace('.', ',')} al mes${plan.ahorro ? ', ahorra un ' + plan.ahorro : ''})` : ''}.` : '';
   const task = k === 'end'
     ? [`Está probando gratis ${botName()} y a su prueba le quedan unos ${mins} minutos.`, watched, planTxt,
       bonus ? `Si compra antes de que acabe la prueba, le regalamos ${bonus} ${bonus === 1 ? 'día' : 'días'} más (dilo una vez, de pasada).` : '',
       'Escríbele para que no se quede a medias: si le está gustando, que se quede; con el botón de abajo elige y paga, y su cuenta sigue al momento con todo como lo dejó. Si lo ves natural, nombra lo que ha visto. Recomienda solo ese plan, en una frase.']
+    : k === 'f3' ? [`Hace 3 días terminó su prueba gratis de ${botName()} y no se ha quedado. Ya le escribimos ayer o anteayer y no respondió: este es el último mensaje.`, watched,
+      `Su usuario (${c.embyName}) se guarda solo hasta el ${dfHoldTxt()}; después se borra.`, fresh0 ? `Desde su prueba han llegado cosas nuevas: ${fresh0}` : '', planTxt,
+      'Escríbele un mensaje corto, cálido y distinto al anterior: cuéntale con ilusión alguna novedad que le pueda gustar (nombra 1 o 2 títulos, no la lista entera) y recuérdale con calma la fecha. Con el botón de abajo vuelve en un minuto; si prefiere, que te escriba aquí. Sin presión ni prisas falsas.']
     : [`Ayer terminó su prueba gratis de ${botName()} y no se ha quedado.`, watched, `Su usuario (${c.embyName}) sigue guardado con todo como lo dejó.`, planTxt,
       'Escríbele un mensaje corto y cercano: si se quedó con ganas, con el botón de abajo vuelve en un minuto. Si no le convenció algo, que te lo cuente aquí mismo. Sin presión.'];
-  return aiWrite(c, task.filter(Boolean).join('\n'), k === 'end' ? 'Prueba: final' : 'Prueba: día siguiente');
+  return aiWrite(c, task.filter(Boolean).join('\n'), k === 'end' ? 'Prueba: final' : k === 'f3' ? 'Prueba: 3 días después' : 'Prueba: día siguiente');
 }
 const AI_INV_MS = () => (process.env.AI_INV_DAYS != null && process.env.AI_INV_DAYS !== '' ? Number(process.env.AI_INV_DAYS) : 60) * 86400000;
 /** ¿Le podemos ofrecer ahora invitar a un amigo? Solo clientes contentos, con la promo encendida y como mucho cada 60 días */
@@ -16743,7 +16795,7 @@ route('POST', '/api/ai/guides/:id/test', SUPER, async ({ me, params }) => {
 const aiView = () => {
   const c = aiCfg(), P = aiProv(c), d = aiDay(), k = String(c.key || '');
   const days = Object.entries(aiUse().days).sort(([a], [b]) => b.localeCompare(a)).slice(0, 14).map(([day, v]) => ({ day, ...v }));
-  return { lic: LIC_CLIENT, cfg: { on: !!c.on, prov: c.prov, model: c.model || '', base: c.base || '', who: c.who, biz: c.biz !== false, perDay: c.perDay, dayMax: c.dayMax, monthUsd: c.monthUsd, hasKey: !!k, keyEnd: k ? k.slice(-4) : '', testOk: c.testOk || '', testErr: c.testErr || '', back: c.back !== false, audio: c.audio !== false, audioProv: c.audioProv || 'groq', hasAudioKey: !!c.audioKey, audioKeyEnd: c.audioKey ? String(c.audioKey).slice(-4) : '', audioReady: !!aiAudioKey(c), demo: c.demo !== false, invite: c.invite !== false, guest: c.guest !== false, soon: c.soon !== false, daily: c.daily !== false, refOn: refNow().on }, guides: aigView(),
+  return { lic: LIC_CLIENT, cfg: { on: !!c.on, prov: c.prov, model: c.model || '', base: c.base || '', who: c.who, biz: c.biz !== false, perDay: c.perDay, dayMax: c.dayMax, monthUsd: c.monthUsd, hasKey: !!k, keyEnd: k ? k.slice(-4) : '', testOk: c.testOk || '', testErr: c.testErr || '', back: c.back !== false, audio: c.audio !== false, audioProv: c.audioProv || 'groq', hasAudioKey: !!c.audioKey, audioKeyEnd: c.audioKey ? String(c.audioKey).slice(-4) : '', audioReady: !!aiAudioKey(c), demo: c.demo !== false, invite: c.invite !== false, guest: c.guest !== false, soon: c.soon !== false, wb: c.wb !== false, why: c.why !== false, thanks: c.thanks !== false, hola: c.hola !== false, daily: c.daily !== false, refOn: refNow().on }, guides: aigView(),
     audios: Object.fromEntries(Object.entries(AI_AUDIO).map(([id, a]) => [id, { name: a.name, keyUrl: a.keyUrl }])),
     provs: Object.fromEntries(Object.entries(AI_PROV).map(([id, p]) => [id, { name: p.name, base: p.base, model: p.model, pin: p.pin, pout: p.pout, keyUrl: p.keyUrl, note: p.note, fmt: p.fmt }])),
     model: aiModel(c), base: aiBase(c), provName: P.name, paused: c.on ? aiPausedWhy() : '', today: d, month: Math.round(aiMonthUsd() * 10000) / 10000, days, log: (aiUse().log || []).slice(0, 60) };
@@ -16855,7 +16907,9 @@ route('PUT', '/api/ai', SUPER, ({ me, body }) => lock(async () => {
   if (body.biz !== undefined) c.biz = !!body.biz;
   if (body.back !== undefined) c.back = !!body.back; if (body.demo !== undefined) c.demo = !!body.demo; if (body.invite !== undefined) c.invite = !!body.invite; // v476
   if (body.guest !== undefined) c.guest = !!body.guest; // v483
-  if (body.soon !== undefined) c.soon = !!body.soon; // v484 if (body.daily !== undefined) c.daily = !!body.daily;
+  if (body.soon !== undefined) c.soon = !!body.soon; // v484
+  if (body.daily !== undefined) c.daily = !!body.daily; // v489: antes no se guardaba (estaba dentro del comentario)
+  for (const k of ['wb', 'why', 'thanks', 'hola']) if (body[k] !== undefined) c[k] = !!body[k]; // v489
   if (body.audio !== undefined) c.audio = !!body.audio; // v475
   if (AI_AUDIO[body.audioProv]) c.audioProv = body.audioProv;
   if (typeof body.audioKey === 'string' && body.audioKey.trim()) { const k = body.audioKey.trim(); if (k.length < 10 || k.length > 400 || /\s/.test(k)) throw new HttpError(400, 'La clave de audios no parece buena. Cópiala entera, sin espacios.'); c.audioKey = k; }
