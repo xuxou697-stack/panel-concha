@@ -2607,6 +2607,9 @@ function notifyUser(u, text, opt) {
 /** Aviso al superadministrador (y a los administradores que lo pidan) */
 function notifyStaff(kind, text, opt) {
   if (!licFeat('notifs')) return; // v380: panel alquilado sin notificaciones
+  return sgKindAls.run(SG_KIND_OF[kind] || 'sistema', () => notifyStaff0(kind, text, opt)); // v495: al apartado que toca del grupo del equipo
+}
+function notifyStaff0(kind, text, opt) {
   for (const u of db.users) {
     if (u.disabled || !u.tgChat) continue;
     if (opt && (opt.skip || []).includes(u.id)) continue; /* v399 */
@@ -3501,8 +3504,60 @@ global.fetch = async (url, opt) => {
   return _fetch0(url, opt);
 };
 const tkBizAls = new (require('async_hooks').AsyncLocalStorage)(); // v404: cuando el bot listo contesta en TU Telegram (Business)
+/* v495: GRUPO DEL EQUIPO CON APARTADOS: todo lo que el panel te manda a ti (y a tu socio) va ordenado en un grupo con temas */
+const SG_TOPICS = [['fallos', '🎬 Fallos de contenido', 16749490], ['peticiones', '🙋 Peticiones', 7322096], ['clientes', '💬 Mensajes de clientes', 9367192], ['pagos', '💶 Pagos y renovaciones', 16766590],
+  ['demos', '🎁 Demos', 13338331], ['resumen', '📊 Resúmenes', 7322096], ['servidores', '🖥️ Servidores', 16478047], ['sistema', '🔐 Seguridad y sistema', 13338331]];
+const SG_HELP = { fallos: 'Aquí llegan los fallos de contenido que avisan los clientes, con el botón para avisarle cuando esté arreglado.', peticiones: 'Aquí llegan las pelis y series que piden los clientes.', clientes: 'Aquí llegan los mensajes de clientes que te pasa el bot. Para contestar, responde al mensaje (mantén pulsado › Responder) y le llega a él.', pagos: 'Aquí llegan los pagos, las renovaciones y las altas que esperan el pago.', demos: 'Aquí llegan las demos nuevas, quién no se quedó y por qué.', resumen: 'Aquí llegan el resumen de la mañana, el de la noche y la lista de los que caducan.', servidores: 'Aquí llegan las caídas, cuando vuelven y los cambios de los servidores.', sistema: 'Aquí llegan las copias de seguridad, los avisos de seguridad y lo demás.' };
+const sgAls = new (require('async_hooks').AsyncLocalStorage)(); // al pulsar un botón dentro del grupo
+const sgKindAls = new (require('async_hooks').AsyncLocalStorage)(); // el tipo de aviso, cuando ya lo sabemos
+const sgRecent = new Map(), sgSent = new Map();
+const sgOn = () => { const g = db.settings.staffGroup; return g && g.on !== false && g.chat && g.topics && !LIC_CLIENT ? g : null; };
+const sgPriv = () => new Set(db.users.filter((u) => !u.disabled && u.role === 'super').flatMap((u) => userChats(u)).map(String));
+function sgKind(t) {
+  const s = String(t || '').replace(/<[^>]+>/g, ' ');
+  if (/c[oó]digo (de )?(acceso|verificaci|inicio|seguridad)|tu c[oó]digo|inicio de sesi[oó]n nuevo|nueva contraseña/i.test(s)) return null; // esto, siempre en privado
+  if (/Fallo de contenido|Falla una pel|Falla un cap|Aviso de un cliente|ficha del fallo|fallo de/i.test(s)) return 'fallos';
+  if (/Petici[oó]n|peticiones|ha pedido|quiere que (subas|pongas)/i.test(s)) return 'peticiones';
+  if (/Resumen|resumen|para renovar|Tus clientes para|Buenos d[ií]as|esta noche/i.test(s)) return 'resumen';
+  if (/(servidor|Servidor)[^\n]{0,60}(no responde|ca[ií]do|vuelve a funcionar|direcci[oó]n|lleno|reinici)|transcodific|temporales/i.test(s)) return 'servidores';
+  if (/ha pagado|pago recibido|Pago (de|a mano|recibido)|cobro|recibo|Stripe|USDC|Bizum|PayPal|💶|💳|renovad[ao] hasta|ha renovado/i.test(s)) return 'pagos';
+  if (/\bdemo\b|demos|prueba gratis|su prueba|no se qued/i.test(s)) return 'demos';
+  if (/te escribe|te ha escrito|te necesita|quiere hablar|quiere volver|Escr[ií]bele|💬|dice:|pregunta/i.test(s)) return 'clientes';
+  if (/renov|pag|cr[eé]ditos/i.test(s)) return 'pagos';
+  if (/servidor|Servidor|Emby|Jellyfin/i.test(s)) return 'servidores';
+  return 'sistema';
+}
+const SG_KIND_OF = { servers: 'servidores', payments: 'pagos', credits: 'pagos', daily: 'resumen', quality: 'servidores' };
+const sgUrgent = (k, t) => { const s = String(t || ''); return (k === 'servidores' && /no responde|ca[ií]do|🔴/i.test(s)) || ((k === 'pagos' || k === 'sistema') && /⚠️|🚨|error|no se pudo|sabotaje|bloquead/i.test(s)); };
+/** ¿Este mensaje para ti va al grupo? Devuelve { chat, thread, urgent } o null */
+function sgRoute(chat, text, kindHint) {
+  const g = sgOn(); if (!g || chat == null) return null;
+  const k0 = String(chat); if (!sgPriv().has(k0) || Date.now() - (sgRecent.get(k0) || 0) < 90000) return null; // si estás hablando con el bot, te contesta a ti
+  const kind = kindHint === null ? null : kindHint || sgKindAls.getStore() || sgKind(text); if (!kind) return null;
+  return { chat: g.chat, thread: g.topics[kind] || g.topics.sistema, kind, urgent: g.privUrgent !== false && sgUrgent(kind, text) };
+}
+/** manda al grupo (una vez) y, si es urgente o el grupo falla, también a ti en privado */
+function tgSg(method, body, r) {
+  const gb = { ...body, chat_id: r.chat, message_thread_id: r.thread }; delete gb.reply_to_message_id; delete gb.message_effect_id;
+  const key = method + '|' + r.thread + '|' + crypto.createHash('sha1').update(String(body.text || body.caption || '') + JSON.stringify(body.reply_markup || '')).digest('hex');
+  const p = sgOnce(key, () => tg(method, gb).catch((e) => { console.error('Grupo del equipo:', e.message); return null; }));
+  const priv = () => tg(method, { ...body, _priv: true });
+  if (r.urgent) { p.catch(() => {}); return priv(); }
+  return p.then((x) => x || priv());
+}
+function sgOnce(key, make) { // tú y tu socio recibís lo mismo: en el grupo, una sola vez
+  const now = Date.now(); for (const [k, v] of sgSent) if (now - v.at > 120000) sgSent.delete(k);
+  const x = sgSent.get(key); if (x) return x.p;
+  const p = make(); sgSent.set(key, { at: now, p }); return p;
+}
 const TK_BIZ_M = new Set(['sendMessage', 'sendPhoto', 'sendChatAction', 'editMessageText', 'editMessageReplyMarkup', 'editMessageCaption', 'sendDocument', 'sendVideo', 'sendAnimation', 'sendMediaGroup']);
 async function tg(method, body, token, ms = 15000) {
+  if (body && (body._sg !== undefined || body._priv)) { const { _sg, _priv, ...rest } = body; if (!_priv && !token && /^send(Message|Document|Video|Animation)$/.test(method)) { const r = sgRoute(rest.chat_id, rest.text || rest.caption, _sg === undefined ? undefined : _sg); if (r) return tgSg(method, rest, r); } body = rest; }
+  else if (!token && body) {
+    const sc = sgAls.getStore(); // v495: has pulsado un botón dentro del grupo: lo que conteste va al grupo, en ese mismo apartado
+    if (sc && String(body.chat_id) === String(sc.priv)) { if (/^send(Message|Document|Video|Animation)$/.test(method)) { const g = sgOn(), k = sgKindAls.getStore(); return tgSg(method, body, { chat: sc.grp, thread: (k && g && g.topics[k]) || sc.thread, urgent: false }); } body = { ...body, chat_id: sc.grp }; if (/^send/.test(method) && sc.thread) body.message_thread_id = sc.thread; }
+    else if (/^send(Message|Document|Video|Animation)$/.test(method)) { const r = sgRoute(body.chat_id, body.text || body.caption); if (r) return tgSg(method, body, r); }
+  }
   { const bz = !token && tkBizAls.getStore(); // v404: en tu Telegram, todo lo que va a ese cliente sale por tu conexión de Business
     if (bz && body && String(body.chat_id) === String(bz.chat)) {
       if (method === 'setMessageReaction' || method === 'forwardMessage') return null;
@@ -3539,16 +3594,33 @@ async function telegramPoll() {
     const ups = await tg('getUpdates', { offset: cfg.offset || 0, timeout: TG_WAIT, allowed_updates: ['message', 'callback_query', 'my_chat_member', 'channel_post', 'business_connection', 'business_message'] }, undefined, (TG_WAIT + 10) * 1000);
     ok = true;
     if (!ups.length) return;
+    for (const u of ups) { const m0 = u.message; if (m0 && m0.chat && m0.chat.type === 'private') sgRecent.set(String(m0.chat.id), Date.now()); } // v495
     for (const u of ups) { const cq = u.callback_query, m = u.message; if (cq && cq.message && cq.message.chat && !cq.message.business_connection_id) tgTyping(cq.message.chat.id); else if (m && m.chat && m.chat.type === 'private' && typeof m.text === 'string') tgTyping(m.chat.id); }
     const jobs = []; // respuestas del bot que consultan Emby: se hacen después, sin bloquear el panel
     await lock(async () => {
       for (const u of ups) {
         cfg.offset = u.update_id + 1;
-        if (u.callback_query) { const cq = u.callback_query; jobs.push(() => botCallback(cq)); continue; }
+        if (u.callback_query) { const cq = u.callback_query;
+          const g = sgOn(), mc = cq.message && cq.message.chat;
+          if (mc && mc.type === 'private') sgRecent.set(String(mc.id), Date.now());
+          if (g && mc && String(mc.id) === String(g.chat)) { // v495: botón pulsado en el grupo del equipo
+            const st = db.users.find((x) => !x.disabled && x.role === 'super' && userChats(x).map(String).includes(String(cq.from && cq.from.id)));
+            if (!st) { jobs.push(() => tg('answerCallbackQuery', { callback_query_id: cq.id, text: 'Solo el equipo puede usar estos botones.' }).catch(() => {})); continue; }
+            const priv = String(userChats(st).find((x) => String(x) === String(cq.from.id)) || cq.from.id), ctx = { priv: Number(priv) || priv, grp: g.chat, thread: cq.message.message_thread_id || 0, mid: cq.message.message_id };
+            const cq2 = { ...cq, message: { ...cq.message, chat: { ...mc, id: ctx.priv, type: 'private' } } };
+            jobs.push(() => sgAls.run(ctx, () => botCallback(cq2))); continue;
+          }
+          jobs.push(() => botCallback(cq)); continue; }
         if (u.business_connection) { bizConn(u.business_connection, jobs); continue; } // v324: el bot conectado a tu chat privado (Telegram Business)
         if (u.business_message) { bizMsg(u.business_message, jobs); continue; }
         if (u.my_chat_member) { const mc = u.my_chat_member; if ((mc.chat || {}).type === 'private') { if ((mc.new_chat_member || {}).status === 'kicked') tgGone(mc.chat.id, 'block'); continue; } feedSeeChat(mc); continue; } // v274: el bot entra (o sale) de un canal o grupo
         const gm = u.message || u.channel_post; // v307: «/conectar CÓDIGO» en un grupo o canal privado de un vendedor
+        if (gm && gm.chat && (gm.chat.type === 'supergroup' || gm.chat.type === 'group') && typeof gm.text === 'string' && /^\/avisos(?:@\w+)?(\s+off)?\s*$/i.test(gm.text.trim())) { sgCmd(gm, jobs); continue; } // v495: grupo del equipo con apartados
+        { const g = sgOn(); if (g && gm && gm.chat && String(gm.chat.id) === String(g.chat) && gm.reply_to_message && typeof gm.text === 'string') { // v495: contestas a un cliente desde el grupo
+          const st = db.users.find((x) => !x.disabled && x.role === 'super' && userChats(x).map(String).includes(String(gm.from && gm.from.id)));
+          const priv = st && userChats(st).find((x) => String(x) === String(gm.from.id));
+          if (priv != null && tkRelay.has(`${priv}:${gm.reply_to_message.message_id}`)) { const ctx = { priv, grp: g.chat, thread: gm.message_thread_id || 0 }; const m2 = { ...gm, chat: { ...gm.chat, id: priv, type: 'private' } }; jobs.push(() => sgAls.run(ctx, () => tkRelayBack(m2))); continue; }
+        } }
         if (tkOn() && gm && gm.chat && ['group', 'supergroup'].includes(gm.chat.type) && typeof gm.text === 'string' && /^\/peticiones(?:@\w+)?(\s+off)?\s*$/i.test(gm.text.trim())) { rqGroupCmd(gm, jobs); continue; } // v428
         if (gm && gm.chat && gm.chat.type !== 'private') { const lm = typeof gm.text === 'string' && /^\/conectar(?:@\w+)?\s+([A-Za-z0-9]{6})\s*$/.exec(gm.text.trim()); if (lm) feedLinkCode(gm, lm[1].toUpperCase(), jobs); continue; }
         const msg = u.message;
@@ -4858,8 +4930,14 @@ async function botWelcome(chat, c, kb) {
 /** Manda una foto (bytes) por Telegram */
 async function tgPhoto(chat, buf, caption, kb, html, type = 'image/png', effect) {
   const cfg = db.settings.notices.telegram, form = new FormData();
+  let thr = 0; if (arguments[7] === undefined) { const sc = sgAls.getStore(); const inG = sc && String(chat) === String(sc.priv); { const g = inG && sgOn(), k = inG && sgKindAls.getStore(); const r = inG ? { chat: sc.grp, thread: (k && g && g.topics[k]) || sc.thread || 0, urgent: false } : sgRoute(chat, caption); if (r) { // v495: al grupo del equipo
+    const key = 'p|' + r.thread + '|' + crypto.createHash('sha1').update(String(caption || '') + buf.length).digest('hex');
+    const p = sgOnce(key, () => tgPhoto(r.chat, buf, caption, kb, html, type, null, r.thread).catch(() => null));
+    if (!r.urgent) return p.then((x) => x || tgPhoto(chat, buf, caption, kb, html, type, effect, -1));
+  } } }
+  if (arguments[7] > 0) thr = arguments[7];
   const bz = tkBizAls.getStore(); if (bz && String(bz.chat) === String(chat)) { form.append('business_connection_id', bz.bc); effect = undefined; } // v404
-  form.append('chat_id', String(chat));
+  form.append('chat_id', String(chat)); if (thr) form.append('message_thread_id', String(thr));
   if (caption) form.append('caption', caption.slice(0, 1024));
   if (html) form.append('parse_mode', 'HTML');
   if (kb) form.append('reply_markup', JSON.stringify(kb));
@@ -7202,6 +7280,27 @@ route('GET', '/api/faults/:id/photo/:n', '*', async ({ me, params }) => {
    El de contenido toca «✅ Subida» / «✅ Arreglado» en el grupo y el cliente se entera solo. /peticiones off para desconectarlo. */
 const rqG = () => { const g = db.settings.reqGroup; return g && g.chat ? g : null; };
 const rqGThread = (g) => (g.thread ? { message_thread_id: g.thread } : {});
+/** v495: /avisos en un grupo con temas: crea los apartados y conecta el grupo del equipo (/avisos off lo desconecta) */
+function sgCmd(gm, jobs) {
+  const ch = gm.chat, fromId = gm.from && gm.from.id, th = gm.message_thread_id ? { message_thread_id: gm.message_thread_id } : {};
+  const boss = db.users.find((u) => !u.disabled && u.role === 'super' && userChats(u).map(String).includes(String(fromId)));
+  const say = (text) => jobs.push(() => tg('sendMessage', { chat_id: ch.id, ...th, parse_mode: 'HTML', text, _priv: true }).catch(() => {}));
+  if (!boss) return say('🔒 Solo el dueño del panel o su socio pueden conectar este grupo.');
+  if (/\boff\b/i.test(gm.text)) { if (db.settings.staffGroup) db.settings.staffGroup.on = false; addLog('ajustes', null, `Grupo del equipo desconectado («${ch.title || ''}»)`, boss); saveDb(); return say('👋 Desconectado: los avisos vuelven a llegaros por privado. Para volver: <code>/avisos</code>'); }
+  if (!ch.is_forum) return say('📂 <b>Falta un paso:</b> activa los <b>Temas</b> en este grupo (Editar grupo › Temas) y hazme <b>administrador</b> con permiso para <b>gestionar temas</b>. Luego vuelve a escribir <code>/avisos</code>.');
+  jobs.push(async () => {
+    const old = db.settings.staffGroup && String(db.settings.staffGroup.chat) === String(ch.id) ? db.settings.staffGroup.topics || {} : {};
+    const topics = {}, fail = [];
+    for (const [k, name, color] of SG_TOPICS) {
+      if (old[k]) { topics[k] = old[k]; continue; }
+      try { const t = await tg('createForumTopic', { chat_id: ch.id, name, icon_color: color }); topics[k] = t.message_thread_id; } catch (e) { fail.push(name); }
+    }
+    if (!Object.keys(topics).length) return tg('sendMessage', { chat_id: ch.id, ...th, parse_mode: 'HTML', text: '😕 No he podido crear los apartados. Hazme <b>administrador</b> con permiso para <b>gestionar temas</b> y vuelve a escribir <code>/avisos</code>.', _priv: true }).catch(() => {});
+    await lock(async () => { db.settings.staffGroup = { ...(db.settings.staffGroup || {}), chat: String(ch.id), title: String(ch.title || 'Grupo').slice(0, 80), topics, on: true, at: new Date().toISOString() }; addLog('ajustes', null, `Grupo del equipo conectado: «${db.settings.staffGroup.title}»`, boss); saveDb(); });
+    for (const [k] of SG_TOPICS) if (topics[k] && !old[k]) await tg('sendMessage', { chat_id: ch.id, message_thread_id: topics[k], text: '✅ ' + SG_HELP[k], _priv: true }).catch(() => {});
+    return tg('sendMessage', { chat_id: ch.id, ...th, parse_mode: 'HTML', _priv: true, text: `✅ <b>¡Conectado!</b>\n\nA partir de ahora, todo lo que el panel os manda llega aquí, <b>ordenado en ${Object.keys(topics).length} apartados</b> 📂${fail.length ? `\n\n⚠️ No pude crear: ${fail.join(', ')}. Escribid <code>/avisos</code> otra vez cuando me deis permiso.` : ''}\n\nPor privado solo os llegará lo urgente (un servidor caído, un problema con un pago). Se cambia en el panel: Ajustes › Notificaciones.` }).catch(() => {});
+  });
+}
 function rqGroupCmd(gm, jobs) {
   const ch = gm.chat, fromId = gm.from && gm.from.id, boss = db.users.find((u) => !u.disabled && u.role === 'super' && userChats(u).map(String).includes(String(fromId)));
   if (!boss) { jobs.push(() => tg('sendMessage', { chat_id: ch.id, ...(gm.message_thread_id ? { message_thread_id: gm.message_thread_id } : {}), text: '🔒 Solo el dueño del panel puede conectar este grupo.' }).catch(() => {})); return; }
@@ -17123,6 +17222,12 @@ function apiReadPerms(b, me) {
 }
 /* v493: altas que esperan el pago (las del bot «Comprar» y las de la API) */
 const pendView = (c) => { const s = db.servers.find((x) => x.id === c.serverId), plan = c.buyPlan || {}; return { id: c.id, name: c.panelName, username: c.embyName, server: s ? s.name : '', from: c.apiPend ? `API · ${c.apiKeyName || 'bot'}` : 'Bot · Comprar', plan: plan.months ? `${plan.months} ${plan.months === 1 ? 'mes' : 'meses'} · ${plan.screens || 1} ${plan.screens > 1 ? 'pantallas' : 'pantalla'}` : '', at: c.buyAt || c.createdAt, until: new Date(Date.parse(c.buyAt || c.createdAt) + (Number(c.buyTtl) || 48) * 3600000).toISOString(), payLink: siteBase() ? cpLink(c) : '', paying: db.orders.some((o) => o.clientId === c.id && o.status === 'pending' && (o.claimed || o.usdc)) }; };
+route('PUT', '/api/staff-group', SUPER, ({ me, body }) => lock(async () => { // v495
+  const g = db.settings.staffGroup; if (!g) throw new HttpError(400, 'Todavía no hay grupo conectado.');
+  if (body.privUrgent !== undefined) g.privUrgent = !!body.privUrgent;
+  if (body.on !== undefined) g.on = !!body.on;
+  addLog('ajustes', null, `Grupo del equipo: ${g.on === false ? 'apagado' : 'encendido'}${g.privUrgent === false ? ', nada por privado' : ', lo urgente también por privado'}`, me); saveDb(); return { ok: true, staffGroup: g };
+}));
 route('GET', '/api/pending', ['super', 'admin'], () => ({ list: db.clients.filter((c) => c.buyPend).sort((a, b) => String(b.buyAt || '').localeCompare(String(a.buyAt || ''))).map(pendView) }));
 route('DELETE', '/api/pending/:id', ['super', 'admin'], ({ me, params }) => lock(async () => {
   const c = db.clients.find((x) => x.id === Number(params.id) && x.buyPend); if (!c) throw new HttpError(404, 'Ya no está (puede que haya pagado o se haya borrado).');
