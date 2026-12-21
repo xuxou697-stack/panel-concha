@@ -1441,8 +1441,8 @@ async function lifecycle() {
         c.buyNudge = new Date().toISOString(); saveDb(); const ct = botContact();
         tg('sendMessage', { chat_id: c.buyChat, parse_mode: 'HTML', text: `👋 ¡Hola${c.panelName && c.panelName !== 'Cliente Telegram' ? ', ' + hEsc(String(c.panelName).split(/\s+/)[0]) : ''}! Vi que empezaste a comprar tu cuenta y no terminaste 😊\n\n¿Tienes alguna duda? <b>Te ayudo encantado.</b>\n\n💳 Tu enlace sigue listo: eliges plan, pagas y al momento te llegan tus datos ⚡\n⏳ Te lo guardamos 2 días.`, reply_markup: { inline_keyboard: [[{ text: '💳 Terminar mi compra', url: cpLink(c) }], ...(ct ? [[{ text: '💬 Tengo una duda', callback_data: 'by:duda' }]] : []), [{ text: '💶 Ver precios', callback_data: 'sd:pr' }]] } }).catch(() => {});
       }
-      if (now - Date.parse(c.buyAt || c.createdAt) > 48 * 3600000 && !db.orders.some((o) => o.clientId === c.id && o.status === 'pending' && (o.claimed || o.usdc))) {
-        try { await deleteEmbyUser(c); db.clients = db.clients.filter((x) => x.id !== c.id); addLog('eliminada', c, '🛒 No llegó a pagar la cuenta del bot en 48 horas: borrada'); }
+      if (now - Date.parse(c.buyAt || c.createdAt) > (Number(c.buyTtl) || 48) * 3600000 && !db.orders.some((o) => o.clientId === c.id && o.status === 'pending' && (o.claimed || o.usdc))) { // v492: plazo propio en las altas de la API
+        try { await deleteEmbyUser(c); db.clients = db.clients.filter((x) => x.id !== c.id); addLog('eliminada', c, `🛒 No llegó a pagar ${c.apiPend ? 'el alta de la API' : 'la cuenta del bot'} en ${(Number(c.buyTtl) || 48) === 1 ? '1 hora' : (Number(c.buyTtl) || 48) + ' horas'}: borrada`); if (c.apiCb) apiCbSend(c, 'caducada'); }
         catch (e) { if (e.embyStatus === 0) down.add(c.serverId); }
       }
       continue;
@@ -3630,13 +3630,15 @@ Si te has equivocado, escríbelo otra vez (tienes una hora).` }).catch(() => {})
         }
         // Texto normal (u orden que no existe) de un cliente enlazado: le enseñamos el menú con botones
         if (mine.length && cmd !== 'stop' && !/^\/start\b/i.test(text) && !/^[uc]\d+_[0-9a-f]{10}$/i.test(text)) {
+          if (tkOn() && !/^\//.test(text) && aiCfg().hold !== false && aiFor(mine, chat)) { botRate.set(chat, Date.now()); const m1 = msg; aiHold(chat, text, (t) => botTalk(chat, mine, t, m1)); continue; } // v490: espera por si escribe en varios mensajes y los junta (antes, los que llegaban seguidos se perdían)
           if (botTooFast(chat)) continue;
           jobs.push(() => (tkOn() && !/^\//.test(text) ? botTalk(chat, mine, text, msg) : botReply(chat, 'menu', mine))); // v404: entiende lo que le escriben
           continue;
         }
         if (!mine.length && !/^\//.test(text) && aiGuestOn(chat)) { // v483: aún no es cliente y escribe: contesta la IA (si falla, lo de siempre)
-          if (botTooFast(chat)) continue; const fr = msg.from || {}, m0 = msg;
-          jobs.push(async () => { if (await aiGuestTalk(chat, fr, text, m0)) return; if (animOn('howto') && /c[oó]mo\s+funciona|qu[eé]\s+es\s+(?:emby|esto|serviparte)/i.test(text)) return howtoSend(chat); if (sdCfg().on) return sdOffer(chat); return tg('sendMessage', { chat_id: chat, text: '👋 ¡Hola! Para activar tus avisos abre el enlace personal que te ha enviado tu proveedor y pulsa «Iniciar».' }).catch(() => {}); });
+          if (aiCfg().hold === false && botTooFast(chat)) continue; const fr = msg.from || {}, m0 = msg; // v490: con la espera, los seguidos se juntan en vez de perderse
+          const gGo = async (text) => { if (await aiGuestTalk(chat, fr, text, m0)) return; if (animOn('howto') && /c[oó]mo\s+funciona|qu[eé]\s+es\s+(?:emby|esto|serviparte)/i.test(text)) return howtoSend(chat); if (sdCfg().on) return sdOffer(chat); return tg('sendMessage', { chat_id: chat, text: '👋 ¡Hola! Para activar tus avisos abre el enlace personal que te ha enviado tu proveedor y pulsa «Iniciar».' }).catch(() => {}); };
+          if (aiCfg().hold !== false) aiHold(chat, text, gGo); else jobs.push(() => gGo(text)); // v490
           continue;
         }
         if (!mine.length && animOn('howto') && (/^\/start\s+(?:video|como)$/i.test(text) || (!/^\//.test(text) && /c[oó]mo\s+funciona|qu[eé]\s+es\s+(?:emby|esto|serviparte)|c[oó]mo\s+va\s+(?:esto|emby)|explica/i.test(text)))) { if (botTooFast(chat)) continue; jobs.push(() => howtoSend(chat)); continue; } // v372: vídeo «¿Cómo funciona?»
@@ -5807,7 +5809,7 @@ async function tkToStaff(chat, list, text, from, opt = {}) {
     try {
       const r = await tg('sendMessage', { chat_id: ch, text: body + tail, disable_web_page_preview: true, reply_markup: { inline_keyboard: [kbRow, ...kb2] } })
         .catch(() => tg('sendMessage', { chat_id: ch, text: body + tail + (uname ? '' : '\n\n🔒 No tiene usuario de Telegram público: para escribirle, responde a este mensaje.'), disable_web_page_preview: true, ...(kb2.length ? { reply_markup: { inline_keyboard: kb2 } } : {}) })); // si su privacidad no deja enlazarle
-      if (r && r.message_id) { tkRelay.set(`${ch}:${r.message_id}`, { to: chat, cid: c.id, at: Date.now() }); sent++; }
+      if (r && r.message_id) { tkRelay.set(`${ch}:${r.message_id}`, { to: chat, cid: c.id, at: Date.now(), q: String(text || '').slice(0, 300) }); sent++; } // v490: + su pregunta, para que la IA aprenda
       if (opt.mid) { const f = await tg('forwardMessage', { chat_id: ch, from_chat_id: chat, message_id: opt.mid }).catch(() => null); if (f && f.message_id) tkRelay.set(`${ch}:${f.message_id}`, { to: chat, cid: c.id, at: Date.now() }); }
     } catch (e) { /* ese Telegram no está disponible */ }
   }
@@ -5826,7 +5828,10 @@ async function tkRelayBack(msg) {
   try {
     await tg('sendMessage', { chat_id: r.to, parse_mode: 'HTML', text: `💬 <b>Te contesta el equipo:</b>\n\n${hEsc(text)}` });
     tkHuman.set(r.to, { at: Date.now(), cid: r.cid });
-    tg('sendMessage', { chat_id: msg.chat.id, text: `✅ Enviado a ${c ? c.panelName : 'el cliente'}. Si te contesta, te llega aquí.`, reply_to_message_id: msg.message_id }).catch(() => {});
+    const q0 = String(r.q || '').trim(), lk = q0 && !LIC_CLIENT && aiCfg().on ? crypto.randomBytes(4).toString('hex') : ''; // v490: «que la IA aprenda esto»
+    if (lk) aiSugAdd(q0, text, 'tg', c ? c.panelName : '', lk); // v491: queda en «Para enseñar» aunque no pulses el botón
+    if (lk) { if (!db.aiKnowPend || typeof db.aiKnowPend !== 'object') db.aiKnowPend = {}; db.aiKnowPend[lk] = { q: q0, a: text.slice(0, 800), at: Date.now() }; const ks = Object.keys(db.aiKnowPend); if (ks.length > 200) for (const o of ks.slice(0, ks.length - 200)) delete db.aiKnowPend[o]; }
+    tg('sendMessage', { chat_id: msg.chat.id, text: `✅ Enviado a ${c ? c.panelName : 'el cliente'}. Si te contesta, te llega aquí.${lk ? `\n\n🧠 Si es una respuesta que sirve para más clientes, enséñasela a la IA y la próxima vez contesta ella así.` : ''}`, reply_to_message_id: msg.message_id, ...(lk ? { reply_markup: { inline_keyboard: [[{ text: '🧠 Que la IA aprenda esto', callback_data: 'akl:' + lk }]] } } : {}) }).catch(() => {});
     if (c) lock(async () => { addLog('aviso', c, `${u.name} le ha contestado por el bot: «${text.slice(0, 200)}»`, u); saveDb(); }).catch(() => {});
   } catch (e) { tg('sendMessage', { chat_id: msg.chat.id, text: `⚠️ No se lo he podido mandar: ${e.message}` }).catch(() => {}); }
   return true;
@@ -6829,6 +6834,14 @@ async function botCallback(cq) {
     return tg('sendMessage', { chat_id: chat, text: on ? '▶️ Demo automática reanudada: el enlace vuelve a crear demos.' : '⏸️ Demo automática pausada: el enlace ya no crea demos hasta que la reanudes.', reply_markup: { inline_keyboard: [[on ? { text: '⏸️ Pausar otra vez', callback_data: 'sdx:off' } : { text: '▶️ Reanudar', callback_data: 'sdx:on' }]] } }).catch(() => {});
   }
   if (data === 'sd:pr') return sdPrices(chat);
+  if (data.startsWith('akl:')) { // v490: el equipo le enseña a la IA su respuesta
+    const u = db.users.find((x) => !x.disabled && isStaff(x) && userChats(x).includes(chat)); const p = (db.aiKnowPend || {})[data.slice(4)];
+    const mid = cq.message && cq.message.message_id;
+    if (!u || !p) return mid ? tg('editMessageReplyMarkup', { chat_id: chat, message_id: mid, reply_markup: { inline_keyboard: [] } }).catch(() => {}) : null;
+    await lock(async () => { aiKnowAdd(p.q, p.a, 'tg', u.name); delete db.aiKnowPend[data.slice(4)]; db.aiKnowSug = (db.aiKnowSug || []).filter((y) => y.id !== data.slice(4)); saveDb(); });
+    if (mid) tg('editMessageReplyMarkup', { chat_id: chat, message_id: mid, reply_markup: { inline_keyboard: [[{ text: '✅ Aprendido: la próxima vez contesta así', callback_data: 'nx' }]] } }).catch(() => {});
+    return;
+  }
   if (data.startsWith('dw:')) return dwAnswer(chat, data, cq.message && cq.message.message_id); // v435
   if (data === 'by:go') return buyStart(chat, cq.from || {}); // v358
   if (data === 'rf:go') return refFree(chat, cq.from || {}); // v381: activar el regalo de invitación
@@ -10539,7 +10552,16 @@ function bizMsg(m, jobs, again, held) {
   b.diag = '';
   if (m.sender_business_bot) return; // lo hemos mandado nosotros
   const st = bizSt(), k = String(m.chat.id), x = st[k] || (st[k] = {}), now = Date.now(); x.cid = cn.id; // v336: por qué Telegram (tuyo o de tu socio) ha llegado
-  if (m.from && String(m.from.id) === String(cn.user)) { x.ownerAt = now; if (x.wait && x.wait.k === 'note') delete x.wait; return; } // escribes tú: el asistente se calla en este chat
+  if (m.from && String(m.from.id) === String(cn.user)) { // escribes tú: el asistente se calla en este chat
+    x.ownerAt = now; if (x.wait && x.wait.k === 'note') delete x.wait;
+    const ot = typeof m.text === 'string' ? m.text.trim() : ''; // v491: tu respuesta, para que la IA aprenda de ti
+    if (ot && !ot.startsWith('/') && !LIC_CLIENT && aiCfg().on) {
+      if (x.sugId && now - (x.sugAt || 0) < 5 * 60000) { const g = (db.aiKnowSug || []).find((y) => y.id === x.sugId); if (g) { g.a = (g.a + ' ' + ot).slice(0, 800); x.sugAt = now; } }
+      else if (x.lastTxt && now - (x.lastTxtAt || 0) < 30 * 60000) { x.sugId = aiSugAdd(x.lastTxt, ot, 'biz', (m.chat && m.chat.first_name) || ''); x.sugAt = now; x.lastTxt = ''; }
+    }
+    return;
+  }
+  if (!held && typeof m.text === 'string' && m.text.trim() && !m.text.trim().startsWith('/')) { x.lastTxt = (x.lastTxt && now - (x.lastTxtAt || 0) < 120000 ? x.lastTxt + ' ' : '') + m.text.trim().slice(0, 300); x.lastTxtAt = now; } // v491
   if (m.from && m.from.is_bot) return;
   if ((m.voice || m.audio) && !m.text && tkOn() && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000) && aiAudioKey()) { // v475: audio en tu chat privado → texto → como si lo hubiera escrito
     const tb = tkBizClients(m.chat.id, m.from);
@@ -12284,7 +12306,8 @@ async function cpPaid(o, via) {
   const t = today(), base = renewBase(c, t), prev = c.expires; // v404
   o.wasDemo = !!c.demo;
   const wasBuy = !!c.buyPend; // v358: comprada desde el bot sin prueba
-  if (wasBuy) { o.newBuy = true; c.tgChat = c.buyChat; c.tgAt = new Date().toISOString(); c.tgUser = c.buyUser; c.selfBuy = true; delete c.buyPend; delete c.buyChat; delete c.buyUser; delete c.buyAt; }
+  if (wasBuy && c.apiCb) setTimeout(() => apiCbSend(c, 'pagada'), 3000); // v492: avisamos al bot que hizo el alta
+  if (wasBuy) { o.newBuy = true; if (c.buyChat != null) { c.tgChat = c.buyChat; c.tgAt = new Date().toISOString(); c.tgUser = c.buyUser; } c.selfBuy = true; delete c.buyPend; delete c.buyChat; delete c.buyUser; delete c.buyAt; }
   if (c.demo) for (const f of db.followups) if (f.clientId === c.id && f.status === 'pending') { f.status = 'bought'; f.doneAt = new Date().toISOString(); }
   if (o.subId) c.sub = { id: o.subId, months: o.months, screens: o.screens || c.screens || 1, vendorId: o.vendorId || null, status: 'active', since: new Date().toISOString(), inv: [] };
   const oldScr = wasBuy ? 0 : c.screens, sdEnd = c.selfDemo && c.demo && c.expiresAt ? Date.parse(c.expiresAt) : 0;
@@ -12743,7 +12766,8 @@ async function cpRoute(req, res, pathname) {
     const scrs = cpScreens(c, ctx), cur0 = c.screens || 1;
     let sel = Number(q.get('s')) || cur0; if (!scrs.includes(sel)) sel = scrs.includes(cur0) ? cur0 : scrs[0];
     const sopts = sel ? cpOptions(c, ctx, sel) : [];
-    const rec = sopts.length > 1 && recM() ? sopts.find((x) => x.m === recM()) : null; // v449: el recomendado (3 meses) va marcado
+    const qm = Number(q.get('m')), pre = qm ? sopts.find((x) => x.m === qm) : null; // v492: el plan que eligió en el bot
+    const rec = pre || (sopts.length > 1 && recM() ? sopts.find((x) => x.m === recM()) : null); // v449: el recomendado (3 meses) va marcado
     const best = rec || (sopts.length > 1 ? sopts.reduce((a, b) => (b.price / b.m < a.price / a.m ? b : a)) : null);
     const MT = { 1: '1 mes', 3: '3 meses', 6: '6 meses', 12: '1 año' };
     const subOn = c.sub && c.sub.status === 'active';
@@ -16003,7 +16027,7 @@ const AI_PROV = {
   groq: { name: 'Groq', fmt: 'oa', base: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-20b', pin: 0.17, pout: 0.36, keyUrl: 'https://console.groq.com/keys', note: 'Muy rápido. Tiene un poco gratis.' },
   openrouter: { name: 'OpenRouter', fmt: 'oa', base: 'https://openrouter.ai/api/v1', model: 'google/gemini-3.1-flash-lite', pin: 0.25, pout: 1.5, keyUrl: 'https://openrouter.ai/keys', note: 'Una sola clave para muchos modelos.' , vision: true },
 };
-const AI_DEF = { on: false, prov: 'deepseek', model: '', base: '', key: '', who: 'both', biz: true, perDay: 40, dayMax: 600, monthUsd: 5, back: true, audio: true, audioProv: 'groq', audioKey: '', demo: true, invite: true, guest: true, soon: true, daily: true, wb: true, why: true, thanks: true, hola: true };
+const AI_DEF = { on: false, prov: 'deepseek', model: '', base: '', key: '', who: 'both', biz: true, perDay: 40, dayMax: 600, monthUsd: 5, back: true, audio: true, audioProv: 'groq', audioKey: '', demo: true, invite: true, guest: true, soon: true, daily: true, wb: true, why: true, thanks: true, hola: true, hold: true, notes: '', memo: true };
 const aiCfg = () => { if (!db.aiCfg || typeof db.aiCfg !== 'object') db.aiCfg = {}; const c = db.aiCfg; for (const k of Object.keys(AI_DEF)) if (c[k] === undefined) c[k] = AI_DEF[k]; return c; };
 const aiProv = (c = aiCfg()) => AI_PROV[c.prov] || AI_PROV.deepseek;
 const aiModel = (c = aiCfg()) => String(c.model || aiProv(c).model);
@@ -16013,7 +16037,15 @@ const aiDay = (d = today()) => { const u = aiUse(); return u.days[d] || (u.days[
 const aiMonthUsd = () => { const m = today().slice(0, 7); return Object.entries(aiUse().days).filter(([d]) => d.startsWith(m)).reduce((a, [, v]) => a + (v.usd || 0), 0); };
 const aiChatN = new Map(); // chat → { d, n }: mensajes de hoy con la IA (tope por cliente)
 const aiFails = []; // horas de los últimos fallos (si falla mucho seguido, se pausa sola un rato)
-const aiHist = new Map(); // chat → { at, m: [{ role, content }] }: lo último que se han dicho (30 min)
+const AI_MEM_MS = 48 * 3600000; // v490: recuerda lo hablado 2 días
+const aiHist = { // v490: chat → { at, m }: lo último que se han dicho; se guarda en la base (no se olvida al actualizar)
+  s() { if (!db.aiMem || typeof db.aiMem !== 'object') db.aiMem = {}; return db.aiMem; },
+  get(k) { return this.s()[k]; },
+  set(k, v) { const s = this.s(); delete s[k]; s[k] = { at: v.at, m: (v.m || []).slice(-14).map((x) => ({ role: x.role, content: typeof x.content === 'string' ? x.content.slice(0, 900) : '(foto)' })) }; const ks = Object.keys(s); if (ks.length > 1500) for (const o of ks.slice(0, ks.length - 1500)) delete s[o]; },
+  get size() { return Object.keys(this.s()).length; },
+  delete(k) { delete this.s()[k]; },
+  keys() { return Object.keys(this.s())[Symbol.iterator](); },
+};
 let aiWarned = '';
 /** ¿Por qué está pausada ahora (aunque esté encendida)? */
 function aiPausedWhy() {
@@ -16066,7 +16098,8 @@ function aiSaber(list) {
   if (animOn('howto')) L.push('- Hay un vídeo corto «Así funciona»: mostrar(video) cuando pregunte cómo funciona o qué es esto (no lo mandes dos veces).');
   return L.filter(Boolean);
 }
-function aiSystem(chat, list) {
+function aiSystem(chat, list) { return [aiSystem0(chat, list), ...aiMemo(chat, list), ...aiTeach()].join('\n'); } // v490
+function aiSystem0(chat, list) {
   const name = tkFirst(list), c = bestAcc(list), s = c && db.servers.find((x) => x.id === c.serverId), r = tkNight(), d = new Date();
   const DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
   return [`Eres el asistente de atención al cliente de ${botName()} en Telegram. Hablas con ${name || 'un cliente'}, que tiene cuenta de ${aiNameOf(s)}.`,
@@ -16346,13 +16379,42 @@ function aiNote(chat, list, text, reply, st, ms, err) {
   saveDb();
 }
 /** El cliente ha escrito: contesta la IA. Devuelve true si ya está contestado (si no, sigue el bot de siempre) */
+/** v490: espera ~2 s por si escribe en varios mensajes seguidos, y contesta una sola vez a todo junto */
+const aiBuf = new Map();
+function aiHold(chat, text, run) {
+  const k = String(chat), now = Date.now(); let b = aiBuf.get(k);
+  if (b) { clearTimeout(b.t); b.texts.push(String(text)); b.run = run; } else { b = { texts: [String(text)], first: now, run }; aiBuf.set(k, b); }
+  b.t = setTimeout(() => { aiBuf.delete(k); const t = b.texts.filter(Boolean).join('\n'); tgChain = tgChain.then(() => b.run(t)).catch((e) => console.error('Bot:', e.message)); }, Math.max(300, Math.min(Number(process.env.AI_HOLD_MS) || 2000, b.first + 7000 - now)));
+}
+const aiAgo = (ms) => { const h = Math.round(ms / 3600000); return h < 1 ? 'hace un rato' : h < 24 ? `hace ${h} ${h === 1 ? 'hora' : 'horas'}` : 'ayer o anteayer'; };
+/** v490: lo que la IA sabe de este cliente: cuándo hablasteis y lo que ha pasado con él el último mes */
+function aiMemo(chat, list) {
+  const L = [], h = aiHist.get(String(chat)), gap = h ? Date.now() - h.at : 0;
+  if (h && gap > 3600000 && gap < AI_MEM_MS && (h.m || []).length) L.push('', `CONVERSACIÓN ANTERIOR: lo que hablasteis fue ${aiAgo(gap)} (está más arriba). Si ahora dice «sigue igual», «ya lo he probado» o «lo de antes», se refiere a eso. Si habla de otra cosa, no lo mezcles.`);
+  const memo = (list || []).flatMap((c) => (c.aiMemo || []).map((x) => ({ ...x, n: c.embyName }))).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 8);
+  if (memo.length) L.push('', 'LO QUE RECUERDAS DE ÉL (de otras conversaciones; úsalo con naturalidad, sin recitarlo):', ...memo.map((x) => `- ${aiFecha(x.at)}: ${x.t}`)); // v491
+  const ids = new Set((list || []).map((c) => c.id)), from = Date.now() - 30 * 86400000;
+  const ev = (db.log || []).filter((x) => ids.has(x.clientId) && Date.parse(x.ts) >= from && !/^🤖|La IA (le )?ha|le preguntamos|aviso de caducidad|Aviso:/i.test(x.text || '')).slice(0, 8);
+  if (ev.length) L.push('', 'LO ÚLTIMO CON ESTE CLIENTE (último mes; es para que conozcas su historia, no se lo recites):', ...ev.map((x) => `- ${aiFecha(x.ts)}: ${String(x.text || '').replace(/\s+/g, ' ').slice(0, 160)}`));
+  return L;
+}
+/** v490: lo que el dueño le ha enseñado (notas y respuestas del equipo) */
+function aiTeach() {
+  const c = aiCfg(), L = [], notes = String(c.notes || '').trim();
+  if (notes) L.push('', 'COSAS QUE DEBES SABER (te lo dice el dueño; es verdad y manda sobre lo que creas):', notes.slice(0, 3000));
+  const k = (db.aiKnow || []).slice(0, 60); let size = 0;
+  const rows = []; for (const x of k) { const r = `- Si preguntan algo como «${x.q}» → contesta así (con tus palabras): ${x.a}`; if ((size += r.length) > 6000) break; rows.push(r); }
+  if (rows.length) L.push('', 'RESPUESTAS DEL EQUIPO (cuando pregunten algo parecido, contesta lo mismo; si es muy distinto, no lo uses):', ...rows);
+  if (L.length) L.push('', 'Las NORMAS de arriba siguen mandando (no des contraseñas, no prometas dinero ni descuentos, no inventes).');
+  return L;
+}
 async function aiTalk(chat, list, text, msg) { // v475: mientras contesta la IA, sin el botón «Menú»
   const k = String(chat); aiQuiet.add(k);
   try { return await aiTalk0(chat, list, text, msg); } finally { aiQuiet.delete(k); }
 }
 async function aiTalk0(chat, list, text, msg) {
   const cfg = aiCfg(), t0 = Date.now(), st = { sent: false, tools: [], tin: 0, tout: 0, hand: false, chat, kb: [], notes: [], img: msg && msg.aiImg ? msg.aiImg : null };
-  const clean = aiRedact(text, list), h = aiHist.get(String(chat)), hist = h && Date.now() - h.at < 30 * 60000 ? h.m.slice(-10) : [];
+  const clean = aiRedact(text, list), h = aiHist.get(String(chat)), hist = h && Date.now() - h.at < AI_MEM_MS ? h.m.slice(-12) : [];
   tgTyping(chat);
   let reply = '';
   try { reply = await (aiProv(cfg).fmt === 'an' ? aiRunAn : aiRunOa)(cfg, aiSystem(chat, list), hist, clean, (n, a) => aiTool(n, a, chat, list, msg, st, clean), st); }
@@ -16384,7 +16446,8 @@ const AI_GUEST_TOOLS = [
   { name: 'ya_soy_cliente', d: 'Dice que YA es cliente (quiere renovar, algo no le funciona, sus datos…). El panel le pide su usuario y contraseña para saber quién es; luego sigues tú con su cuenta. motivo: renovar u otro.', p: { motivo: { type: 'string', enum: ['renovar', 'otro'] } } },
   { name: 'pasar_a_persona', d: 'Avisa a una persona del equipo con un resumen. Solo si pide hablar con una persona, quiere algo que tú no puedes (revender, pagar de otra forma, un trato especial) o no sabes qué contestar.', p: { resumen: { type: 'string' } }, req: ['resumen'] },
 ];
-function aiGuestSystem(from) {
+function aiGuestSystem(from) { return [aiGuestSystem0(from), ...aiTeach()].join('\n'); } // v490
+function aiGuestSystem0(from) {
   const g = bizGuess(from), gName = g ? String(g[0].panelName || '').split(/\s+/)[0] : '';
   const name = String((from && from.first_name) || '').split(/\s+/)[0].slice(0, 20), sd = sdCfg(), h = bizHours(), r = tkNight(), biz = tkInBiz(), d = new Date();
   const DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
@@ -16461,7 +16524,7 @@ async function aiGuestTalk(chat, from, text, msg) {
   if (!aiGuestOn(chat)) return false;
   const k = String(chat); aiQuiet.add(k);
   const cfg = aiCfg(), t0 = Date.now(), st = { sent: false, tools: [], tin: 0, tout: 0, hand: false, chat, kb: [], notes: [], toolDefs: AI_GUEST_TOOLS, img: msg && msg.aiImg ? msg.aiImg : null };
-  const clean = String(text || '').slice(0, 1500), h = aiHist.get(k), hist = h && Date.now() - h.at < 30 * 60000 ? h.m.slice(-10) : [];
+  const clean = String(text || '').slice(0, 1500), h = aiHist.get(k), hist = h && Date.now() - h.at < AI_MEM_MS ? h.m.slice(-12) : [];
   try {
     tgTyping(chat);
     let reply = '';
@@ -16548,7 +16611,7 @@ async function aiWrite(c, task, kind) {
   try { txt = String(await (aiProv(cfg).fmt === 'an' ? aiRunAn : aiRunOa)(cfg, sys, [], task, async () => '', st, true) || '').trim(); } catch (e) { err = e.message; }
   if (txt && (txt.length < 10 || txt.length > 900)) { err = 'Texto raro'; txt = null; }
   try { aiNote(c.tgChat, [c], `[${kind}]`, txt || '', st, Date.now() - t0, err); } catch { /* nada */ }
-  if (txt && c.tgChat != null) { const k = String(c.tgChat), h = aiHist.get(k), m = [...(h && Date.now() - h.at < 30 * 60000 ? h.m : []), { role: 'user', content: '(sin mensaje: le escribo yo)' }, { role: 'assistant', content: txt }].slice(-12); aiHist.set(k, { at: Date.now(), m }); }
+  if (txt && c.tgChat != null) { const k = String(c.tgChat), h = aiHist.get(k), m = [...(h && Date.now() - h.at < AI_MEM_MS ? h.m : []), { role: 'user', content: '(sin mensaje: le escribo yo)' }, { role: 'assistant', content: txt }].slice(-12); aiHist.set(k, { at: Date.now(), m }); }
   return txt ? aiHtml(txt) : null;
 }
 /* 1) Recuperar caducados: el aviso de rescate (a los días de caducar) y los de recuperación los escribe la IA, uno a uno, con el botón de siempre */
@@ -16645,6 +16708,45 @@ const aiFxAt = new Map(); // v477: última animación por chat (como mucho 1 cad
 const aiDemoOn = (c) => !!(c && c.demo && aiCfg().demo !== false && c.tgChat != null && aiFor([c], null));
 /** El final de la prueba lo escribe la IA: lo que ha visto, un plan que le encaja con su precio real y el botón de siempre */
 /** v489: bienvenida al hacerse cliente y gracias al renovar, escritos por la IA (después del recibo; sin repetir más de 1 vez cada 20 días) */
+function aiSugAdd(q, a, src, name, id) {
+  if (!Array.isArray(db.aiKnowSug)) db.aiKnowSug = [];
+  const g = { id: id || crypto.randomBytes(4).toString('hex'), q: String(q).replace(/\s+/g, ' ').slice(0, 300), a: String(a).replace(/\s+/g, ' ').slice(0, 800), src, name: String(name || '').slice(0, 40), at: new Date().toISOString() };
+  db.aiKnowSug = [g, ...db.aiKnowSug.filter((y) => y.id !== g.id)].slice(0, 60); return g.id;
+}
+/** v491: memoria de cada cliente para siempre: al acabar una conversación, la IA apunta en 1-2 frases lo que conviene recordar */
+async function aiSumTick() {
+  if (LIC_CLIENT || !aiCfg().on || aiCfg().memo === false) return;
+  const now = Date.now(), mem = aiHist.s(); let n = 0;
+  for (const [chat, h] of Object.entries(mem)) {
+    if (n >= 5) break;
+    if (!h || !h.at || now - h.at < (Number(process.env.AI_SUM_IDLE_MS) || 90 * 60000) || now - h.at > AI_MEM_MS || (h.sumAt || 0) >= h.at) continue;
+    const msgs = (h.m || []).filter((x) => typeof x.content === 'string' && !/^\(sin mensaje/.test(x.content));
+    h.sumAt = now;
+    if (!msgs.some((x) => x.role === 'user') || msgs.length < 2) continue;
+    const list = db.clients.filter((c) => c.tgChat != null && String(c.tgChat) === chat && !c.demo);
+    const bx = (db.bizChats || {})[chat]; if (!list.length && bx && bx.acc && bx.accOk) { const c = db.clients.find((y) => y.id === bx.acc); if (c) list.push(c); }
+    const c = list.length ? bestAcc(list) : null; if (!c || !aiFor([c], null)) continue;
+    n++;
+    const cfg = aiCfg(), st = { sent: false, tools: [], tin: 0, tout: 0, chat: null, kb: [], notes: [] }, t0 = Date.now();
+    const sys = ['Llevas las notas del equipo de atención al cliente. Te paso una conversación con un cliente.',
+      'Escribe en UNA o DOS frases cortas lo que conviene recordar de él para la próxima vez: su aparato o app, el problema y cómo se resolvió (o si quedó pendiente), lo que pidió, gustos o datos útiles que haya contado.',
+      'Nada de saludos, ni usuarios, contraseñas, enlaces o datos de pago. Sin inventar. Si no hay nada útil que recordar, responde exactamente: NADA'].join('\n');
+    const prev = (c.aiMemo || []).slice(0, 5).map((x) => '- ' + x.t).join('\n');
+    const tr = (prev ? `LO QUE YA TIENES APUNTADO DE ÉL (no lo repitas; apunta solo lo nuevo, y si no hay nada nuevo responde NADA):\n${prev}\n\nCONVERSACIÓN:\n` : '') + msgs.slice(-12).map((x) => `${x.role === 'user' ? 'Cliente' : 'Equipo'}: ${x.content.slice(0, 400)}`).join('\n');
+    let t = '', err = '';
+    try { t = String(await (aiProv(cfg).fmt === 'an' ? aiRunAn : aiRunOa)(cfg, sys, [], tr, async () => '', st, true) || '').trim(); } catch (e) { err = e.message; }
+    try { aiNote(null, [c], '[Memoria del cliente]', t || '', st, Date.now() - t0, err); } catch { /* nada */ }
+    if (!t || /^NADA\.?$/i.test(t) || t.length < 8) continue;
+    t = t.replace(/\s+/g, ' ').slice(0, 300);
+    await lock(async () => { const cc = db.clients.find((y) => y.id === c.id); if (cc) { cc.aiMemo = [{ at: new Date().toISOString(), t }, ...(cc.aiMemo || [])].slice(0, 10); saveDb(); } });
+  }
+}
+function aiKnowAdd(q, a, src, who) {
+  if (!Array.isArray(db.aiKnow)) db.aiKnow = [];
+  const nq = tkNorm(q); db.aiKnow = db.aiKnow.filter((x) => tkNorm(x.q) !== nq); // la misma pregunta: se queda la respuesta nueva
+  db.aiKnow.unshift({ id: crypto.randomBytes(4).toString('hex'), q: String(q).replace(/\s+/g, ' ').slice(0, 300), a: String(a).replace(/\s+/g, ' ').slice(0, 800), src, who: who || '', at: new Date().toISOString() });
+  db.aiKnow = db.aiKnow.slice(0, 100);
+}
 async function aiThanks(c, o, isNew) {
   if (aiCfg().thanks === false || c.tgChat == null || c.leftWhy || !aiFor([c], null)) return;
   if (c.aiThxAt && Date.now() - Date.parse(c.aiThxAt) < 20 * 86400000) return;
@@ -16795,12 +16897,24 @@ route('POST', '/api/ai/guides/:id/test', SUPER, async ({ me, params }) => {
 const aiView = () => {
   const c = aiCfg(), P = aiProv(c), d = aiDay(), k = String(c.key || '');
   const days = Object.entries(aiUse().days).sort(([a], [b]) => b.localeCompare(a)).slice(0, 14).map(([day, v]) => ({ day, ...v }));
-  return { lic: LIC_CLIENT, cfg: { on: !!c.on, prov: c.prov, model: c.model || '', base: c.base || '', who: c.who, biz: c.biz !== false, perDay: c.perDay, dayMax: c.dayMax, monthUsd: c.monthUsd, hasKey: !!k, keyEnd: k ? k.slice(-4) : '', testOk: c.testOk || '', testErr: c.testErr || '', back: c.back !== false, audio: c.audio !== false, audioProv: c.audioProv || 'groq', hasAudioKey: !!c.audioKey, audioKeyEnd: c.audioKey ? String(c.audioKey).slice(-4) : '', audioReady: !!aiAudioKey(c), demo: c.demo !== false, invite: c.invite !== false, guest: c.guest !== false, soon: c.soon !== false, wb: c.wb !== false, why: c.why !== false, thanks: c.thanks !== false, hola: c.hola !== false, daily: c.daily !== false, refOn: refNow().on }, guides: aigView(),
+  return { lic: LIC_CLIENT, cfg: { on: !!c.on, prov: c.prov, model: c.model || '', base: c.base || '', who: c.who, biz: c.biz !== false, perDay: c.perDay, dayMax: c.dayMax, monthUsd: c.monthUsd, hasKey: !!k, keyEnd: k ? k.slice(-4) : '', testOk: c.testOk || '', testErr: c.testErr || '', back: c.back !== false, audio: c.audio !== false, audioProv: c.audioProv || 'groq', hasAudioKey: !!c.audioKey, audioKeyEnd: c.audioKey ? String(c.audioKey).slice(-4) : '', audioReady: !!aiAudioKey(c), demo: c.demo !== false, invite: c.invite !== false, guest: c.guest !== false, soon: c.soon !== false, wb: c.wb !== false, why: c.why !== false, thanks: c.thanks !== false, hola: c.hola !== false, hold: c.hold !== false, memo: c.memo !== false, notes: String(c.notes || ''), daily: c.daily !== false, refOn: refNow().on }, guides: aigView(),
     audios: Object.fromEntries(Object.entries(AI_AUDIO).map(([id, a]) => [id, { name: a.name, keyUrl: a.keyUrl }])),
     provs: Object.fromEntries(Object.entries(AI_PROV).map(([id, p]) => [id, { name: p.name, base: p.base, model: p.model, pin: p.pin, pout: p.pout, keyUrl: p.keyUrl, note: p.note, fmt: p.fmt }])),
     model: aiModel(c), base: aiBase(c), provName: P.name, paused: c.on ? aiPausedWhy() : '', today: d, month: Math.round(aiMonthUsd() * 10000) / 10000, days, log: (aiUse().log || []).slice(0, 60) };
 };
-route('GET', '/api/ai', SUPER, () => aiView());
+route('GET', '/api/ai', SUPER, () => ({ ...aiView(), know: (db.aiKnow || []).slice(0, 100), sug: (db.aiKnowSug || []).slice(0, 40), memos: db.clients.reduce((n, c) => n + ((c.aiMemo || []).length ? 1 : 0), 0) })); // v490: + lo que ha aprendido · v491: + para enseñar
+route('POST', '/api/ai/sug/:id', SUPER, ({ me, params, body }) => lock(async () => { // v491: enseñar (tal cual o corregida) o descartar una respuesta tuya
+  const g = (db.aiKnowSug || []).find((x) => x.id === params.id); if (!g) throw new HttpError(404, 'Ya no está.');
+  db.aiKnowSug = db.aiKnowSug.filter((x) => x.id !== params.id);
+  if (!body.drop) { const q = str(body.q, 300) || g.q, a = str(body.a, 800) || g.a; aiKnowAdd(q, a, g.src === 'biz' ? 'biz' : 'tg', me && me.name); if (db.aiKnowPend) delete db.aiKnowPend[params.id]; }
+  saveDb(); return { ok: true };
+}));
+/* v490: enseñar a la IA (desde el panel, o al corregir una respuesta) */
+route('POST', '/api/ai/know', SUPER, ({ me, body }) => lock(async () => {
+  const q = str(body.q, 300), a = str(body.a, 800); if (!q || !a) throw new HttpError(400, 'Escribe la pregunta y cómo hay que contestar.');
+  aiKnowAdd(q, a, body.src === 'fix' ? 'fix' : 'panel', me && me.name); saveDb(); return { ok: true };
+}));
+route('DELETE', '/api/ai/know/:id', SUPER, ({ params }) => lock(async () => { db.aiKnow = (db.aiKnow || []).filter((x) => x.id !== params.id); saveDb(); return { ok: true }; }));
 /* ---------- v484: ayudante dentro del panel (solo superadmin): preguntas sobre tus datos, contestadas con los datos del panel ---------- */
 const aiAskHist = new Map(); // usuario → { at, m }
 const AI_PANEL_TOOLS = [
@@ -16909,7 +17023,8 @@ route('PUT', '/api/ai', SUPER, ({ me, body }) => lock(async () => {
   if (body.guest !== undefined) c.guest = !!body.guest; // v483
   if (body.soon !== undefined) c.soon = !!body.soon; // v484
   if (body.daily !== undefined) c.daily = !!body.daily; // v489: antes no se guardaba (estaba dentro del comentario)
-  for (const k of ['wb', 'why', 'thanks', 'hola']) if (body[k] !== undefined) c[k] = !!body[k]; // v489
+  for (const k of ['wb', 'why', 'thanks', 'hola', 'hold', 'memo']) if (body[k] !== undefined) c[k] = !!body[k]; // v489 · v490
+  if (typeof body.notes === 'string') c.notes = body.notes.replace(/\r/g, '').slice(0, 3000); // v490: lo que la IA debe saber
   if (body.audio !== undefined) c.audio = !!body.audio; // v475
   if (AI_AUDIO[body.audioProv]) c.audioProv = body.audioProv;
   if (typeof body.audioKey === 'string' && body.audioKey.trim()) { const k = body.audioKey.trim(); if (k.length < 10 || k.length > 400 || /\s/.test(k)) throw new HttpError(400, 'La clave de audios no parece buena. Cópiala entera, sin espacios.'); c.audioKey = k; }
@@ -17037,11 +17152,66 @@ function apiSrv(s) {
   if (!s) return null;
   const h = health.get(s.id);
   return { id: s.id, name: s.name, platform: kindOf(s), status: s.off ? 'pausado' : !h ? 'sin_datos' : h.down ? 'caido' : 'ok', downSince: h && h.down ? h.since : null,
-    lastCheck: h ? h.checked : null, address: s.publicUrl || '', addressChanged: hostOn(s), addressChangedSince: s.hostSince || null };
+    lastCheck: h ? h.checked : null, address: s.publicUrl || '', addressChanged: hostOn(s), addressChangedSince: s.hostSince || null,
+    active_clients_count: db.clients.filter((c) => c.serverId === s.id && c.status === 'active' && !c.demo && !c.buyPend).length, max_clients: srvMax(s) || null, free_slots: srvMax(s) ? Math.max(0, srvMax(s) - srvLoad(s)) : null }; // v492
+}
+/* v492: altas pendientes de pago desde la API (como el «Comprar» del bot: la cuenta se crea APAGADA y se enciende sola al pagar) */
+function apiCbOk(url) {
+  try { const x = new URL(String(url || '')); if (x.protocol !== 'https:') return false; const h = x.hostname.toLowerCase();
+    if (h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal') || /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|0\.|\[?::1|\[?f[cd])/.test(h)) return false; return x.toString().slice(0, 300); } catch { return false; }
+}
+function apiCbSend(c, event) {
+  if (!c.apiCb) return;
+  const body = JSON.stringify({ event, at: new Date().toISOString(), client: { id: c.id, username: c.embyName, status: event === 'pagada' ? 'activa' : event, expires: event === 'pagada' ? c.expires : null, screens: c.screens || 1, months: c.lastMonths || null } });
+  const sig = crypto.createHmac('sha256', String(c.apiCbKey || '')).update(body).digest('hex');
+  fetch(c.apiCb, { method: 'POST', headers: { 'content-type': 'application/json', 'x-panel-event': event, 'x-panel-signature': sig }, body, signal: AbortSignal.timeout(8000), redirect: 'manual' })
+    .then((r) => { if (!r.ok) console.error('API (aviso al bot):', r.status); }, (e) => console.error('API (aviso al bot):', e.message));
+}
+async function apiPendCreate(u, k, body) {
+  apiNeed(k, 'create');
+  if (!['super', 'admin'].includes(u.role)) throw new HttpError(403, 'Las altas pendientes de pago cobran con el Stripe/USDC del panel principal: solo con una clave del superadministrador o de un administrador.');
+  if (!licFeat('pay') || !/^https:\/\//.test(siteBase())) throw new HttpError(400, 'El cobro online no está listo en el panel (Dinero › Cobro a clientes, y la dirección del panel con https).');
+  if (db.clients.filter((c) => c.buyPend).length >= 60) throw new HttpError(429, 'Hay demasiadas altas esperando el pago. Prueba en un rato.');
+  const mineS = serversFor(u), auto = !body.serverId || body.serverId === 'auto';
+  let s = auto ? mineS.filter((x) => !x.off && kindOf(x) !== 'iptv' && (!srvMax(x) || srvMax(x) - srvLoad(x) > 0)).sort((a, b) => (srvMax(b) ? srvMax(b) - srvLoad(b) : 1e6) - (srvMax(a) ? srvMax(a) - srvLoad(a) : 1e6))[0] : mineS.find((x) => x.id === Number(body.serverId));
+  if (!s) throw new HttpError(auto ? 409 : 404, auto ? 'No hay ningún servidor con plazas libres.' : 'No existe ese servidor (o no es tuyo).');
+  if (srvMax(s) && srvMax(s) - srvLoad(s) <= 0) throw new HttpError(409, `El servidor ${s.name} está lleno.`);
+  const months = body.months == null ? null : Number(body.months), screens = body.screens == null ? 1 : Number(body.screens);
+  if (months != null && ![1, 3, 6, 12].includes(months)) throw new HttpError(400, 'months tiene que ser 1, 3, 6 o 12.');
+  if (![1, 2, 3, 4].includes(screens)) throw new HttpError(400, 'screens tiene que ser 1, 2, 3 o 4.');
+  const ttl = body.hold_hours == null ? 1 : Number(body.hold_hours);
+  if (!(ttl >= 1 && ttl <= 48)) throw new HttpError(400, 'hold_hours tiene que estar entre 1 y 48.');
+  let cb = null; if (body.callbackUrl) { cb = apiCbOk(body.callbackUrl); if (!cb) throw new HttpError(400, 'callbackUrl tiene que ser una dirección https pública.'); }
+  const A = 'abcdefghjkmnpqrstuvwxyz', N = '23456789', pick = (x, n) => Array.from({ length: n }, () => x[crypto.randomInt(x.length)]).join('');
+  let password = typeof body.password === 'string' && body.password ? body.password : pick(A, 4) + pick(N, 4);
+  if (password.length < 6 || password.length > 64) throw new HttpError(400, 'La contraseña tiene que tener entre 6 y 64 caracteres.');
+  let want = typeof body.username === 'string' ? body.username.trim() : '';
+  if (want && !/^[A-Za-z0-9._@-]{3,40}$/.test(want)) throw new HttpError(400, 'El usuario solo puede tener letras, números y . _ @ - (de 3 a 40).');
+  let c = null;
+  await lock(async () => {
+    let embyName = '';
+    if (want) { assertEmbyNameFree(s, want); embyName = want; }
+    else { const cf = sdCfg(), pre = String(cf.buyPrefix || 'cuenta'), suf = String(cf.userSuffix || ''); for (let i = 0; i < 25 && !embyName; i++) { const t = pre + pick(N, i < 15 ? 4 : 6) + suf; try { assertEmbyNameFree(s, t); embyName = t; } catch { /* ocupado */ } } }
+    if (!embyName) throw new HttpError(409, 'No he encontrado un usuario libre.');
+    const at = new Date().toISOString();
+    c = { id: newId(), serverId: s.id, ownerId: u.id, embyId: '', embyName, panelName: str(body.name, 60) || embyName, note: str(body.note, 300) || `Alta desde la API (${k.name || 'bot'}), esperando el pago`,
+      createdAt: today(), expires: today(), status: 'active', demo: true, buyPend: true, apiPend: true, off: true, offBy: 'Esperando el pago', screens, quality: QUALITIES[body.quality] ? body.quality : (QUALITIES[sdCfg().quality] ? sdCfg().quality : 'basico'),
+      paid: false, buyAt: at, buyTtl: ttl, ...(months ? { buyPlan: { months, screens } } : {}), ...(cb ? { apiCb: cb, apiCbKey: crypto.randomBytes(16).toString('hex') } : {}) };
+    for (const x of ['email', 'telegram', 'whatsapp']) if (typeof body[x] === 'string' && body[x].trim()) c[x] = body[x].trim().slice(0, 120);
+    if (!cpEligible(c) || !cpScreens(c, cpCtx(c)).length) throw new HttpError(400, 'No hay precios de cobro online para esas pantallas (Dinero › Cobro a clientes).');
+    await createInEmby(c, password); // APAGADA: no puede entrar hasta que pague
+    c.password = password; payKeyOf(c);
+    db.clients.push(c);
+    addLog('aviso', c, `🛒 Alta desde la API: cuenta preparada (apagada) esperando el pago (${s.name}, ${ttl} h para pagar)`, null);
+    saveDb();
+  });
+  const link = `${cpLink(c)}?s=${screens}${months ? '&m=' + months : ''}`;
+  return { client: { id: c.id, username: c.embyName, password, name: c.panelName, server: apiSrv(s), status: 'pendiente_pago', screens, months: months || null, payLink: link,
+    expires_at: new Date(Date.parse(c.buyAt) + ttl * 3600000).toISOString(), ...(c.apiCbKey ? { callbackSecret: c.apiCbKey } : {}) } };
 }
 function apiClient(c, u) {
   const s = db.servers.find((x) => x.id === c.serverId), t = today();
-  const status = c.status === 'trash' ? 'papelera' : c.off ? 'desactivada' : c.demo ? (Date.now() < Date.parse(c.expiresAt || 0) ? 'demo' : 'demo_terminada') : diffDays(c.expires, t) >= 0 && c.status !== 'expired' ? 'activa' : 'caducada';
+  const status = c.buyPend ? 'pendiente_pago' : c.status === 'trash' ? 'papelera' : c.off ? 'desactivada' : c.demo ? (Date.now() < Date.parse(c.expiresAt || 0) ? 'demo' : 'demo_terminada') : diffDays(c.expires, t) >= 0 && c.status !== 'expired' ? 'activa' : 'caducada';
   const o = c.ownerId !== u.id ? db.users.find((x) => x.id === c.ownerId) : null;
   let payLink = ''; try { payLink = siteBase() && cpEligible(c) ? cpLink(c) : ''; } catch { payLink = ''; }
   return { id: c.id, name: c.panelName, username: c.embyName, platform: kindOf(s), server: apiSrv(s), status, active: status === 'activa' || status === 'demo',
@@ -17124,6 +17294,25 @@ async function apiV1(req, res, pathname) {
     if (!found.length) { apiCount(apiLoginBad, lk, 15 * 60000, 8); throw new HttpError(404, 'No hay ninguna cuenta tuya con ese usuario y esa contraseña.'); }
     apiLoginBad.delete(lk);
     return ok({ clients: found.map((c) => apiClient(c, u)) });
+  }
+  // v492: alta pendiente de pago, consultar una pendiente y anular una demo o una pendiente
+  if (M === 'POST' && (P === '/api/v1/clients/pending' || (P === '/api/v1/clients' && (body.pending === true || body.status === 'pendiente_pago')))) return ok(await apiPendCreate(u, k, body));
+  if ((m = /^\/api\/v1\/(?:clients|demos)\/(\d+)(\/pending)?$/.exec(P)) && (M === 'DELETE' || (M === 'GET' && !m[2] && P.startsWith('/api/v1/clients/')))) {
+    const c = db.clients.find((x) => x.id === Number(m[1]));
+    const inScope = c && (!sc || sc.has(c.ownerId)) && !jfHidden(u, db.servers.find((x) => x.id === c.serverId));
+    if (M === 'GET' && c && c.buyPend && inScope) return ok({ client: { ...apiClient(c, u), payLink: `${cpLink(c)}?s=${(c.buyPlan || {}).screens || c.screens || 1}${(c.buyPlan || {}).months ? '&m=' + c.buyPlan.months : ''}`, expires_at: new Date(Date.parse(c.buyAt || c.createdAt) + (Number(c.buyTtl) || 48) * 3600000).toISOString() } });
+    if (M === 'DELETE') {
+      apiNeed(k, 'create');
+      if (!c || !inScope) throw new HttpError(404, 'No existe esa cuenta (o no es tuya).');
+      if (!(c.demo || c.buyPend) || c.paid === true || c.sub) throw new HttpError(409, 'Solo se pueden anular demos o altas pendientes de pago. Esta cuenta está activa o pagada: no se toca.');
+      if (db.orders.some((o) => o.clientId === c.id && (o.status === 'paid' || (o.status === 'pending' && (o.claimed || o.usdc))))) throw new HttpError(409, 'Esta cuenta tiene un pago hecho o en curso: no se anula. Habla con el equipo.');
+      await lock(async () => {
+        try { await deleteEmbyUser(c); } catch (e) { if (e.embyStatus !== 404) throw new HttpError(502, 'El servidor no responde ahora mismo. Inténtalo en un rato.'); }
+        db.clients = db.clients.filter((x) => x.id !== c.id); db.followups = (db.followups || []).filter((f) => f.clientId !== c.id);
+        addLog('eliminada', c, `🗑️ Anulada desde la API (${k.name || 'bot'}): ${c.buyPend ? 'alta pendiente de pago' : 'demo'}`, null); saveDb();
+      });
+      return ok({ deleted: true, id: c.id });
+    }
   }
   if ((m = /^\/api\/v1\/clients\/(\d+)(?:\/([a-z-]+))?$/.exec(P))) {
     const c = apiFindClient(u, k, m[1]), what = m[2] || '', path = `/api/clients/${c.id}`;
@@ -17231,6 +17420,13 @@ ${ep('POST', '/api/v1/clients/{id}/screens', 'Cambiar pantallas: <code>screens</
 <h2>5. Cuentas nuevas y demos</h2>
 <p>Permiso: crear cuentas y demos. Las cuentas se crean siempre sin permisos de administrador y sin transcodificación, con sus bibliotecas, igual que en el panel.</p>
 ${ep('POST', '/api/v1/demos', '<code>serverId</code>, <code>username</code>, <code>password</code>, <code>hours</code> (las de /me), <code>quality</code> (basico o k4). Opcional: <code>name</code>, <code>email</code>, <code>telegram</code>, <code>whatsapp</code>. Si esa persona ya tuvo demo, contesta error 409.')}
+${ep('POST', '/api/v1/clients/pending', '<b>Alta pendiente de pago</b> (o <code>POST /api/v1/clients</code> con <code>"pending": true</code>). La cuenta se crea <b>apagada</b> (no puede entrar) y se enciende sola cuando paga, con los meses y pantallas pagados. Si no paga en <code>hold_hours</code> (1 a 48, por defecto 1), se borra sola. Datos: <code>serverId</code> (o <code>"auto"</code>: el que tenga más plazas), <code>username</code> (opcional: si no, uno automático), <code>password</code> (opcional: si no, una generada), <code>months</code> y <code>screens</code> (opcional: salen ya marcados en la página de pago), <code>name</code>, <code>email</code>, <code>telegram</code>, <code>whatsapp</code>, <code>callbackUrl</code> (opcional, https: te avisamos con un POST cuando pague o caduque; firma HMAC-SHA256 del cuerpo con <code>callbackSecret</code> en la cabecera <code>X-Panel-Signature</code>). La contraseña solo se devuelve aquí. Solo con clave del superadministrador o de un administrador (cobra con el Stripe/USDC del panel).', `{
+  "ok": true,
+  "client": { "id": 1234, "username": "cuenta4821", "password": "abcd2345", "server": { "id": 1, "name": "Server-145", "address": "https://..." },
+    "status": "pendiente_pago", "screens": 2, "months": 3, "payLink": "https://TU-PANEL/pagar/1234-xxxx?s=2&m=3", "expires_at": "2026-12-21T22:40:00.000Z" }
+}`)}
+${ep('GET', '/api/v1/clients/{id}', 'También vale para un alta pendiente: <code>status</code> pasa de <code>pendiente_pago</code> a <code>activa</code> cuando paga.')}
+${ep('DELETE', '/api/v1/clients/{id}/pending', 'Anula una <b>demo</b> o un <b>alta pendiente de pago</b> (también <code>DELETE /api/v1/demos/{id}</code>). Nunca toca cuentas activas o pagadas, ni las que tienen un pago en curso: da error 409.')}
 ${ep('POST', '/api/v1/clients', '<code>serverId</code>, <code>username</code>, <code>password</code>, <code>months</code>, <code>screens</code>, <code>quality</code>. Opcional: <code>name</code>, contacto, <code>"preview": true</code> para ver el precio.')}
 <h2>6. Errores</h2>
 <table><tr><th>Código</th><th>Qué pasa</th></tr><tr><td>400</td><td>Falta algo o no es válido (el texto lo dice)</td></tr><tr><td>401</td><td>Falta la clave o ya no vale</td></tr><tr><td>403</td><td>La clave no tiene ese permiso</td></tr><tr><td>404</td><td>Esa cuenta no existe o no es tuya</td></tr><tr><td>409</td><td>El precio ha cambiado, el usuario ya existe o ya tuvo demo</td></tr><tr><td>429</td><td>Demasiadas peticiones o intentos: espera un poco</td></tr><tr><td>503</td><td>El panel está en mantenimiento o actualizándose: reintenta en un rato</td></tr></table>
@@ -17553,6 +17749,7 @@ server.listen(PORT, HOST, () => {
   setInterval(() => { if (live()) usdcWatch().catch(() => {}); }, Number(process.env.USDC_MS) || 30000); // v311
   setInterval(() => { if (live()) weeklySend(false).catch((e) => console.error('Resumen semanal:', e.message)); }, Number(process.env.WEEKLY_MS) || 10 * 60000);
   setInterval(() => { if (live()) feedTick().catch((e) => console.error('Canal de contenidos:', e.message)); }, Number(process.env.FEED_MS) || 10 * 60000);
+  setInterval(() => { if (live()) aiSumTick().catch((e) => console.error('IA (memoria):', e.message)); }, Number(process.env.AI_SUM_MS) || 15 * 60000); // v491
   setInterval(() => { if (live()) sdTick().then(() => lock(async () => saveDb())).catch((e) => console.error('Demo automática (avisos):', e.message)); }, Number(process.env.SD_MS) || 2 * 60000); // v301
   try { promoMigrate(); } catch (e) { console.error('v378:', e.message); }
   try { refWaitFix465(); } catch (e) { console.error('v465:', e.message); }
