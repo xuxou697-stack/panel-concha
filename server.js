@@ -3570,6 +3570,13 @@ async function telegramPoll() {
         let welcomeBtn = null;
         // Órdenes para los clientes: /suscripcion, /renovar, /app, /calidad, /ayuda (y /start sin código si ya está enlazado)
         const cmd = ((/^\/([a-z_]+)(?:@\w+)?$/i.exec(text) || [])[1] || '').toLowerCase();
+        { const fid = String((msg.from && msg.from.id) || ''); // v494: ya demostró quién es en tu chat privado: le reconocemos al entrar en el bot
+          const pre = fid && !/^\/start\s+\S/.test(text) && !db.clients.some((c) => c.tgChat === chat) ? db.clients.filter((c) => c.tgPre && c.tgPre.id === fid && c.tgChat == null && c.status !== 'trash' && Date.now() - Date.parse(c.tgPre.at) < 180 * 86400000) : [];
+          if (pre.length) {
+            for (const c of pre) { c.tgChat = chat; c.tgUser = fid; c.tgAt = new Date().toISOString(); delete c.tgPre; addLog('aviso', c, '🤖 Se ha unido a su bot (le reconoce por tu chat privado)', null); }
+            saveDb(); const nm = String(bestAcc(pre).panelName || (msg.from && msg.from.first_name) || '').split(/\s+/)[0];
+            jobs.push(() => tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', message_effect_id: TK_FX.party, text: `✅ <b>¡Hola${nm ? ', ' + hEsc(nm) : ''}! Ya te he reconocido</b> 🤖\n\nEste es tu <b>bot personal</b>: aquí tienes siempre tus datos, te aviso antes de que caduque y si algo cambia, te lo digo al momento.` }).catch(() => tg('sendMessage', { chat_id: chat, text: `✅ ¡Hola! Ya te he reconocido. Este es tu bot personal.` }).catch(() => {})));
+          } }
         const mine = db.clients.filter((c) => tkIsMine(c, chat));
         if (cmd && cmd !== 'stop' && BOT_CMD[cmd] && (cmd !== 'start' || mine.length)) {
           if (botTooFast(chat)) continue;
@@ -10670,11 +10677,12 @@ async function bizHostGo(chat, from, c) {
   await bizSend(chat, `✅ <b>${tkPick(['¡Perfecto, eres tú!', '¡Ya está, eres tú!', '¡Comprobado!'])}</b> Aquí tienes tus datos nuevos 👇`, undefined, null, { whole: true });
   await bizWait(500);
   const noBot = c.tgChat == null || String(c.tgChat) !== String(chat);
-  const L = hostNewText(c, s, hEsc(f), false) + (bot ? (c.tgChat == null ? '\n\n🤖 <b>Y aquí tienes tu bot personal:</b> ahí tienes siempre tus datos, los avisos antes de caducar y renovar en 1 minuto. Toca el botón y pulsa «Iniciar».' : '') : '');
+  const L = hostNewText(c, s, hEsc(f), false); // v494: lo del bot va en un solo mensaje aparte, bien claro
   hostShown.set(String(chat), Date.now());
   const needBot = bot && c.tgChat == null, botBtn = needBot ? [{ text: '🤖 Unirme a mi bot personal', url: `https://t.me/${bot}?start=${tgCode(c)}` }] : null;
-  await bizSend(chat, L, { inline_keyboard: [...(botBtn ? [botBtn] : []), [{ text: '✅ ¡Ya me funciona!', callback_data: 'bz:ok' }], [{ text: '💬 Sigue sin ir: escríbeme tú', callback_data: 'bz:yo' }]] }, null, { effect: '5046509860389126442' });
+  await bizSend(chat, L, { inline_keyboard: [[{ text: '✅ ¡Ya me funciona!', callback_data: 'bz:ok' }], [{ text: '💬 Sigue sin ir: escríbeme tú', callback_data: 'bz:yo' }]] }, null, { effect: '5046509860389126442' });
   if (!needBot) return;
+  { const x = bizSt()[String(chat)] || (bizSt()[String(chat)] = {}); x.botAsk = { cid: c.id, at: Date.now() }; saveDb(); } // v494: si mañana no se ha unido, se lo recordamos una vez
   await bizWait(1500); // v462: Iban quiere que se unan al bot: se lo repetimos aparte, bien claro
   return bizSend(chat, ['⚠️ <b>Muy importante: únete a tu bot personal</b> 🤖', '', 'Así, si algún día cambia algo (como ahora la dirección), <b>te avisamos al momento</b> y no te quedas sin ver nada.', '', '🔑 Ahí tienes siempre tus datos', '🔔 Te avisa antes de que caduque', '🔄 Renuevas en 1 minuto', '', '👇 Toca el botón y pulsa <b>«Iniciar»</b>. Es gratis y tarda 5 segundos.'].join('\n'), { inline_keyboard: [botBtn] });
 }
@@ -10713,6 +10721,19 @@ async function bizPetGo(chat, from, c, title) {
   });
 }
 /** cuando ya sabemos que es él: le decimos cómo está su cuenta y le llevamos paso a paso */
+/** v494: si al día siguiente no se ha unido a su bot, se lo recordamos UNA vez en tu chat privado */
+async function bizBotNudgeTick() {
+  const bot = db.settings.notices.telegram.bot, h = new Date().getHours(), now = Date.now(); if (!bot || LIC_CLIENT || !(process.env.DAILY_ANYTIME || (h >= 10 && h < 21))) return;
+  for (const [chat, x] of Object.entries(db.bizChats || {})) {
+    const a = x && x.botAsk; if (!a || a.done || now - a.at < (Number(process.env.BOT_NUDGE_MS) || 20 * 3600000) || now - a.at > 72 * 3600000) continue;
+    if ((x.muteUntil && x.muteUntil > now) || (x.ownerAt && now - x.ownerAt < 3 * 3600000)) continue;
+    const c = db.clients.find((y) => y.id === a.cid); a.done = true; saveDb();
+    if (!c || c.tgChat != null || c.status === 'trash' || !bizCn(chat)) continue;
+    const nm = String(c.panelName || '').split(/\s+/)[0];
+    await bizSend(chat, [`👋 ¡Hola${nm ? ', ' + hEsc(nm) : ''}! ¿Ya te va todo bien? 😊`, '', 'Te recuerdo una cosita: <b>únete a tu bot personal</b>. Así, si algún día cambia algo, <b>te avisamos al momento</b> y no te quedas sin ver nada.', '', '👇 Un toque y pulsa <b>«Iniciar»</b>. Gratis y en 5 segundos.'].join('\n'),
+      { inline_keyboard: [[{ text: '🤖 Unirme a mi bot personal', url: `https://t.me/${bot}?start=${tgCode(c)}` }]] }).catch(() => {});
+  }
+}
 async function bizRenGo(chat, from, c) {
   const x = bizSt()[String(chat)] || (bizSt()[String(chat)] = {});
   const end = bizEnd(c), left = c.status === 'trash' ? -1 : bizLeft(c), dd = `${String(end.getDate()).padStart(2, '0')}/${String(end.getMonth() + 1).padStart(2, '0')}`;
@@ -10757,7 +10778,9 @@ async function bizRenTry(chat, from, text) {
     if (byUser.length) { w.user = user; return fail('🔑 <b>El usuario está bien 👍, pero la contraseña no coincide.</b>\n\nRevísala con calma (las mayúsculas y minúsculas cuentan) y escríbeme <b>solo la contraseña</b> 🙂'); }
     w.user = ''; return fail(['😅 <b>No me coincide ese usuario.</b>', '', 'Revísalo con calma y escríbemelo otra vez, así:', '<code>usuario contraseña</code>', '', helpTxt].join('\n'));
   }
-  delete x.wait; x.acc = c.id; x.accOk = true; x.accAt = Date.now(); saveDb();
+  delete x.wait; x.acc = c.id; x.accOk = true; x.accAt = Date.now();
+  if (c.tgChat == null) c.tgPre = { id: String((from && from.id) || chat), at: new Date().toISOString() }; // v494: cuando abra el bot, le reconocemos aunque no use el botón
+  saveDb();
   if (w.host) { addLog('aviso', c, 'Le fallaba por la dirección antigua: comprobado con su contraseña desde tu chat privado', null); return bizHostGo(chat, from, c); } // v459
   if (w.pet) { addLog('aviso', c, 'Quiere pedir contenido desde tu chat privado de Telegram (comprobado con su contraseña)', null); return bizPetGo(chat, from, c, w.t); } // v447
   if (w.fix) { addLog('aviso', c, 'Avisa de un fallo desde tu chat privado de Telegram (comprobado con su contraseña)', null); return bizFixGo(chat, from, c, w.t); } // v479
@@ -17826,6 +17849,7 @@ server.listen(PORT, HOST, () => {
   setInterval(() => { if (live()) weeklySend(false).catch((e) => console.error('Resumen semanal:', e.message)); }, Number(process.env.WEEKLY_MS) || 10 * 60000);
   setInterval(() => { if (live()) feedTick().catch((e) => console.error('Canal de contenidos:', e.message)); }, Number(process.env.FEED_MS) || 10 * 60000);
   setInterval(() => { if (live()) try { apiHookSoonTick(); } catch (e) { console.error('API (avisos):', e.message); } }, Number(process.env.HOOK_SOON_MS) || 3600000); // v493
+  setInterval(() => { if (live()) bizBotNudgeTick().catch((e) => console.error('Asistente (bot):', e.message)); }, Number(process.env.BOT_NUDGE_TICK_MS) || 30 * 60000); // v494
   setInterval(() => { if (live()) aiSumTick().catch((e) => console.error('IA (memoria):', e.message)); }, Number(process.env.AI_SUM_MS) || 15 * 60000); // v491
   setInterval(() => { if (live()) sdTick().then(() => lock(async () => saveDb())).catch((e) => console.error('Demo automática (avisos):', e.message)); }, Number(process.env.SD_MS) || 2 * 60000); // v301
   try { promoMigrate(); } catch (e) { console.error('v378:', e.message); }
