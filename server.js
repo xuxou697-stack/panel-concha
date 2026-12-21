@@ -3633,6 +3633,11 @@ Si te has equivocado, escríbelo otra vez (tienes una hora).` }).catch(() => {})
           jobs.push(() => (tkOn() && !/^\//.test(text) ? botTalk(chat, mine, text, msg) : botReply(chat, 'menu', mine))); // v404: entiende lo que le escriben
           continue;
         }
+        if (!mine.length && !/^\//.test(text) && aiGuestOn(chat)) { // v483: aún no es cliente y escribe: contesta la IA (si falla, lo de siempre)
+          if (botTooFast(chat)) continue; const fr = msg.from || {}, m0 = msg;
+          jobs.push(async () => { if (await aiGuestTalk(chat, fr, text, m0)) return; if (animOn('howto') && /c[oó]mo\s+funciona|qu[eé]\s+es\s+(?:emby|esto|serviparte)/i.test(text)) return howtoSend(chat); if (sdCfg().on) return sdOffer(chat); return tg('sendMessage', { chat_id: chat, text: '👋 ¡Hola! Para activar tus avisos abre el enlace personal que te ha enviado tu proveedor y pulsa «Iniciar».' }).catch(() => {}); });
+          continue;
+        }
         if (!mine.length && animOn('howto') && (/^\/start\s+(?:video|como)$/i.test(text) || (!/^\//.test(text) && /c[oó]mo\s+funciona|qu[eé]\s+es\s+(?:emby|esto|serviparte)|c[oó]mo\s+va\s+(?:esto|emby)|explica/i.test(text)))) { if (botTooFast(chat)) continue; jobs.push(() => howtoSend(chat)); continue; } // v372: vídeo «¿Cómo funciona?»
         { const bym = /^\/start\s+(?:comprar|alta)(?:_([1-4]))?$/i.exec(text); if (bym) { if (botTooFast(chat)) continue; const fr = msg.from || {}, scr = Number(bym[1]) || 0; jobs.push(() => buyStart(chat, fr, null, scr)); continue; } } // v358: «Comprar mi cuenta» directo · v442: con las pantallas que ya eligió
         const sdm = /^\/start\s+(?:demo|prueba)(?:_([a-z0-9-]{1,30}))?$/i.exec(text); // v295/v296: demo automática (con el sitio de donde viene)
@@ -3837,6 +3842,10 @@ async function telegramNotices() {
     } }
   demoFollowSend().catch((e) => console.error('Demo (seguimiento):', e.message)); // v309
   for (const [c, k] of due.slice(0, 25)) {
+    if (k !== 'r' && k[0] !== 'w' && aiSoonOn(c) && cpEligible(c) && cpScreens(c, cpCtx(c)).length && siteBase()) { // v484: el aviso de «a punto de caducar» lo escribe la IA (mismo botón)
+      aiBackQ.push({ cid: c.id, k: 'e' + k, msg: expiringTg(c) }); c.tgSent = [...(c.tgSent || []), c.expires + ':' + k].slice(-12); c.tgNoticeFor = c.expires; c.noticeFor = c.expires;
+      addLog('aviso', c, `🤖 Aviso de vencimiento escrito por la IA (${k === '0' ? 'el mismo día' : k === '1' ? '1 día antes' : k + ' días antes'})`, null); continue;
+    }
     if ((k === 'r' || k[0] === 'w') && aiBackOn(c)) { // v475: lo escribe la IA (fuera del candado, uno a uno), con el mismo botón
       try { aiBackQ.push({ cid: c.id, k, msg: k === 'r' ? rescueTg(c) : await winbackTg(c, +k.slice(1)) }); c.tgSent = [...(c.tgSent || []), c.expires + ':' + k].slice(-12); addLog('aviso', c, `🤖 La IA le escribe para recuperarle (${k === 'r' ? 'rescate' : k.slice(1) + ' días después de caducar'})`, null); } catch (e) { console.error('IA (recuperar):', e.message); }
       continue;
@@ -5483,6 +5492,13 @@ function tkBizClients(chat, from) {
   if (u.length < 4) return { list: [], linked: false };
   return { list: db.clients.filter((c) => c.status !== 'trash' && !c.buyPend && c.telegram && tkTgUser(c.telegram) === u), linked: false };
 }
+/** v485: ¿parece que ya es cliente aunque este chat no esté enlazado? (mismo nombre y apellido, o su @usuario). Solo para no ofrecerle la prueba ni venderle: nunca se le enseñan datos sin identificarse */
+function bizGuess(from) {
+  const f = from || {}, full = tkNorm([f.first_name, f.last_name].filter(Boolean).join(' ')).trim(), u = tkTgUser(f.username), two = full.split(' ').filter(Boolean).length >= 2;
+  if (!two && u.length < 4) return null;
+  const hits = db.clients.filter((c) => c.status !== 'trash' && !c.demo && !c.buyPend && ((two && tkNorm(c.panelName || '').trim() === full) || (u.length >= 4 && ((c.tgUser && tkTgUser(c.tgUser) === u) || (c.telegram && tkTgUser(c.telegram) === u)))));
+  return hits.length ? hits : null;
+}
 const tkBizRun = (bc, chat, list, fn) => tkBizAls.run({ bc, chat: String(chat), ids: new Set(list.map((c) => c.id)) }, fn);
 /** en el bot: ¿esta cuenta es de este chat? (en tu Telegram vale también por su @usuario) */
 const tkIsMine = (x, chat) => x.tgChat === chat || (() => { const z = tkBizAls.getStore(); return !!z && String(z.chat) === String(chat) && z.ids.has(x.id); })();
@@ -5896,6 +5912,7 @@ async function botTalk(chat, list, text, msg) {
   if (hw && Date.now() - hw.at < 30 * 60000) {
     if (hw.ask) {
       tkHuman.delete(chat);
+      if (aiFor(list, chat) && await aiTalk(chat, list, `(Antes pidió hablar con una persona del equipo. Si es algo que puedes resolver tú ahora mismo, resuélvelo y dile que si aun así quiere una persona, se lo pasas; si no, pasar_a_persona con un resumen) ${text}`, msg)) return; // v483: también aquí habla la IA
       if (cfOn() && CF_CONTENT.test(tkNorm(text)) && CF_BAD.test(tkNorm(text))) { await cfOnlyBot(chat, name); return cfStart(chat, list); } // v420: un fallo de peli o serie → solo con la ficha
       const tv0 = list.some((y) => y.status !== 'trash' && cliTv(y)), ipf = (x) => (x.k === 'iptv' && tv0 ? x.alt : x), it0 = ipf(tkIntent(text)), itF = ipf(tkIntent(tkSplitHello(text) || text)); // v455
       if (['perfiles', 'cambiosrv'].includes(itF.k) || (['fix', 'problemas'].includes(itF.k) && list.some(hostNewSrv) && !hostShown.has(String(chat)))) return botTalk(chat, list, text, msg); // v444 · v459: cambio de dirección: duda típica → la contesto yo, sin molestar al equipo
@@ -10523,7 +10540,9 @@ function bizMsg(m, jobs, again, held) {
       const it1 = tkIntent(tkSplitHello(text) || text), tt = tkReqTitle(text) || (it1.k === 'pedir' && it1.q) || '', fr1 = m.from;
       jobs.push(() => { bizSeq(m.chat.id, () => bizPetAsk(m.chat.id, fr1, tt)); }); return;
     } else if (aiBizOn() && bizProbText(text) && !(x.fixAskAt && now - x.fixAskAt < 10 * 60000)) { // v479: avisa de un fallo y no sabemos quién es: su usuario y sigue la IA
-      x.menuAt = now; botStat('bizfix'); const fr2 = m.from, t2 = text; jobs.push(() => { bizSeq(m.chat.id, () => bizFixAccAsk(m.chat.id, fr2, t2)); }); return;
+      x.menuAt = now; botStat('bizfix'); const fr2 = m.from, t2 = text; jobs.push(() => { bizSeq(m.chat.id, () => bizFixAccAsk(m.chat.id, fr2, t2)); }); return;    } else if (!bizClient(m.chat.id) && !bizRenText(text) && tkBizRun(cn.id, m.chat.id, [], () => aiGuestOn(m.chat.id))) { // v483: aún no es cliente (o no sabemos quién es): habla la IA y el panel pone sus botones; si falla, el menú de siempre
+      x.menuAt = now; x.n = (x.n || 0) + 1; if (!x.first) x.first = now; const fr3 = m.from, t3 = text, bc3 = cn.id, ch3 = m.chat.id, m3 = m;
+      jobs.push(() => { bizSeq(ch3, () => tkBizRun(bc3, ch3, [], async () => { if (!(await aiGuestTalk(ch3, fr3, t3, m3))) await bizMenu(ch3, fr3); })); }); return;
     }
   }
   { const sk = tkOn() && text && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000) && x.menuAt && bizSmall(text); // v437: «gracias», «vale», «adiós»: le contestamos natural (sin sacar el menú)
@@ -10604,7 +10623,7 @@ async function bizHostGo(chat, from, c) {
 }
 /* v479: con la IA, quien avisa de un fallo en tu chat privado y aún no sabemos quién es: le pedimos su usuario (natural) y sigue la IA */
 const aiBizOn = () => { const a = aiCfg(); return !!(a.on && a.key && a.biz !== false && !LIC_CLIENT && tkOn() && !aiPausedWhy()); };
-const BIZ_PROB = /\b(contenido|no (esta|va|se ve|se oye|funciona|carga|me va|me deja)( bien)?|mal|error|falla\w*|fallo\w*|problema\w*|sin (sonido|audio|subtitulos|imagen)|subtitulo\w*|audio|sonido|idioma|doblaje|pixelad\w*|pantalla negra|se (corta|para|queda)|tirones|caid[oa]s?|no (me )?conecta\w*|conectar\w*|no (me )?entra)\b/;
+const BIZ_PROB = /\b(contenido|no (esta|va|se ve|se oye|funciona|carga|me va|me deja)( bien)?|mal|error|falla\w*|fallo\w*|problema\w*|sin (sonido|audio|subtitulos|imagen)|subtitulo\w*|audio|sonido|idioma|doblaje|pixelad\w*|pantalla negra|se (me )?(corta|para|queda|congela|cuelga)\w*|congela\w*|tirones|caid[oa]s?|no (me )?conecta\w*|conectar\w*|no (me )?entra|corte\w*|se corta\w*|parones|se para\w*|cargando|buffer\w*|va lento|lentitud)\b/;
 const bizProbText = (t) => { const n = tkNorm(t); return n.length >= 4 && n.length < 400 && BIZ_PROB.test(n) && !bizNewText(t); };
 async function bizFixAccAsk(chat, from, text) {
   const x = bizSt()[String(chat)] || (bizSt()[String(chat)] = {}); x.wait = { k: 'ren', fix: true, t: String(text || '').slice(0, 400), exp: Date.now() + 45 * 60000, tries: 0, user: '' }; x.menuAt = Date.now(); x.fixAskAt = Date.now(); saveDb();
@@ -10777,12 +10796,13 @@ async function bizMenu(chat, from, again) {
   }
   L.push('', again ? 'Toca lo que necesites 👇' : 'Mientras tanto, toca lo que necesites 👇');
   const pay = c && cpEligible(c) && cpScreens(c, cpCtx(c)).length && siteBase();
-  const kb = [];
+  const kb = [], g = !c && bizGuess(from); // v485: parece cliente: nada de prueba gratis ni «contratar»
   if (pay) kb.push([{ text: '🔄 Renovar mi cuenta', url: cpLink(c) }]);
+  if (g) kb.push([{ text: '🔄 Renovar mi cuenta', callback_data: 'bz:t:pay:ren' }], [{ text: '🔧 Algo no me funciona', callback_data: 'bz:t:fix' }]);
   kb.push([{ text: '💶 Precios', callback_data: 'bz:pr' }, { text: '📲 Cómo instalar', callback_data: 'bz:in' }]);
-  if (!c && bizBuyUrl()) kb.push([{ text: '⚡ Contratar ya · cuenta al momento', url: bizBuyUrl() }]); // v442
-  if (!c && bot && sdCfg().on) kb.push([{ text: `🎁 Pruébalo gratis ${sdHoursText(sdCfg().hours)}`, url: `https://t.me/${bot}?start=demo_chat` }]);
-  if (!c && bot && animOn('howto')) kb.push([{ text: '🎥 ¿Cómo funciona? Mira el vídeo', url: `https://t.me/${bot}?start=video` }]); // v372
+  if (!c && !g && bizBuyUrl()) kb.push([{ text: '⚡ Contratar ya · cuenta al momento', url: bizBuyUrl() }]); // v442
+  if (!c && !g && bot && sdCfg().on) kb.push([{ text: `🎁 Pruébalo gratis ${sdHoursText(sdCfg().hours)}`, url: `https://t.me/${bot}?start=demo_chat` }]);
+  if (!c && !g && bot && animOn('howto')) kb.push([{ text: '🎥 ¿Cómo funciona? Mira el vídeo', url: `https://t.me/${bot}?start=video` }]); // v372
   if (!c && bot) kb.push([{ text: '🔑 Ya soy cliente: quiero mi bot', callback_data: 'bz:link' }]); // v330: le damos su bot personal
   if (!c && bizWork().length) kb.push([{ text: '💼 Trabaja con nosotros', callback_data: 'bz:biz' }]); // v335: revendedor, alquiler de panel y montaje, juntos en un botón
   if (/^https:\/\/t\.me\//.test(b.group || '')) kb.push([{ text: '📢 Canal de novedades', url: b.group }]); // v340: en su fila, para que no salga cortado
@@ -11024,9 +11044,10 @@ async function bizCallback(cq) {
   if (data === 'bz:pr') {
     const r = pricesMsg(c || {}); if (!r) return bizSend(chat, '💶 Escríbeme y te paso los precios 🙂', { inline_keyboard: [back] }, mid); // v327: las mismas tarifas que en el bot (1, 3, 6 meses y 1 año)
     const pay = c && cpEligible(c) && cpScreens(c, cpCtx(c)).length && siteBase() ? [[{ text: '🔄 Renovar mi cuenta', url: cpLink(c) }]] : [];
-    const extra = !c && bot && sdCfg().on ? [[{ text: `🎁 Pruébalo gratis ${sdHoursText(sdCfg().hours)}`, url: `https://t.me/${bot}?start=demo_chat` }]] : [];
-    const kbP = { inline_keyboard: [...pay, ...extra, back] };
-    try { const png = pricesCard(c || {}); if (png) return await bizPhoto(chat, png, `💶 <b>Nuestras tarifas</b>\n\n${c ? 'Toca <b>«Renovar mi cuenta»</b> y eliges pantallas y tiempo. Se activa al momento ⚡' : 'Si quieres, <b>pruébalo gratis</b> antes de decidir 😉'}`, kbP); } catch (e) { console.error('Asistente (tarifas):', e.message); }
+    const g = !c && bizGuess(cq.from), mine = !c ? [[{ text: g ? '🔄 Renovar mi cuenta' : '🔄 Ya soy cliente: renovar', callback_data: 'bz:t:pay:ren' }]] : []; // v485: si ya es cliente, nada de prueba gratis
+    const extra = !c && !g && bot && sdCfg().on ? [[{ text: `🎁 Soy nuevo: pruébalo gratis ${sdHoursText(sdCfg().hours)}`, url: `https://t.me/${bot}?start=demo_chat` }]] : [];
+    const kbP = { inline_keyboard: [...pay, ...mine, ...extra, back] };
+    try { const png = pricesCard(c || {}); if (png) return await bizPhoto(chat, png, `💶 <b>Nuestras tarifas</b>\n\n${c ? 'Toca <b>«Renovar mi cuenta»</b> y eliges pantallas y tiempo. Se activa al momento ⚡' : (g ? 'Para renovar, toca <b>«Renovar mi cuenta»</b> y te la dejo lista en un minuto 😊' : extra.length ? 'Si ya eres cliente, toca <b>«Ya soy cliente»</b> y te la renuevo en un minuto. Si eres nuevo, <b>pruébalo gratis</b> antes de decidir 😉' : 'Si ya eres cliente, toca <b>«Ya soy cliente»</b> y te la renuevo en un minuto 😊')}`, kbP); } catch (e) { console.error('Asistente (tarifas):', e.message); }
     return bizSend(chat, r.text, kbP, mid);
   }
   if (data === 'bz:in') {
@@ -13932,9 +13953,10 @@ function dailySummary() {
   dailyLast = t; db.settings.dailyLast = t;
   notifyStaff('daily', dailySummaryText());
   setTimeout(() => { for (const u of db.users) if (!u.disabled && u.tgChat && (u.role === 'super' || u.role === 'admin') && (u.secAlerts || {}).expList !== false && licFeat('notifs')) myExpiredSend(u).catch(() => {}); }, 4000); // v433
+  if (licFeat('notifs')) setTimeout(() => aiDailySend().catch((e) => console.error('IA (resumen):', e.message)), 9000); // v484: la parte de la IA
   lock(async () => saveDb()).catch(() => {});
 }
-route('POST', '/api/daily/test', SUPER, ({ me }) => { if (!me.tgChat) throw new HttpError(400, 'Enlaza primero tu Telegram en Ajustes › Seguridad.'); notifyUser(me, dailySummaryText()); setTimeout(() => myExpiredSend(me).catch(() => {}), 1500); return { ok: true }; });
+route('POST', '/api/daily/test', SUPER, ({ me }) => { if (!me.tgChat) throw new HttpError(400, 'Enlaza primero tu Telegram en Ajustes › Seguridad.'); notifyUser(me, dailySummaryText()); setTimeout(() => myExpiredSend(me).catch(() => {}), 1500); setTimeout(() => aiDailySend(me).catch(() => {}), 3000); return { ok: true }; });
 
 /* ======================================================================
    Migrar a Plex: pasa cuentas de Emby o Jellyfin a un servidor Plex, una o muchas a la vez.
@@ -15945,7 +15967,7 @@ const AI_PROV = {
   groq: { name: 'Groq', fmt: 'oa', base: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-20b', pin: 0.17, pout: 0.36, keyUrl: 'https://console.groq.com/keys', note: 'Muy rápido. Tiene un poco gratis.' },
   openrouter: { name: 'OpenRouter', fmt: 'oa', base: 'https://openrouter.ai/api/v1', model: 'google/gemini-3.1-flash-lite', pin: 0.25, pout: 1.5, keyUrl: 'https://openrouter.ai/keys', note: 'Una sola clave para muchos modelos.' , vision: true },
 };
-const AI_DEF = { on: false, prov: 'deepseek', model: '', base: '', key: '', who: 'both', biz: true, perDay: 40, dayMax: 600, monthUsd: 5, back: true, audio: true, audioProv: 'groq', audioKey: '', demo: true, invite: true };
+const AI_DEF = { on: false, prov: 'deepseek', model: '', base: '', key: '', who: 'both', biz: true, perDay: 40, dayMax: 600, monthUsd: 5, back: true, audio: true, audioProv: 'groq', audioKey: '', demo: true, invite: true, guest: true, soon: true, daily: true };
 const aiCfg = () => { if (!db.aiCfg || typeof db.aiCfg !== 'object') db.aiCfg = {}; const c = db.aiCfg; for (const k of Object.keys(AI_DEF)) if (c[k] === undefined) c[k] = AI_DEF[k]; return c; };
 const aiProv = (c = aiCfg()) => AI_PROV[c.prov] || AI_PROV.deepseek;
 const aiModel = (c = aiCfg()) => String(c.model || aiProv(c).model);
@@ -15978,6 +16000,7 @@ function aiFor(list, chat) {
   if (chat != null && Number(c.perDay) > 0) { const x = aiChatN.get(String(chat)); if (x && x.d === today() && x.n >= Number(c.perDay)) return false; }
   return true;
 }
+const aiSoonOn = (c) => aiCfg().soon !== false && !c.leftWhy && !c.demo && !(c.sub && c.sub.status === 'active' && !c.sub.cancelAt) && aiFor([c], null); // v484: avisos de «a punto de caducar» con la IA
 const aiBackOn = (c) => aiCfg().back !== false && !c.leftWhy && !c.demo && aiFor([c], null); // v475: recuperar caducados con la IA
 /** Quita su contraseña si la escribe (la IA nunca la ve) */
 function aiRedact(text, list) {
@@ -16045,6 +16068,7 @@ function aiSystem(chat, list) {
     '- Animaciones: en un momento bueno de verdad (le vuelve a funcionar, se hace cliente o renueva, te da las gracias con cariño) puedes usar celebrar antes de escribir tu mensaje. Poco: no en cada mensaje. Si pregunta cómo funciona o qué es esto: mostrar(video).',
     '- Si el cliente está contento (te da las gracias, dice que ya le va o que le encanta), puedes usar invitar_amigo UNA vez para ofrecerle invitar a un amigo, de pasada. Nunca si está enfadado, tiene un problema sin resolver o está en prueba. Si pregunta cómo invitar o recomendar, invitar_amigo.',
     '- SU SERVIDOR: si dice que está en un servidor (un número como «236» o un nombre) o pregunta si está caído, mira ver_cuenta. Si su cuenta está en otro, díselo con naturalidad («Tu cuenta está en Saturno, no en el 236 😊») y dale direccionParaLaApp para ponerla en la app (puerto vacío); si se lía, guia_aparato. Si está en ese y va bien, dilo y sigue ayudando. Solo hablas de SUS cuentas: nunca busques ni nombres cuentas de otros por un nombre o un usuario.',
+    '- CORTES, PARONES, «SE QUEDA CARGANDO» O VA LENTO (el guion del equipo, siempre con naturalidad y paso a paso, sin soltarlo todo de golpe): 1) estado_servidor. Si está caído, díselo con calma y que le escribimos cuando vuelva. Si está en mantenimiento, igual. 2) Si va bien: reparar_cuenta y que espere un minuto y pruebe. 3) Si después sigue fallando: dile con tacto que su servidor va bien (por ejemplo «ahora mismo hay 68 personas viendo en tu servidor sin cortes; si fallara el servidor nos escribirían todos»), así que el problema está en su lado, y pregúntale si le falla TODO el contenido o algo en concreto (si es algo concreto → fallo_contenido). 4) Si es todo: proponle opciones de una en una y pregunta si mejora: desinstalar la app y volver a instalarla; probar Moonfin si no la usa; reiniciar el router y el aparato (desenchufar 30 s); conectar por cable o acercarse al wifi; probar con los datos del móvil o en otro aparato para ver si es su internet; poner la calidad al máximo para que no tenga que convertir (mostrar(calidad)); cerrar aparatos de sobra si ve en más pantallas que su plan (mostrar(pantallas)). Si después de todo sigue, pasar_a_persona con el resumen de lo probado.',
     '- ERRORES AL REPRODUCIR («error de reproducción», no arranca el vídeo, se queda cargando, se sale): habla como una persona y pregunta de una en una, sin listas, lo que no sepas: en qué aparato lo ve (Fire TV/Fire Stick, Android TV o TV Box, Samsung o LG, móvil…), con qué app (la oficial de Emby, una «Emby mod», «premium» o descargada de internet, Moonfin…), si le pasa con todo o con una peli concreta, y qué mensaje le sale. Si le pasa con todo: ver_cuenta y reparar_cuenta. Si es una peli o serie concreta: fallo_contenido. Si en Fire TV, Android TV o TV Box usa una app de Emby modificada («mod», «premium», APK de internet) o una app antigua: recomiéndale con naturalidad, como un amigo, pasarse a Moonfin (gratis, va mejor con nuestro servidor y es la que soportamos) y mándale los pasos con guia_aparato. Al final, si una guía de GUÍAS CON FOTOS encaja con su caso, mándala con enviar_guia_fotos y dile en una frase que mire las capturas.',
     ...(aigReady().length ? ['- GUÍAS CON FOTOS (id: nombre → cuándo mandarla): ' + aigReady().map((g) => `${g.id}: ${g.name} → ${g.when}`).join(' | ')] : []),
     '- «Superó el límite de dispositivos de Premiere», «adquiera el desbloqueo», «Emby Premiere» o «comuníquese con el administrador»: no es su cuenta ni el servidor; es la app de Emby que usa (la oficial en Android TV o Fire TV, o una «mod»), que pide un pago. Díselo con calma y que se pase a Moonfin (gratis, no pide nada y va mejor): pregúntale el aparato si no lo sabes y guia_aparato; si hay una guía con fotos que encaje, mándala. No hace falta avisar al equipo.',
@@ -16070,6 +16094,7 @@ const AI_TOOLS = [
   { name: 'avisar_fallo', d: 'Apunta un fallo que NO es de una peli o serie concreta (un error de la app, algo que sigue sin funcionar después de reparar). Para pelis o series que fallan: fallo_contenido.', p: { descripcion: { type: 'string', description: 'Qué le pasa, con sus palabras' } }, req: ['descripcion'] },
   { name: 'guia_aparato', d: 'Le manda los pasos exactos para poner la app en su aparato, con sus datos listos para copiar. tv = Samsung o LG; fire = Fire TV; atv = Android TV o TV Box; mov = móvil o tablet Android; apple = iPhone, iPad o Apple TV; pc = ordenador.', p: { aparato: { type: 'string', enum: ['tv', 'fire', 'atv', 'mov', 'apple', 'pc'] } }, req: ['aparato'] },
   { name: 'enviar_guia_fotos', d: 'Le manda una de tus guías con capturas (las que el equipo mandaba a mano). Úsala al final, cuando ya sabes qué le pasa y en qué aparato, si una guía de la lista GUÍAS CON FOTOS encaja. Una vez por conversación.', p: { guia: { type: 'string', description: 'El id de la guía' } }, req: ['guia'] },
+  { name: 'estado_servidor', d: 'Mira cómo va AHORA su servidor: si está caído o en mantenimiento, cuántas personas están viendo en este momento en ese servidor (si muchos ven bien, el servidor va bien) y en cuántas pantallas está viendo él ahora frente a las de su plan. Úsala con cortes, parones, «se queda cargando» o «va lento».', p: {} },
   { name: 'celebrar', d: 'Pone una animación de Telegram en tu próximo mensaje (confeti, corazones, pulgar o fuego). Solo en momentos buenos de verdad: le funciona después de un problema, se acaba de hacer cliente o renovar (fiesta); te da las gracias con cariño (corazon); te dice que todo bien (like); una promoción (fuego). Como mucho una vez cada rato; nunca si está molesto.', p: { efecto: { type: 'string', enum: ['fiesta', 'corazon', 'like', 'fuego'] } }, req: ['efecto'] },
   { name: 'invitar_amigo', d: 'Pone debajo de tu mensaje el botón para invitar a un amigo con su código, y te dice qué regalo tiene cada uno. Úsala SOLO si el cliente está contento (da las gracias, dice que le va genial, acaba de renovar) o si pregunta por invitar o recomendar. Si te dice que ahora no toca, no lo menciones.', p: {} },
   { name: 'pasar_a_persona', d: 'Pasa la conversación al dueño del servicio con un resumen. Úsala si pide una persona, quiere darse de baja, pide devolución, se queja, es de dinero o delicado, pregunta por IPTV, o no sabes resolverlo.', p: { resumen: { type: 'string', description: 'Resumen claro y corto de lo que necesita' } }, req: ['resumen'] },
@@ -16178,6 +16203,15 @@ async function aiTool(name, a, chat, list, msg, st, text) {
     try { await aigSend(chat, g); } catch (e) { return 'No se ha podido mandar la guía. Explícaselo tú en pocas palabras.'; }
     return sent(`guía con fotos «${g.name}»${g.text ? ' (con su texto: ' + String(g.text).slice(0, 200) + ')' : ''}`);
   }
+  if (name === 'estado_servidor') { // v482: el guion de Iban para cortes: ¿el servidor va bien? ¿cuánta gente está viendo ahora?
+    const c = bestAcc(list.filter((x) => x.status === 'active' && !x.off)) || bestAcc(list), s = c && db.servers.find((x) => x.id === c.serverId);
+    if (!s) return 'No tiene cuenta activa en ningún servidor.';
+    const h = health.get(s.id), mt = srvMaintOf(s);
+    if (h && h.down) { outWait(chat, s.id); return JSON.stringify({ servidor: s.name, caido: true, queDecir: 'Está caído ahora mismo: no es cosa suya; ya se está arreglando y le escribimos cuando vuelva.' }); }
+    let viendo = null, suyas = null;
+    if (!cliPx(c) && s.kind !== 'iptv') { try { const ses = await Promise.race([emby(s, 'GET', '/Sessions?ActiveWithinSeconds=600'), new Promise((_, r) => setTimeout(() => r(new Error('t')), 6000))]); const on = (ses || []).filter((x) => x.NowPlayingItem); viendo = new Set(on.map((x) => x.UserId)).size; suyas = new Set(on.filter((x) => ownsEmby(c, x.UserId)).map((x) => x.DeviceId)).size; } catch { /* sin datos */ } }
+    return JSON.stringify({ servidor: s.name, caido: false, mantenimiento: !!mt, personasViendoAhora: viendo, pantallasQueVeEl: suyas, pantallasDeSuPlan: Number(c.screens) || 1, nota: viendo >= 5 ? `Hay ${viendo} personas viendo ahora mismo en su servidor sin problemas: el servidor va bien, así que lo más probable es que el fallo esté en su aparato, su app o su internet.` : 'Ahora hay poca gente viendo; no se puede sacar conclusión por eso.' });
+  }
   if (name === 'celebrar') { // v477: efectos animados de Telegram en el mensaje de la IA
     const fx = { fiesta: TK_FX.party, corazon: TK_FX.heart, like: TK_FX.like, fuego: TK_FX.fire }[a.efecto];
     if (!fx) return 'Efecto no válido.';
@@ -16220,7 +16254,7 @@ async function aiSay(chat, text, st) {
 async function aiRunOa(cfg, sys, hist, text, run, st, noTools) {
   const P = aiProv(cfg), url = aiBase(cfg) + '/chat/completions';
   const msgs = [{ role: 'system', content: sys }, ...hist, { role: 'user', content: st && st.img && P.vision ? [{ type: 'image_url', image_url: { url: `data:${st.img.type};base64,${st.img.b64}` } }, { type: 'text', text }] : text }]; // v481: con foto
-  const tools = AI_TOOLS.map((t) => ({ type: 'function', function: { name: t.name, description: t.d, parameters: aiSchema(t) } }));
+  const tools = ((st && st.toolDefs) || AI_TOOLS).map((t) => ({ type: 'function', function: { name: t.name, description: t.d, parameters: aiSchema(t) } }));
   for (let round = 0; round < 5; round++) {
     const body = { model: aiModel(cfg), messages: msgs, ...(noTools ? {} : { tools, tool_choice: round === 4 ? 'none' : 'auto' }), ...(P.maxc ? { max_completion_tokens: 1500 } : { max_tokens: 1500 }) };
     const j = await aiFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.key, ...(cfg.prov === 'openrouter' ? { 'X-Title': 'Panel' } : {}) }, body: JSON.stringify(body) });
@@ -16242,7 +16276,7 @@ async function aiRunOa(cfg, sys, hist, text, run, st, noTools) {
 /** Claude (API propia de Anthropic) */
 async function aiRunAn(cfg, sys, hist, text, run, st, noTools) {
   const url = aiBase(cfg) + '/v1/messages', msgs = [...hist, { role: 'user', content: st && st.img ? [{ type: 'image', source: { type: 'base64', media_type: st.img.type, data: st.img.b64 } }, { type: 'text', text }] : text }]; // v481: con foto
-  const tools = AI_TOOLS.map((t) => ({ name: t.name, description: t.d, input_schema: aiSchema(t) }));
+  const tools = ((st && st.toolDefs) || AI_TOOLS).map((t) => ({ name: t.name, description: t.d, input_schema: aiSchema(t) }));
   let effort = true;
   for (let round = 0; round < 5; round++) {
     const body = { model: aiModel(cfg), max_tokens: 2000, system: sys, messages: msgs, ...(noTools ? {} : { tools, ...(round === 4 ? { tool_choice: { type: 'none' } } : {}) }), ...(effort ? { output_config: { effort: 'low' } } : {}) };
@@ -16297,6 +16331,170 @@ async function aiTalk0(chat, list, text, msg) {
   if (!tkInBiz()) botStat(st.hand ? 'talkHuman' : 'talk', bestAcc(list));
   return true;
 }
+/* ---------- v483: la IA también habla con quien aún no es cliente (o no sabemos quién es): tu bot y tu chat privado. Habla la IA y el panel hace las cosas con sus botones de siempre ---------- */
+const aiStaffChat = (chat) => db.users.some((u) => String(u.tgChat) === String(chat) || (u.tgExtra || []).map(String).includes(String(chat)));
+function aiGuestOn(chat) {
+  const c = aiCfg(); if (LIC_CLIENT || !tkOn() || !c.on || !c.key || c.guest === false) return false;
+  if (tkInBiz() && c.biz === false) return false;
+  if (aiPausedWhy() || aiStaffChat(chat)) return false;
+  if (chat != null && Number(c.perDay) > 0) { const x = aiChatN.get(String(chat)); if (x && x.d === today() && x.n >= Number(c.perDay)) return false; }
+  return true;
+}
+const AI_GUEST_TOOLS = [
+  { name: 'ver_precios', d: 'Precios reales de los planes (por pantallas y meses), el €/mes y si hay promoción. Úsala antes de hablar de precios: nunca te inventes un precio.', p: {} },
+  { name: 'probar_gratis', d: 'Le pone debajo de tu mensaje el botón del panel para empezar su prueba gratis (se crea sola en un minuto). Para quien quiere probar o duda.', p: {} },
+  { name: 'contratar', d: 'Le pone debajo el botón del panel para hacerse cliente ya: elige el plan, paga con tarjeta o cripto y la cuenta se crea sola al momento. pantallas = las que quiere (1 a 4) si lo ha dicho.', p: { pantallas: { type: 'integer' } } },
+  { name: 'ver_video', d: 'Le manda el vídeo corto «Así funciona». Para quien pregunta cómo funciona o qué es esto. Solo una vez.', p: {} },
+  { name: 'ya_soy_cliente', d: 'Dice que YA es cliente (quiere renovar, algo no le funciona, sus datos…). El panel le pide su usuario y contraseña para saber quién es; luego sigues tú con su cuenta. motivo: renovar u otro.', p: { motivo: { type: 'string', enum: ['renovar', 'otro'] } } },
+  { name: 'pasar_a_persona', d: 'Avisa a una persona del equipo con un resumen. Solo si pide hablar con una persona, quiere algo que tú no puedes (revender, pagar de otra forma, un trato especial) o no sabes qué contestar.', p: { resumen: { type: 'string' } }, req: ['resumen'] },
+];
+function aiGuestSystem(from) {
+  const g = bizGuess(from), gName = g ? String(g[0].panelName || '').split(/\s+/)[0] : '';
+  const name = String((from && from.first_name) || '').split(/\s+/)[0].slice(0, 20), sd = sdCfg(), h = bizHours(), r = tkNight(), biz = tkInBiz(), d = new Date();
+  const DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+  return [`Eres del equipo de ${botName()}, un servicio para ver pelis y series (con la app Emby/Moonfin) en la tele, el móvil, la tablet y el ordenador. Contestas por Telegram${biz ? ' desde el chat privado del dueño' : ' desde el bot'}.`,
+    `Te escribe ${name || 'alguien'} que TODAVÍA NO ES CLIENTE, o que no sabemos quién es. Hoy es ${DIAS[d.getDay()]} ${d.getDate()}/${d.getMonth() + 1}.`,
+    '',
+    'CÓMO HABLAS (como una persona del equipo por WhatsApp, no un bot)',
+    '- Contesta primero a lo que pregunta. Corto: 1 o 2 frases, como mucho 4 líneas. Nada de listas, títulos ni menús.',
+    '- De tú, cercano y educado, español de España. Como mucho 1 o 2 emojis. Varía cómo empiezas.',
+    '- Nunca digas que eres una IA ni hables de herramientas o fichas. Si te preguntan si eres un bot: eres el asistente automático del equipo y una persona lo ve si hace falta.',
+    '- Nunca te inventes precios, títulos del catálogo, plazos ni regalos. No prometas devoluciones. Sin presión: una invitación amable, no insistas.',
+    '- Si algo va con botón, díselo en tus palabras: «toca el botón de abajo».',
+    '',
+    ...(g ? ['PARECE QUE YA ES CLIENTE (hay una cuenta a su nombre, pero aún no sé cuál es la suya)', `- Salúdale con cariño por su nombre («¡Hola ${gName || name}! ¿Qué tal estás?») y pregúntale en qué le ayudas o qué le pasa.`, '- NO le ofrezcas la prueba gratis ni le vendas como a alguien nuevo. Si quiere renovar o algo no le va: ya_soy_cliente. No le des datos de ninguna cuenta: primero se identifica.', ''] : []),
+    'LO QUE HACES (la IA habla, el panel hace las cosas con sus botones)',
+    '- Muchos de los que escriben YA son clientes. Si no está claro si es nuevo, no ofrezcas la prueba de entrada: saluda y pregunta qué necesita. La prueba solo a quien dice que es nuevo o pregunta cómo funciona o los precios para empezar.',
+    '- Si saluda sin más: saluda, pregunta en qué le ayudas y cuéntale en una frase qué es el servicio.',
+    '- Precios: ver_precios y recomiéndale UN plan según lo que cuente (cuántas teles, cuánto tiempo). Cuanto más tiempo, más barato sale el mes.',
+    sd.on ? `- Prueba gratis de ${sdHoursText(sd.hours)}, sin tarjeta: probar_gratis. Ofrécela a quien duda o pregunta si tenéis algo (así lo ve con sus ojos).` : '- Ahora no hay pruebas gratis: no las ofrezcas.',
+    buyOk() ? '- Si quiere contratar ya: contratar (con las pantallas si las ha dicho). Se activa sola al pagar, en un minuto, a cualquier hora.' : '- Para contratar: pasar_a_persona con lo que quiere.',
+    animOn('howto') && !biz ? '- Si pregunta cómo funciona o qué es esto: ver_video.' : '',
+    '- Apps: Samsung y LG → la app oficial «Emby» de la tienda de la tele; Fire TV, Android TV, TV Box, móvil, tablet, iPhone y Apple TV → «Moonfin» (gratis). En el ordenador, desde el navegador.',
+    '- Si pregunta por una peli o serie concreta: el catálogo es muy grande y se pueden pedir las que falten; con la prueba gratis lo ve él mismo. No digas que la tenemos si no lo sabes.',
+    '- IPTV, canales o fútbol en directo: dile que eso se atiende en persona y usa pasar_a_persona.',
+    '- Si dice que YA es cliente (renovar, no le va, sus datos, cambio de dirección…): ya_soy_cliente. No le pidas tú la contraseña.',
+    h ? `- Atención personal: de ${h.open} a ${h.close}${r ? ` (ahora está cerrada; tú ayudas igual y una persona lo ve ${r.when} a las ${r.open})` : ''}.` : '',
+    name ? `- Se llama ${name}: úsalo de vez en cuando, no siempre.` : '',
+  ].filter((x) => x !== '').join('\n');
+}
+async function aiGuestStaff(chat, from, txt) {
+  const f = from || {}, who = [f.first_name, f.last_name].filter(Boolean).join(' ') || 'Alguien', u = f.username ? ' (@' + f.username + ')' : '';
+  const body = `💬 <b>${hEsc(who)}${hEsc(u)}</b> (aún no es cliente) ${tkInBiz() ? 'te escribe por tu chat privado' : 'te escribe por el bot'}:\n\n${hEsc(String(txt).slice(0, 1200))}`;
+  const kb = { inline_keyboard: [[{ text: '💬 Escribirle', url: f.username ? `https://t.me/${f.username}` : `tg://user?id=${chat}` }]] };
+  const to = tkInBiz() && bizCn(chat) ? [bizCn(chat).chat] : db.users.filter((x) => x.role === 'super').flatMap((x) => userChats(x));
+  let n = 0; for (const ch of [...new Set(to.map(String))]) { try { await tg('sendMessage', { chat_id: ch, parse_mode: 'HTML', text: body, reply_markup: kb }); n++; } catch { /* nada */ } }
+  return n;
+}
+async function aiGuestTool(name, a, chat, from, text, st) {
+  a = a && typeof a === 'object' ? a : {}; st.tools.push(name); aiDay().tools++;
+  const biz = tkInBiz(), bot = db.settings.notices.telegram.bot, sd = sdCfg();
+  if (name === 'ver_precios') return JSON.stringify({ ...aiPrices([]), pruebaGratis: sd.on ? sdHoursText(sd.hours) : null, contratarOnline: buyOk() });
+  if (name === 'probar_gratis') {
+    if (bizGuess(from)) return 'Parece que ya es cliente: no le ofrezcas la prueba. Pregúntale qué necesita (y si es su cuenta, ya_soy_cliente).';
+    if (!sd.on || !licFeat('demoauto')) return 'Ahora no hay pruebas gratis. No la ofrezcas; si quiere, contratar o pasar_a_persona.';
+    if (biz) { if (!bot) return 'No se puede desde aquí: pasar_a_persona.'; st.kb.push([{ text: `🎁 Probar gratis ${sdHoursText(sd.hours)}`, url: `https://t.me/${bot}?start=demo_chat`, style: 'success' }]); }
+    else st.kb.push([{ text: `🎁 Quiero mi prueba gratis (${sdHoursText(sd.hours)})`, callback_data: 'sd:go', style: 'success' }]);
+    return 'Listo: el botón de la prueba va debajo de tu mensaje. Dile en una frase que lo toque y en un minuto la tiene.';
+  }
+  if (name === 'contratar') {
+    const scr = [1, 2, 3, 4].includes(Number(a.pantallas)) ? Number(a.pantallas) : 0, u = bizBuyUrl(scr);
+    if (!u) return 'Ahora no se puede contratar online: pasar_a_persona con lo que quiere.';
+    st.kb.push([{ text: '⚡ Elegir plan y pagar', url: u, style: 'success' }]);
+    if (biz) bizHot(chat, from, scr ? `${scr} ${scr === 1 ? 'pantalla' : 'pantallas'}` : '');
+    return 'Listo: el botón para contratar va debajo de tu mensaje. Dile que lo toque, elige el plan, paga y la cuenta se crea sola al momento.';
+  }
+  if (name === 'ver_video') {
+    if (biz || !animOn('howto')) return 'El vídeo no está disponible aquí: explícalo tú en dos frases.';
+    if (st.video) return 'Ya se lo has mandado.'; st.video = true; await howtoSend(chat); st.sent = true;
+    return 'Hecho: ya tiene el vídeo en pantalla. Escribe como mucho una frase corta.';
+  }
+  if (name === 'ya_soy_cliente') {
+    if (biz) { st.quiet = true; st.sent = true; await (a.motivo === 'renovar' ? bizRenAsk(chat, from) : bizFixAccAsk(chat, from, text)); return 'Hecho: el panel ya le ha pedido su usuario y contraseña con su mensaje. No escribas nada más.'; }
+    const ct = botContact();
+    return `Aquí no sabemos qué cuenta es la suya. Dile que abra el enlace personal de su bot que le dimos al darle la cuenta (o el que le pase su proveedor) y pulse «Iniciar»: así le reconozco y le ayudo con todo.${ct ? ` Si no lo encuentra, que escriba aquí: ${ct}` : ' Si no lo encuentra, pasar_a_persona.'}`;
+  }
+  if (name === 'pasar_a_persona') {
+    st.hand = true; const n = await aiGuestStaff(chat, from, `${a.resumen || ''}\n\nSu mensaje: «${text}»`); const r = tkNight();
+    return n ? `Avisado. Dile que una persona del equipo le escribe ${r ? `${r.when} a partir de las ${r.open}` : 'en cuanto pueda'}.` : 'No he podido avisar a nadie: dile que escriba más tarde.';
+  }
+  return 'Esa acción no existe.';
+}
+/** Quien aún no es cliente ha escrito: contesta la IA. Devuelve true si ya está contestado (si no, sale lo de siempre) */
+async function aiGuestTalk(chat, from, text, msg) {
+  if (!aiGuestOn(chat)) return false;
+  const k = String(chat); aiQuiet.add(k);
+  const cfg = aiCfg(), t0 = Date.now(), st = { sent: false, tools: [], tin: 0, tout: 0, hand: false, chat, kb: [], notes: [], toolDefs: AI_GUEST_TOOLS, img: msg && msg.aiImg ? msg.aiImg : null };
+  const clean = String(text || '').slice(0, 1500), h = aiHist.get(k), hist = h && Date.now() - h.at < 30 * 60000 ? h.m.slice(-10) : [];
+  try {
+    tgTyping(chat);
+    let reply = '';
+    try { reply = await (aiProv(cfg).fmt === 'an' ? aiRunAn : aiRunOa)(cfg, aiGuestSystem(from), hist, clean, (n, a) => aiGuestTool(n, a, chat, from, clean, st), st); }
+    catch (e) { await lock(async () => aiNote(chat, [], clean, '', st, Date.now() - t0, e.message)).catch(() => {}); return st.sent; }
+    const html = st.quiet ? '' : aiHtml(reply) || (st.kb.length ? 'Te lo dejo aquí abajo 👇' : '');
+    if (html) { const kb = st.kb.length ? tkKb(st.kb.slice(0, 3)) : null; await tkSay(chat, html, kb, true).catch(() => tkSay(chat, String(reply || 'Te lo dejo aquí abajo 👇').slice(0, 3500), kb)); st.sent = true; }
+    await lock(async () => aiNote(chat, [], `${clean}`, reply, st, Date.now() - t0, st.sent ? '' : 'No ha contestado nada')).catch(() => {});
+    if (!st.sent) return false;
+    const did = st.tools.filter((x) => x !== 'ver_precios');
+    const m = [...hist, { role: 'user', content: clean }, { role: 'assistant', content: `${[...st.notes, st.quiet ? '' : reply].filter((x) => String(x || '').trim()).join('\n')}${did.length ? `\n[Hecho: ${did.join(', ')}]` : ''}`.trim() || '(sin texto)' }].slice(-12);
+    aiHist.set(k, { at: Date.now(), m });
+    botStat(st.hand ? 'aiGuestHuman' : 'aiGuest');
+    return true;
+  } finally { aiQuiet.delete(k); }
+}
+/* ---------- v484: cada mañana, la parte de la IA en tu resumen: qué preguntan, qué no supo resolver y a quién escribir hoy (solo superadmin) ---------- */
+function aiDailyData() {
+  const y = addDays(today(), -1), L = (aiUse().log || []).filter((x) => x.at && localDate(new Date(x.at)) === y && !/^\[/.test(x.text || ''));
+  if (!L.length) return null;
+  const nm = (x) => x.name || 'Alguien que aún no es cliente';
+  const hand = L.filter((x) => (x.tools || []).includes('pasar_a_persona')), errs = L.filter((x) => x.err);
+  const t = today(), seen = new Set(), who = [];
+  for (const x of L) {
+    if (!x.cid || seen.has(x.cid)) continue; const c = db.clients.find((z) => z.id === x.cid); if (!c || c.status === 'trash' || c.demo) continue;
+    const tl = x.tools || [], left = diffDays(c.expires, t), paid = db.log.some((l) => l.clientId === c.id && l.type === 'renovacion' && localDate(new Date(l.ts)) >= y);
+    let why = '';
+    if (!paid && (tl.includes('boton_pago') || tl.includes('ver_precios') || /renov|pagar|precio/i.test(x.text || '')) && left <= 7) why = left < 0 ? 'preguntó por renovar, está caducado y no ha pagado' : `preguntó por renovar y no ha pagado (caduca en ${left} días)`;
+    else if (tl.includes('pasar_a_persona')) why = 'pidió hablar con una persona';
+    else if (tl.includes('avisar_fallo') || tl.includes('fallo_contenido')) why = 'avisó de un fallo';
+    else if (tl.includes('reparar_cuenta') && L.filter((z) => z.cid === c.id).length >= 4) why = 'tuvo problemas largo rato (le reparamos la cuenta)';
+    if (why) { seen.add(c.id); who.push({ nombre: c.panelName, usuario: c.embyName, tg: c.tgUser || '', por: why }); }
+  }
+  const guests = L.filter((x) => !x.cid && (x.tools || []).some((k) => ['contratar', 'probar_gratis', 'ver_precios'].includes(k))).length;
+  return { y, n: L.length, people: new Set(L.map((x) => x.cid || x.name || x.at)).size, hand, errs, who: who.slice(0, 12), guests,
+    lines: L.slice(0, 90).map((x) => `${x.cid ? 'Cliente' : 'No cliente'}: «${String(x.text || '').slice(0, 120)}»${(x.tools || []).length ? ` [${x.tools.join(', ')}]` : ''}${x.err ? ' [FALLO]' : ''}`) };
+}
+function aiDailyPlain(d) {
+  const L = [`🤖 <b>La IA ayer</b>: ${d.n} ${d.n === 1 ? 'mensaje' : 'mensajes'} contestados`];
+  if (d.guests) L.push(`🛒 ${d.guests} ${d.guests === 1 ? 'vez' : 'veces'} habló con alguien que aún no es cliente sobre precios o la prueba`);
+  if (d.hand.length) L.push(`🙋 Te pasó ${d.hand.length} ${d.hand.length === 1 ? 'conversación' : 'conversaciones'}`);
+  if (d.errs.length) L.push(`⚠️ ${d.errs.length} ${d.errs.length === 1 ? 'vez falló' : 'veces falló'} (contestó el bot de siempre)`);
+  if (d.who.length) L.push('', '📲 <b>A quién escribir hoy</b>', ...d.who.map((w) => `• <b>${hEsc(w.nombre)}</b>${w.tg ? ' · @' + hEsc(w.tg) : ''}: ${hEsc(w.por)}`));
+  return L.join('\n');
+}
+async function aiDailyText() {
+  const a = aiCfg(); if (!a.on || !a.key || a.daily === false || LIC_CLIENT) return null;
+  const d = aiDailyData(); if (!d) return null;
+  const st = { sent: false, tools: [], tin: 0, tout: 0, chat: null, kb: [], notes: [] }, t0 = Date.now();
+  const sys = ['Eres el ayudante del dueño de un servicio de pelis y series. Le preparas, en español de España y sencillo, la parte de la IA del bot en su resumen de la mañana.',
+    'Formato EXACTO (texto plano, sin tablas ni markdown salvo **negrita** en los 3 títulos):',
+    '**🗣️ Lo que más preguntan** · 2 o 3 líneas cortas que empiecen por «• », agrupando temas (renovar, cortes, pedir pelis…), con cuántas veces aprox.',
+    '**🤷 Lo que no supo resolver** · 1 a 3 líneas «• » (lo que pasó a una persona, fallos o preguntas raras). Si no hubo, «• Nada: lo resolvió todo».',
+    '**💡 Un consejo** · 1 línea práctica para mejorar (por ejemplo, una guía con fotos que falta o algo que preguntan mucho).',
+    'Nada más: la lista de a quién escribir la pone el panel. Máximo 12 líneas. No te inventes nada que no esté en los datos. No pongas contraseñas.'].join('\n');
+  const data = `Ayer: ${d.n} mensajes de ${d.people} personas. Pasó a una persona ${d.hand.length} veces. Fallos de la IA: ${d.errs.length}.\nMensajes (lo que escribieron y lo que hizo):\n${d.lines.join('\n')}`;
+  let txt = '', err = '';
+  try { txt = String(await (aiProv(a).fmt === 'an' ? aiRunAn : aiRunOa)(a, sys, [], data, async () => '', st, true) || '').trim(); } catch (e) { err = e.message; }
+  try { aiNote(null, [], '[resumen diario]', txt, st, Date.now() - t0, err); } catch { /* nada */ }
+  const head = aiDailyPlain(d);
+  if (!txt || txt.length < 20) return head;
+  const [first, ...rest] = head.split('\n\n📲'); return [first, '', aiHtml(txt).slice(0, 2500), ...(rest.length ? ['', '📲' + rest.join('\n\n📲')] : [])].join('\n');
+}
+async function aiDailySend(only) {
+  const txt = await aiDailyText(); if (!txt) return false;
+  const to = only ? [only] : db.users.filter((u) => !u.disabled && u.role === 'super' && (u.secAlerts || {}).daily !== false);
+  for (const u of to) for (const ch of userChats(u)) await tg('sendMessage', { chat_id: ch, parse_mode: 'HTML', text: txt, disable_web_page_preview: true }).catch(() => tg('sendMessage', { chat_id: ch, text: txt.replace(/<[^>]+>/g, '') }).catch(() => {}));
+  return true;
+}
 /* ---------- v475: la IA también escribe sola (recuperar caducados, «ya funciona»), vende mejor, entiende audios y deja menos botones ---------- */
 /** Mensaje corto escrito por la IA (sin herramientas). Devuelve null si no puede (y entonces sale el mensaje de siempre) */
 async function aiWrite(c, task, kind) {
@@ -16325,6 +16523,18 @@ async function aiBackRun() {
   try {
     while (aiBackQ.length) {
       const { cid, k, msg } = aiBackQ.shift(), c = db.clients.find((x) => x.id === cid); if (!c || !c.tgChat) continue;
+      if (k[0] === 'e') { // v484: «a punto de caducar» escrito por la IA, con el mismo botón
+        const left = Math.max(0, diffDays(c.expires, today())), since = c.createdAt ? Math.max(0, Math.round(diffDays(today(), String(c.createdAt).slice(0, 10)) / 30)) : 0;
+        let pr = null; try { pr = aiPrices([c]); } catch { /* nada */ }
+        const mine = pr && pr.planes ? pr.planes.filter((x) => x.pantallas === (Number(c.screens) || 1)) : [], rec = mine.find((x) => x.meses === pr.mesesRecomendados) || null, one = mine.find((x) => x.meses === 1) || null;
+        const task = [`Su cuenta (usuario ${c.embyName}, ${Number(c.screens) || 1} ${Number(c.screens) === 1 ? 'pantalla' : 'pantallas'}) ${left === 0 ? 'caduca HOY' : left === 1 ? 'caduca MAÑANA' : `caduca dentro de ${left} días`} (${aiFecha(c.expires)}).`,
+          since >= 2 ? `Lleva con nosotros unos ${since >= 12 ? Math.round(since / 12) + (Math.round(since / 12) === 1 ? ' año' : ' años') : since + ' meses'}: agradéceselo de pasada.` : 'Es cliente reciente.',
+          rec && one && rec.meses > 1 ? `Plan que le conviene: ${rec.meses} meses por ${rec.precio} € (${rec.alMes} €/mes en vez de ${one.precio} €/mes). Recomiéndaselo en una frase, sin presión.` : one ? `Renovar 1 mes: ${one.precio} €.` : 'No nombres precios.',
+          'Recuérdaselo con cariño y dile que con el botón de abajo renueva en un minuto (tarjeta, Apple Pay o Google Pay) y no pierde nada. Si tiene cualquier duda, que te escriba aquí.'].join('\n');
+        const txt = await aiWrite(c, task, 'A punto de caducar');
+        try { await tg('sendMessage', { ...msg, ...(txt ? { text: txt, parse_mode: 'HTML' } : {}) }); } catch (e) { if (/blocked|chat not found|deactivated/i.test(e.message)) tgGone(c.tgChat, 'block'); }
+        await tkWait(1500); continue;
+      }
       const ago = Math.max(1, diffDays(today(), c.expires)), rc = db.settings.referral || {}, promo = rc.promo && rc.promo.on && rc.promo.until >= today() ? rc.promo : null;
       let fresh = ''; try { fresh = newSinceText(await newSince(c)).replace(/<[^>]+>/g, ''); } catch { /* nada */ }
       const offer = String(((db.settings.grow || {}).winback || {}).offer || '').trim();
@@ -16520,12 +16730,105 @@ route('POST', '/api/ai/guides/:id/test', SUPER, async ({ me, params }) => {
 const aiView = () => {
   const c = aiCfg(), P = aiProv(c), d = aiDay(), k = String(c.key || '');
   const days = Object.entries(aiUse().days).sort(([a], [b]) => b.localeCompare(a)).slice(0, 14).map(([day, v]) => ({ day, ...v }));
-  return { lic: LIC_CLIENT, cfg: { on: !!c.on, prov: c.prov, model: c.model || '', base: c.base || '', who: c.who, biz: c.biz !== false, perDay: c.perDay, dayMax: c.dayMax, monthUsd: c.monthUsd, hasKey: !!k, keyEnd: k ? k.slice(-4) : '', testOk: c.testOk || '', testErr: c.testErr || '', back: c.back !== false, audio: c.audio !== false, audioProv: c.audioProv || 'groq', hasAudioKey: !!c.audioKey, audioKeyEnd: c.audioKey ? String(c.audioKey).slice(-4) : '', audioReady: !!aiAudioKey(c), demo: c.demo !== false, invite: c.invite !== false, refOn: refNow().on }, guides: aigView(),
+  return { lic: LIC_CLIENT, cfg: { on: !!c.on, prov: c.prov, model: c.model || '', base: c.base || '', who: c.who, biz: c.biz !== false, perDay: c.perDay, dayMax: c.dayMax, monthUsd: c.monthUsd, hasKey: !!k, keyEnd: k ? k.slice(-4) : '', testOk: c.testOk || '', testErr: c.testErr || '', back: c.back !== false, audio: c.audio !== false, audioProv: c.audioProv || 'groq', hasAudioKey: !!c.audioKey, audioKeyEnd: c.audioKey ? String(c.audioKey).slice(-4) : '', audioReady: !!aiAudioKey(c), demo: c.demo !== false, invite: c.invite !== false, guest: c.guest !== false, soon: c.soon !== false, daily: c.daily !== false, refOn: refNow().on }, guides: aigView(),
     audios: Object.fromEntries(Object.entries(AI_AUDIO).map(([id, a]) => [id, { name: a.name, keyUrl: a.keyUrl }])),
     provs: Object.fromEntries(Object.entries(AI_PROV).map(([id, p]) => [id, { name: p.name, base: p.base, model: p.model, pin: p.pin, pout: p.pout, keyUrl: p.keyUrl, note: p.note, fmt: p.fmt }])),
     model: aiModel(c), base: aiBase(c), provName: P.name, paused: c.on ? aiPausedWhy() : '', today: d, month: Math.round(aiMonthUsd() * 10000) / 10000, days, log: (aiUse().log || []).slice(0, 60) };
 };
 route('GET', '/api/ai', SUPER, () => aiView());
+/* ---------- v484: ayudante dentro del panel (solo superadmin): preguntas sobre tus datos, contestadas con los datos del panel ---------- */
+const aiAskHist = new Map(); // usuario → { at, m }
+const AI_PANEL_TOOLS = [
+  { name: 'buscar_clientes', d: 'Busca y cuenta cuentas de clientes con filtros. Devuelve el total y hasta «limite» filas. Para «¿cuántos caducan esta semana?»: caduca_desde_dias 0, caduca_hasta_dias 7, estado activa. Para «¿quién usa más pantallas?»: orden pantallas_usadas. Sin contraseñas.',
+    p: { estado: { type: 'string', enum: ['activa', 'caducada', 'papelera', 'prueba', 'todas'] }, caduca_desde_dias: { type: 'integer' }, caduca_hasta_dias: { type: 'integer' }, servidor: { type: 'string' }, vendedor: { type: 'string' }, texto: { type: 'string' }, pantallas: { type: 'integer' }, con_bot: { type: 'boolean' }, compartida: { type: 'boolean' },
+      orden: { type: 'string', enum: ['caduca', 'pantallas_plan', 'pantallas_usadas', 'aparatos', 'sitios', 'alta'] }, limite: { type: 'integer' } } },
+  { name: 'resumen_panel', d: 'Totales del panel: cuentas activas, caducadas, pruebas, por servidor y por vendedor, cuántas vencen en 7 y 30 días, altas, renovaciones y pruebas de los últimos 7 y 30 días.', p: {} },
+  { name: 'uso_bot_ia', d: 'Uso de la IA del bot los últimos 7 días (mensajes, gasto en $, veces que pasó a una persona) y lo último que le han escrito.', p: {} },
+];
+function aiAskRow(c, deep) {
+  const s = db.servers.find((x) => x.id === c.serverId), o = db.users.find((u) => u.id === c.ownerId), left = c.expires ? diffDays(c.expires, today()) : null;
+  const r = { nombre: c.panelName, usuario: c.embyName, servidor: s ? s.name : '', vendedor: o ? o.name || o.username : '', caduca: c.expires || '', diasQueQuedan: left, pantallas: Number(c.screens) || 1, estado: c.status === 'trash' ? 'papelera' : c.demo ? 'prueba' : left != null && left < 0 ? 'caducada' : c.status === 'active' ? 'activa' : c.status, bot: c.tgChat != null, telegram: c.tgUser || '' };
+  if (deep) { try { const sh = shareInfo(c); r.aparatos7dias = sh.devices; r.maxALaVez = sh.maxAt; r.sitios = sh.places; r.pareceCompartida = sh.level !== 'no'; } catch { /* nada */ } }
+  return r;
+}
+function aiAskTool(name, a) {
+  a = a && typeof a === 'object' ? a : {}; const t = today(), has = (v, q) => String(v || '').toLowerCase().includes(String(q).toLowerCase());
+  if (name === 'buscar_clientes') {
+    let L = db.clients.filter((c) => !c.buyPend);
+    const est = a.estado || 'todas';
+    L = L.filter((c) => { const left = c.expires ? diffDays(c.expires, t) : null; if (est === 'papelera') return c.status === 'trash'; if (c.status === 'trash') return est === 'todas' ? false : false; if (est === 'prueba') return !!c.demo; if (est === 'activa') return !c.demo && c.status === 'active' && (left == null || left >= 0); if (est === 'caducada') return !c.demo && left != null && left < 0; return true; });
+    if (a.caduca_desde_dias != null) L = L.filter((c) => c.expires && diffDays(c.expires, t) >= Number(a.caduca_desde_dias));
+    if (a.caduca_hasta_dias != null) L = L.filter((c) => c.expires && diffDays(c.expires, t) <= Number(a.caduca_hasta_dias));
+    if (a.servidor) L = L.filter((c) => has((db.servers.find((x) => x.id === c.serverId) || {}).name, a.servidor));
+    if (a.vendedor) L = L.filter((c) => { const o = db.users.find((u) => u.id === c.ownerId) || {}; return has(o.name, a.vendedor) || has(o.username, a.vendedor); });
+    if (a.texto) L = L.filter((c) => has(c.panelName, a.texto) || has(c.embyName, a.texto) || has(c.email, a.texto) || has(c.tgUser, a.texto));
+    if (a.pantallas) L = L.filter((c) => (Number(c.screens) || 1) === Number(a.pantallas));
+    if (a.con_bot != null) L = L.filter((c) => (c.tgChat != null) === !!a.con_bot);
+    const deep = ['pantallas_usadas', 'aparatos', 'sitios'].includes(a.orden) || a.compartida != null;
+    let rows = (deep ? L.slice(0, 3000) : L).map((c) => ({ c, r: aiAskRow(c, deep) }));
+    if (a.compartida != null) rows = rows.filter((x) => !!x.r.pareceCompartida === !!a.compartida);
+    const k = { caduca: (x) => -(x.r.diasQueQuedan == null ? 1e9 : -x.r.diasQueQuedan), pantallas_plan: (x) => x.r.pantallas, pantallas_usadas: (x) => x.r.maxALaVez || 0, aparatos: (x) => x.r.aparatos7dias || 0, sitios: (x) => x.r.sitios || 0, alta: (x) => Date.parse(x.c.createdAt || 0) || 0 }[a.orden];
+    if (k) rows.sort((p, q) => (a.orden === 'caduca' ? k(q) - k(p) : k(q) - k(p)));
+    const lim = Math.min(50, Math.max(1, Number(a.limite) || 20));
+    return JSON.stringify({ total: rows.length, mostradas: Math.min(lim, rows.length), lista: rows.slice(0, lim).map((x) => x.r), nota: deep ? 'pantallas_usadas = máximo de aparatos viendo a la vez en los últimos 7 días' : '' });
+  }
+  if (name === 'resumen_panel') {
+    const C = db.clients.filter((c) => c.status !== 'trash' && !c.buyPend), act = C.filter((c) => !c.demo && c.status === 'active' && diffDays(c.expires, t) >= 0);
+    const by = (f) => { const m = {}; for (const c of act) { const k = f(c) || '—'; m[k] = (m[k] || 0) + 1; } return m; };
+    const since = (d) => { const f = addDays(t, -d); const L = db.log.filter((l) => l.ts && localDate(new Date(l.ts)) >= f); return { altas: L.filter((l) => l.type === 'alta').length, renovaciones: L.filter((l) => l.type === 'renovacion' && /^Renovada/.test(l.text || '')).length, pruebas: L.filter((l) => l.type === 'demo').length }; };
+    return JSON.stringify({ hoy: t, activas: act.length, caducadas: C.filter((c) => !c.demo && diffDays(c.expires, t) < 0).length, pruebasAhora: C.filter((c) => c.demo).length, papelera: db.clients.filter((c) => c.status === 'trash').length,
+      vencen7dias: act.filter((c) => diffDays(c.expires, t) <= 7).length, vencen30dias: act.filter((c) => diffDays(c.expires, t) <= 30).length, conBot: act.filter((c) => c.tgChat != null).length,
+      porServidor: by((c) => (db.servers.find((x) => x.id === c.serverId) || {}).name), porVendedor: by((c) => { const o = db.users.find((u) => u.id === c.ownerId); return o && (o.name || o.username); }),
+      porPantallas: by((c) => String(Number(c.screens) || 1)), ultimos7dias: since(7), ultimos30dias: since(30) });
+  }
+  if (name === 'uso_bot_ia') {
+    const days = Object.entries(aiUse().days).filter(([d]) => d >= addDays(t, -6)).map(([d, v]) => ({ dia: d, mensajes: v.n, usd: Math.round((v.usd || 0) * 1000) / 1000, fallos: v.fails || 0 }));
+    return JSON.stringify({ dias: days, gastoMes: Math.round(aiMonthUsd() * 100) / 100, ultimos: (aiUse().log || []).slice(0, 15).map((x) => ({ quien: x.name || 'no cliente', escribio: String(x.text || '').slice(0, 100), hizo: x.tools })) });
+  }
+  return 'No existe.';
+}
+async function aiAsk(me, q) {
+  const cfg = aiCfg(); if (!cfg.key) throw new HttpError(400, 'Primero pon la clave de la IA y pulsa Guardar.');
+  if (aiPausedWhy()) throw new HttpError(400, 'La IA está en pausa: ' + aiPausedWhy());
+  const k = String(me.id), h = aiAskHist.get(k), hist = h && Date.now() - h.at < 30 * 60000 ? h.m.slice(-8) : [];
+  const st = { sent: false, tools: [], tin: 0, tout: 0, chat: null, kb: [], notes: [], toolDefs: AI_PANEL_TOOLS }, t0 = Date.now();
+  const sys = [`Eres el ayudante del panel de ${db.settings.brand.name || 'Panel'} (cuentas de Emby, Jellyfin, Plex e IPTV). Le contestas al dueño (superadmin). Hoy es ${aiFecha(today())} (${today()}).`,
+    '- Usa SIEMPRE las herramientas para sacar los datos: nunca te inventes un número ni un nombre.',
+    '- Español de España, sencillo y directo. Primero la respuesta (el número o el nombre), luego como mucho una lista corta (máximo 15 filas, con «• »). Fechas en palabras.',
+    '- Si la lista es más larga, di cuántos hay y enseña los primeros. Si te falta un dato que el panel no tiene (por ejemplo, dinero cobrado), dilo con claridad.',
+    '- Nunca muestres contraseñas ni claves. No hagas cambios: solo consultas.'].join('\n');
+  let reply = '', err = '';
+  try { reply = await (aiProv(cfg).fmt === 'an' ? aiRunAn : aiRunOa)(cfg, sys, hist, String(q).slice(0, 600), async (n, a) => { st.tools.push(n); return aiAskTool(n, a); }, st); } catch (e) { err = e.message; }
+  try { await lock(async () => aiNote(null, [], '[panel] ' + String(q).slice(0, 150), reply, st, Date.now() - t0, err)); } catch { /* nada */ }
+  if (err) throw new HttpError(502, 'La IA no ha podido contestar: ' + err);
+  aiAskHist.set(k, { at: Date.now(), m: [...hist, { role: 'user', content: String(q).slice(0, 600) }, { role: 'assistant', content: String(reply || '(sin respuesta)').slice(0, 2000) }].slice(-10) });
+  return { reply: String(reply || 'No he sabido contestar a eso.').slice(0, 4000), usd: Math.round(aiCost(st.tin, st.tout) * 1e5) / 1e5, ms: Date.now() - t0, tools: st.tools };
+}
+route('POST', '/api/ai/ask', SUPER, async ({ me, body }) => { if (LIC_CLIENT) throw new HttpError(403, 'No disponible.'); const q = String((body && body.q) || '').trim(); if (!q) throw new HttpError(400, 'Escribe una pregunta.'); if (body && body.reset) aiAskHist.delete(String(me.id)); return aiAsk(me, q); });
+/* v484: «Escribir con IA»: textos de avisos masivos y anuncios de promociones con el estilo de siempre */
+route('POST', '/api/ai/write', SUPER, async ({ body }) => {
+  const cfg = aiCfg(); if (LIC_CLIENT) throw new HttpError(403, 'No disponible.'); if (!cfg.key) throw new HttpError(400, 'Primero pon la clave de la IA en Bot › IA del bot.');
+  if (aiPausedWhy()) throw new HttpError(400, 'La IA está en pausa: ' + aiPausedWhy());
+  const b = body || {}, kind = b.kind === 'promo' ? 'promo' : 'broadcast', idea = String(b.idea || '').trim().slice(0, 600), cur = String(b.current || '').trim().slice(0, 2000);
+  const rc = db.settings.referral || {}, name = String(b.name || (rc.promo || {}).name || '').slice(0, 60), until = String(b.until || (rc.promo || {}).until || '').slice(0, 10);
+  if (kind === 'broadcast' && !idea && !cur) throw new HttpError(400, 'Escribe en una frase lo que quieres contar (o un borrador en el mensaje).');
+  const sys = [`Escribes mensajes de Telegram para los clientes de ${botName()}, un servicio de pelis y series. Es un aviso que les llega a todos a la vez.`,
+    '- Como una persona del equipo: cercano, de tú, español de España, amable y bonito. Nada de frases de anuncio exageradas.',
+    '- Corto: 3 a 6 líneas, con un hueco entre ideas. 2 o 3 emojis como mucho. Sin enlaces, sin markdown, sin títulos.',
+    '- Empieza con «Hola {nombre} 👋» (el panel pone el nombre de cada uno). Puedes usar {vence} (fecha en que caduca) si encaja.',
+    '- Nunca prometas devoluciones, descuentos ni regalos que no te den aquí. No te inventes fechas ni datos.',
+    '- Devuelve SOLO el texto del mensaje.'].join('\n');
+  let task;
+  if (kind === 'promo') {
+    const days = rc.days ? durText(rc.days) : '1 mes', nd = rc.newDays ? durText(rc.newDays) : '1 mes';
+    task = `Anuncia la promoción «${name || 'Invita a un amigo'}»${until ? ` (válida hasta el ${untilText(until)})` : ''}: si invitan a un amigo con su código, ellos se llevan ${days} gratis y su amigo ${nd} gratis, al momento. Que toquen «Invita a un amigo» en el bot para sacar su código.${idea ? `\nIdea del dueño: ${idea}` : ''}`;
+  } else task = `${idea ? `Lo que hay que contar: ${idea}` : ''}${cur ? `\n${idea ? 'Mejora este borrador (mantén los datos)' : 'Mejora este borrador, mismo contenido'}: ${cur}` : ''}`;
+  const st = { sent: false, tools: [], tin: 0, tout: 0, chat: null, kb: [], notes: [] }, t0 = Date.now(); let txt = '', err = '';
+  try { txt = String(await (aiProv(cfg).fmt === 'an' ? aiRunAn : aiRunOa)(cfg, sys, [], task, async () => '', st, true) || '').replace(/\*\*/g, '').trim(); } catch (e) { err = e.message; }
+  try { await lock(async () => aiNote(null, [], `[escribir ${kind}]`, txt, st, Date.now() - t0, err)); } catch { /* nada */ }
+  if (err || txt.length < 10) throw new HttpError(502, 'La IA no ha podido escribirlo: ' + (err || 'texto vacío'));
+  return { text: txt.slice(0, 2000), usd: Math.round(aiCost(st.tin, st.tout) * 1e5) / 1e5 };
+});
 route('PUT', '/api/ai', SUPER, ({ me, body }) => lock(async () => {
   if (LIC_CLIENT) throw new HttpError(400, 'La IA del bot solo está en el panel principal.');
   const c = aiCfg(), was = { on: !!c.on, prov: c.prov };
@@ -16538,6 +16841,8 @@ route('PUT', '/api/ai', SUPER, ({ me, body }) => lock(async () => {
   if (['super', 'both'].includes(body.who)) c.who = body.who;
   if (body.biz !== undefined) c.biz = !!body.biz;
   if (body.back !== undefined) c.back = !!body.back; if (body.demo !== undefined) c.demo = !!body.demo; if (body.invite !== undefined) c.invite = !!body.invite; // v476
+  if (body.guest !== undefined) c.guest = !!body.guest; // v483
+  if (body.soon !== undefined) c.soon = !!body.soon; // v484 if (body.daily !== undefined) c.daily = !!body.daily;
   if (body.audio !== undefined) c.audio = !!body.audio; // v475
   if (AI_AUDIO[body.audioProv]) c.audioProv = body.audioProv;
   if (typeof body.audioKey === 'string' && body.audioKey.trim()) { const k = body.audioKey.trim(); if (k.length < 10 || k.length > 400 || /\s/.test(k)) throw new HttpError(400, 'La clave de audios no parece buena. Cópiala entera, sin espacios.'); c.audioKey = k; }

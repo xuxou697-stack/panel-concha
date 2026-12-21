@@ -3995,6 +3995,8 @@ function socFields(m, sc) {
 const socBody = (fd, form = dlgForm) => (S.d.socios && fd.get('socAmount') !== null && !(form.querySelector('[data-socf]') || {}).hidden ? { socAmount: String(fd.get('socAmount') || '').trim() || '0' } : {});
 const socToast = (r) => (r && r.soc ? ` · 📒 ${eur(r.soc.amount)} para ${r.soc.who}` : r && r.socPend ? ' · 📒 se apuntará al cobrarlo' : '');
 document.addEventListener('input', (e) => { if (e.target.name === 'socAmount') e.target.dataset.touched = '1'; });
+document.addEventListener('input', (e) => { if (e.target.id === 'aiAskQ') S.aiAskQ = e.target.value; }); // v484
+document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'aiAskQ') { e.preventDefault(); aiAskGo(e.target.value); } });
 document.addEventListener('change', (e) => {
   const f = e.target.form; if (!f || !f.querySelector('[data-socf]')) return;
   if (e.target.name === 'months' || e.target.name === 'screens') { const a = f.elements.socAmount; if (a && !a.dataset.touched && f.elements.months && f.elements.screens) a.value = socPrice(+f.elements.months.value, +f.elements.screens.value); }
@@ -6246,6 +6248,7 @@ function vInvita() {
         <div class="iv-img">${r.promo.img ? `<img src="/api/referral/img?t=${r.at}" alt="">` : '<span>Sin imagen</span>'}
           <div><b>Imagen para el bot</b><small>La ven tus clientes al tocar «Invita a un amigo». Por ejemplo, tu cartel de Black Friday.</small>
             <label class="btn sm">🖼️ ${r.promo.img ? 'Cambiar' : 'Subir'} imagen<input type="file" accept="image/*" id="refFile" hidden></label>${r.promo.img ? ' <button type="button" class="btn sm ghost bad" data-act="iv-noimg">Quitar</button>' : ''}</div></div>
+        ${S.d.me.role === 'super' ? '<p class="muted small" style="margin:8px 0">✍️ ¿Quieres avisar a tus clientes de la promoción? La IA escribe el anuncio y te lo deja listo en Mensajes › A los clientes para que lo revises y lo envíes.</p><button type="button" class="btn" data-act="iv-ai" style="margin-bottom:10px">✍️ Escribir el anuncio con IA</button><br>' : ''}
         <button type="button" class="btn primary gr-save" data-act="iv-save">Guardar</button>
       </div></form>
     <div class="iv-col">
@@ -6326,13 +6329,14 @@ function apiNew() {
 /* v471: IA del bot: los clientes hablan con el bot con sus palabras (tú eliges la IA y pegas tu clave) */
 function aiLoad() {
   S.ai = { ...(S.ai || {}), busy: true };
-  api('GET', '/api/ai').then((r) => { S.ai = { ...r, at: Date.now() }; if (S.view === 'iabot') render(); }, (e) => { S.ai = { error: e.message, at: Date.now() }; if (S.view === 'iabot') render(); });
+  const keep = () => { if (S.view !== 'iabot') return; if (/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '') && S.ai && S.ai.cfg) return; const y = window.scrollY; render(); window.scrollTo(0, y); }; // v486: sin volver arriba ni pisar lo que escribes
+  api('GET', '/api/ai').then((r) => { const had = !!(S.ai && S.ai.cfg); S.ai = { ...r, at: Date.now() }; if (!had) { if (S.view === 'iabot') render(); } else keep(); }, (e) => { S.ai = { error: e.message, at: Date.now() }; if (S.view === 'iabot') render(); });
 }
 const aiUsd = (v) => (Number(v) || 0) < 0.01 && Number(v) > 0 ? '< 0,01 $' : (Number(v) || 0).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' $';
 function vIaBot() {
   const T = 'IA del bot', sub = 'Tus clientes hablan con el bot con sus palabras y les contesta como una persona. Usa lo que ya hace el bot (renovar, reparar, pantallas, peticiones, fallos…). Si la apagas o falla, contesta el bot de siempre.';
   const a = S.ai;
-  if (!a || (!a.busy && Date.now() - (a.at || 0) > 60000)) { aiLoad(); return head(T, sub) + '<div class="panel"><div class="empty loading">Cargando…</div></div>'; }
+  if (!a || (!a.busy && Date.now() - (a.at || 0) > 60000)) { aiLoad(); if (!a || !a.cfg) return head(T, sub) + '<div class="panel"><div class="empty loading">Cargando…</div></div>'; } // v486: con datos, se queda lo que ves mientras se actualiza
   if (a.busy && !a.cfg) return head(T, sub) + '<div class="panel"><div class="empty loading">Cargando…</div></div>';
   if (a.error) return head(T, sub) + `<p class="err">${esc(a.error)}</p>`;
   if (a.lic) return head(T, sub) + '<p class="gr-warn">La IA del bot solo está en el panel principal.</p>';
@@ -6345,6 +6349,7 @@ function vIaBot() {
     <span class="small">💬 ${esc(x.text)}</span>${x.reply ? `<br><span class="small">🤖 ${esc(x.reply)}</span>` : ''}${(x.tools || []).length ? `<br><span class="muted small">🧰 ${esc(x.tools.join(', '))}</span>` : ''}${x.hand ? '<br><span class="small">🙋 Pasado a una persona</span>' : ''}${x.err ? `<br><span class="err small">⚠️ ${esc(x.err)} (contestó el bot de siempre)</span>` : ''}</div></div></div>`).join('') || '<div class="empty">Aún no ha hablado con nadie.</div>';
   const days = (a.days || []).map((d) => `<tr><td>${esc(d.day.split('-').reverse().join('/'))}</td><td>${d.n}</td><td>${d.hand || 0}</td><td>${d.fails || 0}</td><td>${aiUsd(d.usd)}</td></tr>`).join('');
   return head(T, sub) + `<div class="ak-wrap">
+    ${c.hasKey ? aiAskCard() : ''}
     <form class="gr-card c2 on" onsubmit="return false"><div class="gr-h"><span class="gr-i">🧭</span><div><h3>Cómo ponerla (5 minutos)</h3><p>Solo una vez.</p></div></div>
       <div class="gr-b"><ol class="fd-steps"><li><b>Elige la IA</b><span>Abajo. Al lado sale lo que cuesta cada millón de palabras (entrada / salida). Para empezar gratis: <b>NVIDIA</b>. Para lo barato y bueno: <b>Claude</b> o <b>DeepSeek</b>.</span></li>
         <li><b>Crea tu clave</b><span>Toca «Crear mi clave» (se abre la web de esa IA), entra con tu cuenta, crea una clave nueva y cópiala. En las de pago, mete un poco de saldo (5 $ dan para miles de mensajes).</span></li>
@@ -6364,6 +6369,12 @@ function vIaBot() {
       <div class="gr-b"><label class="gr-sw"><input type="checkbox" name="back"${c.back ? ' checked' : ''}><span class="sw"></span><b>💌 Recuperar caducados</b></label>
         <p class="muted small">A los días de caducar le escribe un mensaje personal (con lo nuevo que ha llegado) y el botón para renovar. Como mucho 2 mensajes por caducidad (a los ${esc((S.d.settings.notices && S.d.settings.notices.chat && S.d.settings.notices.chat.after) || 3)} y a los 7 días). Nunca a quien dijo que no iba a renovar.</p>
         <p class="muted small">🔴 <b>Caídas del servidor:</b> a quien pregunte se lo explica con calma y, cuando vuelve, le escribe ella. 💎 <b>Precios:</b> recomienda el plan que le encaja y nombra tu promoción si está activa. No hay que tocar nada.</p>
+        <label class="gr-sw"><input type="checkbox" name="daily"${c.daily ? ' checked' : ''}><span class="sw"></span><b>☀️ La IA en tu resumen de la mañana</b></label>
+        <p class="muted small">Después del resumen de cada mañana te llega la parte de la IA: qué preguntan más los clientes, qué no supo resolver, un consejo y a quién conviene escribir hoy (con su Telegram). Solo a ti.</p>
+        <label class="gr-sw"><input type="checkbox" name="soon"${c.soon ? ' checked' : ''}><span class="sw"></span><b>⏰ Avisos de «a punto de caducar»</b></label>
+        <p class="muted small">El aviso de antes de caducar (mismos días y mismo botón «Renovar ahora») lo escribe la IA a medida: con su nombre, el tiempo que lleva contigo y el plan que más le conviene con su precio real. Los que se renuevan solos siguen con el de siempre.</p>
+        <label class="gr-sw"><input type="checkbox" name="guest"${c.guest ? ' checked' : ''}><span class="sw"></span><b>👋 Hablar con quien aún no es cliente</b></label>
+        <p class="muted small">Quien escribe a tu bot o a tu chat privado sin ser cliente (o sin saber quién es) habla con la IA: le resuelve dudas, le dice los precios reales y le deja el botón del panel para la prueba gratis o para contratar. Si dice que ya es cliente, el panel le pide su usuario y contraseña y sigue la IA. Si la IA falla, sale el menú de siempre.</p>
         <label class="gr-sw"><input type="checkbox" name="demo"${c.demo ? ' checked' : ''}><span class="sw"></span><b>🎁 Pruebas que acaban en venta</b></label>
         <p class="muted small">Habla con quien está probando, le ayuda a entrar y, cuando queda 1 hora, le escribe un mensaje personal (con lo que ha visto) recomendándole un plan con su precio y el botón para quedarse. Al día siguiente de acabar, otro. Solo a quien pidió la prueba por el bot o ya habla con él.</p>
         <label class="gr-sw"><input type="checkbox" name="invite"${c.invite ? ' checked' : ''}><span class="sw"></span><b>💛 Invitar a un amigo a los contentos</b></label>
@@ -6388,6 +6399,22 @@ function vIaBot() {
       <div class="gr-b">${days ? `<div class="tw"><table class="tbl"><thead><tr><th>Día</th><th>Mensajes</th><th>A una persona</th><th>Fallos</th><th>Gasto aprox.</th></tr></thead><tbody>${days}</tbody></table></div>` : '<p class="muted">Aún nada.</p>'}<p class="muted small">El gasto es aproximado (con los precios de la lista). El de verdad lo ves en la web de tu IA.</p></div></form>
     <form class="gr-card c3 on" onsubmit="return false"><div class="gr-h"><span class="gr-i">📝</span><div><h3>Lo que ha hecho</h3><p>Los últimos mensajes: lo que escribió el cliente, lo que contestó y qué herramientas usó.</p></div></div>
       <div class="gr-b">${log}${(a.log || []).length ? '<p><button type="button" class="btn sm" data-act="ai-logclr">Borrar la lista</button></p>' : ''}</div></form></div>`;
+}
+/* v484: ayudante del panel: preguntas sobre tus datos */
+const AI_ASK_EX = ['¿Cuántos clientes caducan esta semana?', '¿Quién usa más pantallas a la vez?', '¿Cuántas cuentas activas tengo por servidor?', '¿Qué cuentas parecen compartidas?'];
+const aiAskFmt = (t) => esc(String(t || '')).replace(/\*\*([^*\n]{1,200})\*\*/g, '<b>$1</b>').replace(/\n/g, '<br>');
+function aiAskCard() {
+  const r = S.aiAskR;
+  return `<form class="gr-card c1 on" id="aiAsk" onsubmit="return false"><div class="gr-h"><span class="gr-i">🧑‍💼</span><div><h3>Pregúntale al panel</h3><p>Escribe una pregunta sobre tus clientes y te contesta con los datos del panel. Solo consulta: no cambia nada.</p></div></div>
+    <div class="gr-b"><div style="display:flex;gap:6px;flex-wrap:wrap">${AI_ASK_EX.map((q) => `<button type="button" class="btn sm" data-act="ai-ask-ex" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
+      <label class="f">Tu pregunta<input name="q" id="aiAskQ" maxlength="600" autocomplete="off" value="${esc(S.aiAskQ || '')}" placeholder="Por ejemplo: ¿quién caduca el viernes?"></label>
+      <p><button type="button" class="btn primary" data-act="ai-ask"${S.aiAskBusy ? ' disabled' : ''}>${S.aiAskBusy ? '⏳ Pensando…' : '🔎 Preguntar'}</button>${r ? ' <button type="button" class="btn sm" data-act="ai-ask-new">Empezar de nuevo</button>' : ''}</p>
+      ${r ? `<div class="panel" style="padding:12px"><p class="muted small">❓ ${esc(r.q)}</p><p>${aiAskFmt(r.reply)}</p>${r.usd != null ? `<p class="muted small">${(r.ms / 1000).toFixed(1)} s · ${aiUsd(r.usd)}</p>` : ''}</div>` : ''}</div></form>`;
+}
+function aiAskGo(q) {
+  q = String(q || '').trim(); if (!q) { toast('Escribe una pregunta', true); return; }
+  S.aiAskQ = q; S.aiAskBusy = true; render();
+  api('POST', '/api/ai/ask', { q, reset: !!S.aiAskReset }).then((r) => { S.aiAskR = { q, ...r }; S.aiAskQ = ''; S.aiAskReset = false; }, (e) => toast(e.message, true)).finally(() => { S.aiAskBusy = false; render(); });
 }
 /* v481: guías con fotos para la IA */
 function aigCard(a) {
@@ -6415,7 +6442,7 @@ document.addEventListener('change', async (ev) => { const inp = ev.target; if (!
   if (n) toast(`✅ ${n === 1 ? 'Foto subida' : n + ' fotos subidas'}`); S.ai = null; render(); });
 function aiSave(el) {
   const f = $('#aiForm'), l = $('#aiLim'), b = {};
-  if (el.dataset.k === 'extra') { const x = $('#aiExtra'); b.back = x.elements.back.checked; b.demo = x.elements.demo.checked; b.invite = x.elements.invite.checked; b.audio = x.elements.audio.checked; b.audioProv = x.elements.audioProv.value; if (x.elements.audioKey.value.trim()) b.audioKey = x.elements.audioKey.value.trim(); }
+  if (el.dataset.k === 'extra') { const x = $('#aiExtra'); b.back = x.elements.back.checked; b.demo = x.elements.demo.checked; b.invite = x.elements.invite.checked; b.guest = x.elements.guest.checked; b.soon = x.elements.soon.checked; b.daily = x.elements.daily.checked; b.audio = x.elements.audio.checked; b.audioProv = x.elements.audioProv.value; if (x.elements.audioKey.value.trim()) b.audioKey = x.elements.audioKey.value.trim(); }
   else if (el.dataset.k === 'lim') { b.who = l.elements.who.value; b.biz = l.elements.biz.checked; for (const k of ['perDay', 'dayMax', 'monthUsd']) b[k] = l.elements[k].value; }
   else { b.prov = f.elements.prov.value; b.model = f.elements.model.value; b.base = f.elements.base.value; if (f.elements.key.value.trim()) b.key = f.elements.key.value.trim(); b.on = f.elements.on.checked; }
   el.disabled = true;
@@ -9045,6 +9072,11 @@ document.addEventListener('submit', async (e) => {
 /* ---------- Novedades: lo que ha ido cambiando en el panel (lo más nuevo arriba) ---------- */
 let MAIN_PANEL = true; /* v404: false en los paneles alquilados */
 const NEWS = [
+  { v: 486, d: '2026-12-21', items: ['📌 <b>Bot › IA del bot</b> ya no se recarga sola ni te sube arriba del todo: se queda donde estabas y no borra lo que estás escribiendo (también en Mensajes › A los clientes e Invita a un amigo)'] },
+  { v: 485, d: '2026-12-21', items: ['🙋 <b>Quien ya es cliente no recibe la prueba gratis</b>: si en tu chat privado escribe alguien con el mismo nombre y apellido (o el mismo @usuario) que un cliente, la IA le saluda por su nombre, le pregunta qué necesita y no le vende ni le ofrece probar', '💶 En «Precios» y en el menú: a quien parece cliente le sale «Renovar mi cuenta» y «Algo no me funciona» en vez de la prueba. A los demás, «Ya soy cliente: renovar» y «Soy nuevo: pruébalo gratis»', '🔐 Aunque parezca cliente, no ve datos de ninguna cuenta hasta que dice su usuario y contraseña'] },
+  { v: 484, d: '2026-12-21', items: ['☀️ <b>La IA en tu resumen de la mañana</b>: después del resumen te llega qué preguntan más los clientes, qué no supo resolver, un consejo y a quién conviene escribir hoy (con su Telegram)', '⏰ <b>Avisos de «a punto de caducar» escritos por la IA</b>: mismos días y mismo botón «Renovar ahora», pero con su nombre, el tiempo que lleva contigo y el plan que más le conviene con su precio real', '🧑‍💼 <b>Pregúntale al panel</b> (Bot › IA del bot): «¿cuántos caducan esta semana?», «¿quién usa más pantallas?»… y te contesta con tus datos', '✍️ <b>Escribir con IA</b> en Mensajes › A los clientes y en la Promoción de «Invita a un amigo»: te escribe el aviso con su estilo y tú lo revisas antes de enviar'] },
+  { v: 483, d: '2026-12-20', items: ['🤖 <b>La IA contesta siempre</b> (a tus clientes y a los de tu socio): también a quien aún no es cliente, en tu bot y en tu chat privado. Habla ella y el panel hace las cosas con sus botones de siempre: precios reales, prueba gratis, contratar, vídeo «Así funciona»', '🔐 Si dice que ya es cliente, el panel le pide su usuario y contraseña y luego sigue la IA con su cuenta', '🙋 Si pidió hablar con una persona, la IA mira primero si se lo puede resolver ella y si no, te lo pasa con un resumen', '⚙️ Se apaga en Bot › IA del bot › «Lo que hace sola» › «Hablar con quien aún no es cliente». Si la IA falla, salen los menús de siempre'] },
+  { v: 482, d: '2026-12-20', items: ['📉 <b>Cortes y parones con la IA</b>: pide usuario y contraseña si no sabe quién es, mira si su servidor va bien y cuánta gente está viendo en ese momento, repara la cuenta y le pide que espere y pruebe', '🙂 Si después de reparar le sigue fallando, se lo explica con calma («ahora mismo hay 68 personas viendo sin cortes, si fuera el servidor nos escribirían todos»), pregunta si le falla todo o algo en concreto y le da opciones: desinstalar y volver a instalar la app, reiniciar el aparato y el router, cable o wifi más cerca, otra app'] },
   { v: 481, d: '2026-12-20', items: ['🎬 <b>Errores al reproducir con la IA</b>: pregunta con naturalidad, de una en una, en qué aparato lo ve, con qué app, si le pasa con todo o con una peli y qué mensaje sale. Con todo: repara la cuenta. Con una peli: el aviso de fallo', '📲 Si en Fire TV o Android TV usa una app de Emby «mod» o descargada de internet, le recomienda como un amigo pasarse a Moonfin y le manda los pasos', '📸 <b>Guías con fotos</b> (Bot › IA del bot): sube las capturas que mandáis a mano y di cuándo usarlas; la IA las manda al final, en el momento justo'] },
   { v: 480, d: '2026-12-20', items: ['🖥️ <b>La IA mira en qué servidor está de verdad el cliente</b>: si dice «estoy en el 236» y su cuenta está en otro, se lo dice con naturalidad y le da la dirección buena para la app', '🔒 Solo mira SUS cuentas (las del cliente que ya sabemos quién es, o tras comprobar usuario y contraseña). Nunca busca cuentas de otros por un nombre', '💬 En el chat privado, «¿está caído el servidor?» o «no me conecta» de alguien que aún no sabemos quién es: le pide su usuario y contraseña y sigue la IA'] },
   { v: 479, d: '2026-12-20', items: ['🔎 <b>Peticiones con la IA</b>: ahora sabe si la peli o serie está en su servidor; si no está, se lo dice y le ofrece pedirla. Temporadas que faltan: directo a la petición. Nunca promete fechas', '🎬 Las peticiones van directas a elegir la buena en IMDb (con año), y luego temporadas e idioma: te llegan con su enlace de IMDb', '🛠️ <b>Fallos de pelis y series</b>: la IA pregunta como una persona lo que falta (qué serie, temporada, capítulos, qué le pasa) y le saca el resumen para confirmar. Te llega con el enlace de IMDb de la que está en tu servidor (o el de búsqueda)', '💬 <b>Chat privado</b>: si alguien que aún no sabemos quién es avisa de un fallo («el contenido no está bien»), le pide su usuario y contraseña y sigue la IA. «Algo no me funciona» del menú también lo lleva la IA'] },
@@ -9629,6 +9661,8 @@ function vMensajeCli() {
       ${bcInfo()}
       <label class="f" style="margin-top:14px">Mensaje<textarea name="text" id="bcText" rows="6" maxlength="2000" placeholder="Hola {nombre} 👋&#10;&#10;Esta noche de 2:00 a 3:00 haremos mantenimiento del servidor. Disculpa las molestias.">${esc(b.text)}</textarea></label>
       <p class="small muted" style="margin:-6px 0 14px">Puedes usar {nombre}, {usuario}, {vence} y {cuando}: se rellenan con los datos de cada cliente.</p>
+      ${S.d.me.role === 'super' ? `<div class="panel" style="padding:10px;margin:0 0 14px"><b>✍️ Escribir con IA</b><p class="small muted" style="margin:4px 0 8px">Cuéntale en una frase lo que quieres decir (o escribe un borrador arriba) y la IA lo escribe bonito, con su estilo. Lo puedes cambiar antes de enviar.</p>
+        <div style="display:flex;gap:6px;flex-wrap:wrap"><input id="bcIdea" maxlength="600" style="flex:1;min-width:200px" placeholder="Ej.: esta noche de 2 a 3 hay mantenimiento en Saturno"><button type="button" class="btn" data-act="bc-ai">✍️ Escribir con IA</button></div></div>` : ''}
       <div class="dfoot" style="justify-content:flex-start"><button class="btn primary" type="submit">${ic('send')}Enviar por Telegram</button></div>
     </form>` + hist;
 }
@@ -12176,6 +12210,11 @@ document.addEventListener('click', (e) => {
   if (a === 'fd-cfg') { dFeedCfg(+el.dataset.id); return; }
   if (a === 'ak-new') { apiNew(); return; } // v470
   if (a === 'ai-save') { aiSave(el); return; } // v471
+  if (a === 'bc-ai') { const t = $('#bcText'), i = $('#bcIdea'); el.disabled = true; el.textContent = '⏳ Escribiendo…'; api('POST', '/api/ai/write', { kind: 'broadcast', idea: i ? i.value : '', current: t ? t.value : '' }).then((r) => { S.bc.text = r.text; if (t) t.value = r.text; toast('✅ Listo. Revísalo y envíalo cuando quieras'); }, (e) => toast(e.message, true)).finally(() => { el.disabled = false; el.textContent = '✍️ Escribir con IA'; }); return; } // v484
+  if (a === 'iv-ai') { const f = el.closest('form'), v = (k) => (f && f.querySelector(`[name=${k}]`) ? f.querySelector(`[name=${k}]`).value : ''); el.disabled = true; el.textContent = '⏳ Escribiendo…'; api('POST', '/api/ai/write', { kind: 'promo', name: v('pname'), until: v('puntil') }).then((r) => { S.bc = S.bc || {}; S.bc.text = r.text; S.view = 'mensajecli'; render(); if (typeof bcRefresh === 'function') bcRefresh(); window.scrollTo(0, 0); toast('✅ Aquí tienes el anuncio. Revísalo y pulsa Enviar'); }, (e) => { toast(e.message, true); el.disabled = false; el.textContent = '✍️ Escribir el anuncio con IA'; }); return; }
+  if (a === 'ai-ask') { const i = $('#aiAskQ'); aiAskGo(i ? i.value : S.aiAskQ); return; } // v484
+  if (a === 'ai-ask-ex') { aiAskGo(el.dataset.q); return; }
+  if (a === 'ai-ask-new') { S.aiAskR = null; S.aiAskQ = ''; S.aiAskReset = true; render(); return; }
   if (a === 'aig-new') { S.aigEdit = 'new'; render(); return; } // v481
   if (a === 'aig-edit') { S.aigEdit = el.dataset.id; render(); return; }
   if (a === 'aig-cancel') { S.aigEdit = null; render(); return; }
@@ -13005,7 +13044,7 @@ document.addEventListener('submit', (e) => {
   }
 });
 // Refresca los datos cada minuto y al volver a la pestaña, salvo si estás escribiendo
-const idle = () => S.d && !$('.combo-pop:not([hidden])') && !dlg.open && !document.hidden && !$('#app').hidden && !['ajustes', 'perfil', 'tiempos', 'retencion', 'apariencia', 'notifs', 'importar', 'avisotv', 'plantillas'].includes(S.view) && S.view !== 'nuevo' && S.view !== 'demonueva' && S.view !== 'plantillas' && S.view !== 'vendedor' && !(AL[S.view] && S.al.tab === 'cfg') && !['INPUT', 'SELECT', 'TEXTAREA'].includes((document.activeElement || {}).tagName);
+const idle = () => S.d && !$('.combo-pop:not([hidden])') && !dlg.open && !document.hidden && !$('#app').hidden && !['ajustes', 'perfil', 'tiempos', 'retencion', 'apariencia', 'notifs', 'importar', 'avisotv', 'plantillas', 'iabot', 'mensajecli', 'invita'].includes(S.view) && S.view !== 'nuevo' && S.view !== 'demonueva' && S.view !== 'plantillas' && S.view !== 'vendedor' && !(AL[S.view] && S.al.tab === 'cfg') && !['INPUT', 'SELECT', 'TEXTAREA'].includes((document.activeElement || {}).tagName);
 document.addEventListener('visibilitychange', () => { if (idle()) reload().catch(() => {}); });
 setInterval(() => { if (idle()) reload().catch(() => {}); }, 60000);
 
