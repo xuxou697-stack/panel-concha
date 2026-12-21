@@ -3536,11 +3536,49 @@ function sgRoute(chat, text, kindHint) {
   const kind = kindHint === null ? null : kindHint || sgKindAls.getStore() || sgKind(text); if (!kind) return null;
   return { chat: g.chat, thread: g.topics[kind] || g.topics.sistema, kind, urgent: g.privUrgent !== false && sgUrgent(kind, text) };
 }
+/* v497: «Lo llevo yo», «Hecho», pendientes en el nombre del apartado, silencio de noche y resumen fijado */
+const SG_TRACK = new Set(['fallos', 'peticiones', 'clientes']);
+let sgPinNext = 0; const sgRenT = {};
+const sgKindOfThread = (g, th) => Object.keys(g.topics).find((k) => Number(g.topics[k]) === Number(th)) || null;
+const sgQuiet = () => { const h = Number(new Date().toLocaleString('en-GB', { timeZone: process.env.TZ || 'Europe/Madrid', hour: '2-digit', hour12: false })) % 24; return h >= 22 || h < 10; };
+const sgRow = (o) => o && o.done ? [{ text: '✅ Hecho por ' + o.done, callback_data: 'sg:x' }] : [{ text: o && o.who ? '👀 Lo lleva ' + o.who : '👀 Lo llevo yo', callback_data: 'sg:me' }, { text: '✅ Hecho', callback_data: 'sg:ok' }];
+const sgKbWith = (kb, o) => { const rows = ((kb && kb.inline_keyboard) || []).filter((r) => !r.some((b) => /^sg:/.test(b.callback_data || ''))); return { inline_keyboard: [...rows, sgRow(o)] }; };
+const sgOpen = (g) => { g.open = g.open || {}; const lim = Date.now() - 7 * 86400000; for (const [m, o] of Object.entries(g.open)) if (o.at < lim || (o.done && o.at < Date.now() - 86400000)) delete g.open[m]; return g.open; };
+function sgCount(g, k) { // «🙋 Peticiones (3)»
+  if (!k || !SG_TRACK.has(k)) return; clearTimeout(sgRenT[k]);
+  sgRenT[k] = setTimeout(() => { const gg = sgOn(); if (!gg) return; const n = Object.values(sgOpen(gg)).filter((o) => o.k === k && !o.done).length, base = (SG_TOPICS.find((x) => x[0] === k) || [])[1]; if (!base) return;
+    const name = n ? `${base} (${n})` : base; if ((gg.names || {})[k] === name) return; gg.names = { ...(gg.names || {}), [k]: name }; saveDb();
+    tg('editForumTopic', { chat_id: gg.chat, message_thread_id: gg.topics[k], name, _priv: true }).catch((e) => console.error('Grupo (nombre del apartado):', e.message)); }, 3000);
+}
+/** antes de mandar al grupo: botones y sonido */
+function sgDecor(r, kb) {
+  const g = sgOn(); if (!g) return { kb, silent: false, k: null };
+  const k = sgKindOfThread(g, r.thread);
+  return { kb: k && SG_TRACK.has(k) ? sgKbWith(kb, null) : kb, silent: !r.urgent && sgQuiet(), k };
+}
+/** después de mandarlo: lo apunta como pendiente y fija el resumen de la mañana */
+function sgAfter(r, d, res) {
+  const g = sgOn(), mid = res && res.message_id; if (!g || !mid) return;
+  if (d.k && SG_TRACK.has(d.k)) { sgOpen(g)[mid] = { k: d.k, at: Date.now() }; saveDb(); sgCount(g, d.k); }
+  if (d.k === 'resumen' && Date.now() - sgPinNext < 20000) { sgPinNext = 0; const old = g.pinned; g.pinned = mid; saveDb();
+    (old ? tg('unpinChatMessage', { chat_id: g.chat, message_id: old, _priv: true }).catch(() => {}) : Promise.resolve()).then(() => tg('pinChatMessage', { chat_id: g.chat, message_id: mid, disable_notification: true, _priv: true })).catch((e) => console.error('Grupo (fijar resumen):', e.message)); }
+}
+/** botones «Lo llevo yo» / «Hecho» pulsados en el grupo */
+function sgBtn(cq, st, jobs) {
+  const g = sgOn(), m = cq.message, mid = m.message_id, o = sgOpen(g)[mid] || { k: sgKindOfThread(g, m.message_thread_id), at: Date.now() }, who = st.name || st.username;
+  const ans = (text) => tg('answerCallbackQuery', { callback_query_id: cq.id, text }).catch(() => {});
+  if (cq.data === 'sg:x' || o.done) return jobs.push(() => ans('Esto ya está hecho ✅'));
+  if (cq.data === 'sg:me') { if (o.who && o.who !== who) return jobs.push(() => ans('Ya lo lleva ' + o.who)); o.who = who; }
+  if (cq.data === 'sg:ok') { o.done = who; o.who = o.who || who; }
+  g.open[mid] = o; saveDb(); sgCount(g, o.k);
+  jobs.push(() => tg('editMessageReplyMarkup', { chat_id: g.chat, message_id: mid, reply_markup: sgKbWith(m.reply_markup, o), _priv: true }).catch(() => {}).then(() => ans(o.done ? 'Hecho ✅' : 'Lo llevas tú 👀')));
+}
 /** manda al grupo (una vez) y, si es urgente o el grupo falla, también a ti en privado */
 function tgSg(method, body, r) {
   const gb = { ...body, chat_id: r.chat, message_thread_id: r.thread }; delete gb.reply_to_message_id; delete gb.message_effect_id;
+  const d = sgDecor(r, typeof body.reply_markup === 'string' ? JSON.parse(body.reply_markup) : body.reply_markup); if (d.kb) gb.reply_markup = d.kb; if (d.silent) gb.disable_notification = true;
   const key = method + '|' + r.thread + '|' + crypto.createHash('sha1').update(String(body.text || body.caption || '') + JSON.stringify(body.reply_markup || '')).digest('hex');
-  const p = sgOnce(key, () => tg(method, gb).catch((e) => { console.error('Grupo del equipo:', e.message); return null; }));
+  const p = sgOnce(key, () => tg(method, gb).then((x) => { sgAfter(r, d, x); return x; }).catch((e) => { console.error('Grupo del equipo:', e.message); return null; }));
   const priv = () => tg(method, { ...body, _priv: true });
   if (r.urgent) { p.catch(() => {}); return priv(); }
   return p.then((x) => x || priv());
@@ -3555,7 +3593,8 @@ async function tg(method, body, token, ms = 15000) {
   if (body && (body._sg !== undefined || body._priv)) { const { _sg, _priv, ...rest } = body; if (!_priv && !token && /^send(Message|Document|Video|Animation)$/.test(method)) { const r = sgRoute(rest.chat_id, rest.text || rest.caption, _sg === undefined ? undefined : _sg); if (r) return tgSg(method, rest, r); } body = rest; }
   else if (!token && body) {
     const sc = sgAls.getStore(); // v495: has pulsado un botón dentro del grupo: lo que conteste va al grupo, en ese mismo apartado
-    if (sc && String(body.chat_id) === String(sc.priv)) { if (/^send(Message|Document|Video|Animation)$/.test(method)) { const g = sgOn(), k = sgKindAls.getStore(); return tgSg(method, body, { chat: sc.grp, thread: (k && g && g.topics[k]) || sc.thread, urgent: false }); } body = { ...body, chat_id: sc.grp }; if (/^send/.test(method) && sc.thread) body.message_thread_id = sc.thread; }
+    if (sc && String(body.chat_id) === String(sc.priv)) { if (/^send(Message|Document|Video|Animation)$/.test(method)) { const g = sgOn(), k = sgKindAls.getStore(); return tgSg(method, body, { chat: sc.grp, thread: (k && g && g.topics[k]) || sc.thread, urgent: false }); } body = { ...body, chat_id: sc.grp }; if (/^send/.test(method) && sc.thread) body.message_thread_id = sc.thread;
+      const og = sgOn(), oo = og && og.open && og.open[body.message_id]; if (oo && /^edit(MessageText|MessageCaption|MessageReplyMarkup)$/.test(method) && (body.reply_markup || method === 'editMessageReplyMarkup')) body.reply_markup = sgKbWith(typeof body.reply_markup === 'string' ? JSON.parse(body.reply_markup) : body.reply_markup, oo); }
     else if (/^send(Message|Document|Video|Animation)$/.test(method)) { const r = sgRoute(body.chat_id, body.text || body.caption); if (r) return tgSg(method, body, r); }
   }
   { const bz = !token && tkBizAls.getStore(); // v404: en tu Telegram, todo lo que va a ese cliente sale por tu conexión de Business
@@ -3606,6 +3645,7 @@ async function telegramPoll() {
           if (g && mc && String(mc.id) === String(g.chat)) { // v495: botón pulsado en el grupo del equipo
             const st = db.users.find((x) => !x.disabled && x.role === 'super' && userChats(x).map(String).includes(String(cq.from && cq.from.id)));
             if (!st) { jobs.push(() => tg('answerCallbackQuery', { callback_query_id: cq.id, text: 'Solo el equipo puede usar estos botones.' }).catch(() => {})); continue; }
+            if (/^sg:/.test(cq.data || '')) { sgBtn(cq, st, jobs); continue; } // v497
             const priv = String(userChats(st).find((x) => String(x) === String(cq.from.id)) || cq.from.id), ctx = { priv: Number(priv) || priv, grp: g.chat, thread: cq.message.message_thread_id || 0, mid: cq.message.message_id };
             const cq2 = { ...cq, message: { ...cq.message, chat: { ...mc, id: ctx.priv, type: 'private' } } };
             jobs.push(() => sgAls.run(ctx, () => botCallback(cq2))); continue;
@@ -3619,7 +3659,7 @@ async function telegramPoll() {
         { const g = sgOn(); if (g && gm && gm.chat && String(gm.chat.id) === String(g.chat) && gm.reply_to_message && typeof gm.text === 'string') { // v495: contestas a un cliente desde el grupo
           const st = db.users.find((x) => !x.disabled && x.role === 'super' && userChats(x).map(String).includes(String(gm.from && gm.from.id)));
           const priv = st && userChats(st).find((x) => String(x) === String(gm.from.id));
-          if (priv != null && tkRelay.has(`${priv}:${gm.reply_to_message.message_id}`)) { const ctx = { priv, grp: g.chat, thread: gm.message_thread_id || 0 }; const m2 = { ...gm, chat: { ...gm.chat, id: priv, type: 'private' } }; jobs.push(() => sgAls.run(ctx, () => tkRelayBack(m2))); continue; }
+          if (priv != null && tkRelay.has(`${priv}:${gm.reply_to_message.message_id}`)) { const ctx = { priv, grp: g.chat, thread: gm.message_thread_id || 0 }; const m2 = { ...gm, chat: { ...gm.chat, id: priv, type: 'private' } }; jobs.push(() => sgAls.run(ctx, () => tkRelayBack(m2))); { const rm = gm.reply_to_message, oo = sgOpen(g)[rm.message_id]; if (oo && !oo.who && !oo.done) { oo.who = st.name || st.username; saveDb(); jobs.push(() => tg('editMessageReplyMarkup', { chat_id: g.chat, message_id: rm.message_id, reply_markup: sgKbWith(rm.reply_markup, oo), _priv: true }).catch(() => {})); } } continue; } // v497: si contestas tú, «Lo lleva» tú
         } }
         if (tkOn() && gm && gm.chat && ['group', 'supergroup'].includes(gm.chat.type) && typeof gm.text === 'string' && /^\/peticiones(?:@\w+)?(\s+off)?\s*$/i.test(gm.text.trim())) { rqGroupCmd(gm, jobs); continue; } // v428
         if (gm && gm.chat && gm.chat.type !== 'private') { const lm = typeof gm.text === 'string' && /^\/conectar(?:@\w+)?\s+([A-Za-z0-9]{6})\s*$/.exec(gm.text.trim()); if (lm) feedLinkCode(gm, lm[1].toUpperCase(), jobs); continue; }
@@ -4932,7 +4972,7 @@ async function tgPhoto(chat, buf, caption, kb, html, type = 'image/png', effect)
   const cfg = db.settings.notices.telegram, form = new FormData();
   let thr = 0; if (arguments[7] === undefined) { const sc = sgAls.getStore(); const inG = sc && String(chat) === String(sc.priv); { const g = inG && sgOn(), k = inG && sgKindAls.getStore(); const r = inG ? { chat: sc.grp, thread: (k && g && g.topics[k]) || sc.thread || 0, urgent: false } : sgRoute(chat, caption); if (r) { // v495: al grupo del equipo
     const key = 'p|' + r.thread + '|' + crypto.createHash('sha1').update(String(caption || '') + buf.length).digest('hex');
-    const p = sgOnce(key, () => tgPhoto(r.chat, buf, caption, kb, html, type, null, r.thread).catch(() => null));
+    const d = sgDecor(r, kb); const p = sgOnce(key, () => tgPhoto(r.chat, buf, caption, d.kb, html, type, d.silent ? 'silent' : null, r.thread).then((x) => { sgAfter(r, d, x); return x; }).catch(() => null));
     if (!r.urgent) return p.then((x) => x || tgPhoto(chat, buf, caption, kb, html, type, effect, -1));
   } } }
   if (arguments[7] > 0) thr = arguments[7];
@@ -4941,6 +4981,7 @@ async function tgPhoto(chat, buf, caption, kb, html, type = 'image/png', effect)
   if (caption) form.append('caption', caption.slice(0, 1024));
   if (html) form.append('parse_mode', 'HTML');
   if (kb) form.append('reply_markup', JSON.stringify(kb));
+  if (effect === 'silent') { form.append('disable_notification', 'true'); effect = undefined; }
   if (effect) form.append('message_effect_id', effect);
   form.append('photo', new Blob([buf], { type }), type === 'image/png' ? 'tarjeta.png' : 'foto.jpg');
   const res = await fetch(`${TG_API}/bot${cfg.token}/sendPhoto`, { method: 'POST', body: form, signal: AbortSignal.timeout(30000) });
@@ -14136,6 +14177,7 @@ function dailySummary() {
   if (!process.env.DAILY_ANYTIME && h < 9) return;
   if ((db.settings.dailyLast || dailyLast) === t) return;
   dailyLast = t; db.settings.dailyLast = t;
+  sgPinNext = Date.now(); // v497: el resumen de la mañana, fijado arriba en «📊 Resúmenes»
   notifyStaff('daily', dailySummaryText());
   setTimeout(() => { for (const u of db.users) if (!u.disabled && u.tgChat && (u.role === 'super' || u.role === 'admin') && (u.secAlerts || {}).expList !== false && licFeat('notifs')) myExpiredSend(u).catch(() => {}); }, 4000); // v433
   if (licFeat('notifs')) setTimeout(() => aiDailySend().catch((e) => console.error('IA (resumen):', e.message)), 9000); // v484: la parte de la IA
