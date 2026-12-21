@@ -9437,6 +9437,7 @@ async function watchServers() {
         if (h.wait && h.wait.size) outBackTell(s, h).catch(() => {}); /* v394 */
         if (h.posted) { h.posted = false; growPost(outageText(s, true, mins)).catch((e) => console.error('Aviso al grupo:', e.message)); }
         h.lastUp = new Date().toISOString(); h.lastMins = mins;
+        setTimeout(() => apiHook('servidor_ok', () => ({ server: apiSrv(s) }), null, s.id), 1000); // v493
         notifyStaff('servers', `🟢 El servidor «${s.name}» vuelve a funcionar.\nEstuvo caído unos ${mins < 60 ? (mins === 1 ? '1 minuto' : mins + ' minutos') : Math.round(mins / 6) / 10 + ' horas'}.\n${whenTxt()}`);
         lock(async () => { addLog('servidor', null, `Servidor ${s.name} recuperado (caído ${mins} min)`, null); saveDb(); }).catch(() => {});
         // al volver tras una caída, se piden limpiar los temporales de transcodificación (por si se llenó el disco)
@@ -9453,6 +9454,7 @@ async function watchServers() {
         } }
       if (h.fails === 2 && !h.down) { // dos fallos seguidos: no es un corte de un segundo
         h.down = true;
+        apiHook('servidor_caido', () => ({ server: apiSrv(s) }), null, s.id); // v493
         notifyStaff('servers', `🔴 El servidor «${s.name}» no responde.\n${why}\n${whenTxt()}\n\nTus clientes de ese servidor no pueden ver nada. Te aviso cuando vuelva.`);
         lock(async () => { addLog('servidor', null, `Servidor ${s.name} caído: ${why}`, null); saveDb(); }).catch(() => {});
       }
@@ -12307,6 +12309,7 @@ async function cpPaid(o, via) {
   o.wasDemo = !!c.demo;
   const wasBuy = !!c.buyPend; // v358: comprada desde el bot sin prueba
   if (wasBuy && c.apiCb) setTimeout(() => apiCbSend(c, 'pagada'), 3000); // v492: avisamos al bot que hizo el alta
+  setTimeout(() => apiHook('pago', (u) => ({ amount: o.amount, currency: o.currency, months: o.months, new_account: wasBuy || !!o.wasDemo, client: apiClient(c, u) }), c.ownerId), 3500); // v493
   if (wasBuy) { o.newBuy = true; if (c.buyChat != null) { c.tgChat = c.buyChat; c.tgAt = new Date().toISOString(); c.tgUser = c.buyUser; } c.selfBuy = true; delete c.buyPend; delete c.buyChat; delete c.buyUser; delete c.buyAt; }
   if (c.demo) for (const f of db.followups) if (f.clientId === c.id && f.status === 'pending') { f.status = 'bought'; f.doneAt = new Date().toISOString(); }
   if (o.subId) c.sub = { id: o.subId, months: o.months, screens: o.screens || c.screens || 1, vendorId: o.vendorId || null, status: 'active', since: new Date().toISOString(), inv: [] };
@@ -17088,13 +17091,31 @@ function apiScope(u, k) {
   if (u.role === 'reseller') db.users.filter((x) => x.parentId === u.id).forEach((x) => ids.add(x.id));
   return ids;
 }
-const apiKeyView = (k) => ({ id: k.id, name: k.name, prefix: k.prefix, perms: { ...API_PERM_DEF, ...(k.perms || {}) }, all: !!k.all, createdAt: k.createdAt, lastUsed: k.lastUsed || null, uses: k.uses || 0 });
+const apiKeyView = (k) => ({ id: k.id, name: k.name, prefix: k.prefix, perms: { ...API_PERM_DEF, ...(k.perms || {}) }, all: !!k.all, createdAt: k.createdAt, lastUsed: k.lastUsed || null, uses: k.uses || 0, hook: k.hook ? { url: k.hook.url, last: k.hook.last || null } : null, pendMax: Number(k.pendMax) || 10 }); // v493
 function apiReadPerms(b, me) {
   const p = {};
   for (const x of Object.keys(API_PERMS)) p[x] = b && b.perms && typeof b.perms === 'object' ? !!b.perms[x] : API_PERM_DEF[x];
   if (me.role === 'admin' && !can(me, 'clients')) { p.renew = false; p.create = false; }
   return p;
 }
+/* v493: altas que esperan el pago (las del bot «Comprar» y las de la API) */
+const pendView = (c) => { const s = db.servers.find((x) => x.id === c.serverId), plan = c.buyPlan || {}; return { id: c.id, name: c.panelName, username: c.embyName, server: s ? s.name : '', from: c.apiPend ? `API · ${c.apiKeyName || 'bot'}` : 'Bot · Comprar', plan: plan.months ? `${plan.months} ${plan.months === 1 ? 'mes' : 'meses'} · ${plan.screens || 1} ${plan.screens > 1 ? 'pantallas' : 'pantalla'}` : '', at: c.buyAt || c.createdAt, until: new Date(Date.parse(c.buyAt || c.createdAt) + (Number(c.buyTtl) || 48) * 3600000).toISOString(), payLink: siteBase() ? cpLink(c) : '', paying: db.orders.some((o) => o.clientId === c.id && o.status === 'pending' && (o.claimed || o.usdc)) }; };
+route('GET', '/api/pending', ['super', 'admin'], () => ({ list: db.clients.filter((c) => c.buyPend).sort((a, b) => String(b.buyAt || '').localeCompare(String(a.buyAt || ''))).map(pendView) }));
+route('DELETE', '/api/pending/:id', ['super', 'admin'], ({ me, params }) => lock(async () => {
+  const c = db.clients.find((x) => x.id === Number(params.id) && x.buyPend); if (!c) throw new HttpError(404, 'Ya no está (puede que haya pagado o se haya borrado).');
+  if (db.orders.some((o) => o.clientId === c.id && (o.status === 'paid' || (o.status === 'pending' && (o.claimed || o.usdc))))) throw new HttpError(409, 'Tiene un pago en curso: espera a que se confirme.');
+  try { await deleteEmbyUser(c); } catch (e) { if (e.embyStatus !== 404) throw new HttpError(502, 'El servidor no responde ahora mismo. Inténtalo en un rato.'); }
+  db.clients = db.clients.filter((x) => x.id !== c.id); addLog('eliminada', c, '🗑️ Alta pendiente de pago anulada desde el panel', me); saveDb();
+  if (c.apiCb) apiCbSend(c, 'anulada'); return { ok: true };
+}));
+route('PUT', '/api/api-keys/:id/hook', '*', ({ me, params, body }) => lock(async () => {
+  const k = apiKeys().find((x) => x.id === params.id && (x.userId === me.id || me.role === 'super')); if (!k) throw new HttpError(404, 'No existe esa clave.');
+  if (body.pendMax !== undefined) { const n = Number(body.pendMax); if (!(n >= 1 && n <= 200)) throw new HttpError(400, 'El tope tiene que estar entre 1 y 200.'); k.pendMax = n; }
+  if (body.url === null || body.url === '') { delete k.hook; saveDb(); return { ok: true }; }
+  if (body.url !== undefined) { const url = apiCbOk(body.url); if (!url) throw new HttpError(400, 'Tiene que ser una dirección https pública.'); const secret = apiHookSet(k, url); return { ok: true, secret }; }
+  if (body.test) { if (!k.hook) throw new HttpError(400, 'Primero pon la dirección.'); const st = await apiHookPost(k, 'prueba', { message: 'Aviso de prueba del panel' }); saveDb(); return { ok: true, status: st }; }
+  saveDb(); return { ok: true };
+}));
 route('GET', '/api/api-keys', '*', ({ me }) => {
   const cfg = apiCfg();
   return { allowed: apiAllowed(me), list: apiKeys().filter((k) => k.userId === me.id).map(apiKeyView), permNames: API_PERMS, permDef: API_PERM_DEF, base: siteBase(),
@@ -17156,7 +17177,9 @@ function apiSrv(s) {
     active_clients_count: db.clients.filter((c) => c.serverId === s.id && c.status === 'active' && !c.demo && !c.buyPend).length, max_clients: srvMax(s) || null, free_slots: srvMax(s) ? Math.max(0, srvMax(s) - srvLoad(s)) : null }; // v492
 }
 /* v492: altas pendientes de pago desde la API (como el «Comprar» del bot: la cuenta se crea APAGADA y se enciende sola al pagar) */
+function apiHookSet(k, url) { const secret = crypto.randomBytes(16).toString('hex'); k.hook = { url, secret, at: new Date().toISOString() }; saveDb(); return secret; }
 function apiCbOk(url) {
+  if (process.env.HOOK_ALLOW_LOCAL && /^http:\/\/127\.0\.0\.1:\d+\//.test(String(url || ''))) return String(url); // solo para pruebas
   try { const x = new URL(String(url || '')); if (x.protocol !== 'https:') return false; const h = x.hostname.toLowerCase();
     if (h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal') || /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|0\.|\[?::1|\[?f[cd])/.test(h)) return false; return x.toString().slice(0, 300); } catch { return false; }
 }
@@ -17167,8 +17190,12 @@ function apiCbSend(c, event) {
   fetch(c.apiCb, { method: 'POST', headers: { 'content-type': 'application/json', 'x-panel-event': event, 'x-panel-signature': sig }, body, signal: AbortSignal.timeout(8000), redirect: 'manual' })
     .then((r) => { if (!r.ok) console.error('API (aviso al bot):', r.status); }, (e) => console.error('API (aviso al bot):', e.message));
 }
-async function apiPendCreate(u, k, body) {
+async function apiPendCreate(u, k, body, idem) {
   apiNeed(k, 'create');
+  idem = String(idem || '').trim().slice(0, 80); // v493: si el bot repite la petición con la misma Idempotency-Key, devolvemos la misma cuenta
+  if (idem) { if (!db.apiIdem || typeof db.apiIdem !== 'object') db.apiIdem = {}; const x = db.apiIdem[k.id + ':' + idem]; if (x && Date.now() - x.at < 86400000) { const c0 = db.clients.find((y) => y.id === x.cid); if (c0) return apiPendView(c0, true); } }
+  const lim = Math.max(1, Math.min(200, Number(k.pendMax) || 10)); k.pendLog = (k.pendLog || []).filter((t) => Date.now() - t < 3600000); // v493: tope de altas pendientes por hora y clave
+  if (k.pendLog.length >= lim) throw new HttpError(429, `Esta clave ya ha hecho ${lim} altas pendientes en la última hora. Espera un poco (es una protección contra abusos).`);
   if (!['super', 'admin'].includes(u.role)) throw new HttpError(403, 'Las altas pendientes de pago cobran con el Stripe/USDC del panel principal: solo con una clave del superadministrador o de un administrador.');
   if (!licFeat('pay') || !/^https:\/\//.test(siteBase())) throw new HttpError(400, 'El cobro online no está listo en el panel (Dinero › Cobro a clientes, y la dirección del panel con https).');
   if (db.clients.filter((c) => c.buyPend).length >= 60) throw new HttpError(429, 'Hay demasiadas altas esperando el pago. Prueba en un rato.');
@@ -17202,12 +17229,46 @@ async function apiPendCreate(u, k, body) {
     await createInEmby(c, password); // APAGADA: no puede entrar hasta que pague
     c.password = password; payKeyOf(c);
     db.clients.push(c);
+    c.apiKeyId = k.id; c.apiKeyName = k.name || 'bot'; k.pendLog.push(Date.now());
+    if (idem) { db.apiIdem[k.id + ':' + idem] = { cid: c.id, at: Date.now() }; for (const [x, v] of Object.entries(db.apiIdem)) if (Date.now() - v.at > 86400000) delete db.apiIdem[x]; }
     addLog('aviso', c, `🛒 Alta desde la API: cuenta preparada (apagada) esperando el pago (${s.name}, ${ttl} h para pagar)`, null);
     saveDb();
   });
-  const link = `${cpLink(c)}?s=${screens}${months ? '&m=' + months : ''}`;
-  return { client: { id: c.id, username: c.embyName, password, name: c.panelName, server: apiSrv(s), status: 'pendiente_pago', screens, months: months || null, payLink: link,
-    expires_at: new Date(Date.parse(c.buyAt) + ttl * 3600000).toISOString(), ...(c.apiCbKey ? { callbackSecret: c.apiCbKey } : {}) } };
+  return apiPendView(c, false);
+}
+function apiPendView(c, again) {
+  const s = db.servers.find((x) => x.id === c.serverId), plan = c.buyPlan || {};
+  return { ...(again ? { repeated: true } : {}), client: { id: c.id, username: c.embyName, password: c.password, name: c.panelName, server: apiSrv(s), status: c.buyPend ? 'pendiente_pago' : apiClient(c, { id: c.ownerId }).status,
+    screens: plan.screens || c.screens || 1, months: plan.months || null, payLink: `${cpLink(c)}?s=${plan.screens || c.screens || 1}${plan.months ? '&m=' + plan.months : ''}`,
+    expires_at: c.buyPend ? new Date(Date.parse(c.buyAt || c.createdAt) + (Number(c.buyTtl) || 48) * 3600000).toISOString() : null, ...(c.apiCbKey ? { callbackSecret: c.apiCbKey } : {}) } };
+}
+/* v493: avisos (webhooks) a los bots: pagos, cuentas a punto de caducar y servidores caídos */
+function apiHook(event, make, owner, serverId) {
+  for (const k of apiKeys()) {
+    if (!k.hook || !k.hook.url) continue;
+    const u = db.users.find((x) => x.id === k.userId); if (!u || u.disabled || !apiAllowed(u)) continue;
+    if (owner != null) { const sc = apiScope(u, k); if (sc && !sc.has(owner)) continue; }
+    if (serverId != null && !serversFor(u).some((x) => x.id === serverId)) continue;
+    let data; try { data = make(u); } catch { continue; } if (!data) continue;
+    apiHookPost(k, event, data);
+  }
+}
+function apiHookPost(k, event, data) {
+  const body = JSON.stringify({ event, at: new Date().toISOString(), ...data });
+  const sig = crypto.createHmac('sha256', String(k.hook.secret || '')).update(body).digest('hex');
+  return fetch(k.hook.url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-panel-event': event, 'x-panel-signature': sig }, body, signal: AbortSignal.timeout(8000), redirect: 'manual' })
+    .then((r) => { k.hook.last = { at: new Date().toISOString(), event, status: r.status }; return r.status; }, (e) => { k.hook.last = { at: new Date().toISOString(), event, error: e.message.slice(0, 80) }; return 0; });
+}
+function apiHookSoonTick() {
+  if (!apiKeys().some((k) => k.hook && k.hook.url)) return;
+  const t = today(); let n = 0;
+  for (const c of db.clients) {
+    if (c.status !== 'active' || c.demo || c.buyPend || c.hookSoon === c.expires) continue;
+    const d = diffDays(c.expires, t); if (d < 0 || d > 3) continue;
+    c.hookSoon = c.expires; n++;
+    apiHook('caduca_pronto', (u) => ({ days_left: d, client: apiClient(c, u) }), c.ownerId);
+  }
+  if (n) saveDb();
 }
 function apiClient(c, u) {
   const s = db.servers.find((x) => x.id === c.serverId), t = today();
@@ -17296,7 +17357,12 @@ async function apiV1(req, res, pathname) {
     return ok({ clients: found.map((c) => apiClient(c, u)) });
   }
   // v492: alta pendiente de pago, consultar una pendiente y anular una demo o una pendiente
-  if (M === 'POST' && (P === '/api/v1/clients/pending' || (P === '/api/v1/clients' && (body.pending === true || body.status === 'pendiente_pago')))) return ok(await apiPendCreate(u, k, body));
+  if (M === 'POST' && (P === '/api/v1/clients/pending' || (P === '/api/v1/clients' && (body.pending === true || body.status === 'pendiente_pago')))) return ok(await apiPendCreate(u, k, body, req.headers['idempotency-key']));
+  if (P === '/api/v1/webhook') { // v493: dónde avisamos a tu bot
+    if (M === 'GET') return ok({ webhook: k.hook ? { url: k.hook.url, last: k.hook.last || null } : null });
+    if (M === 'DELETE') { delete k.hook; await lock(async () => saveDb()); return ok({ webhook: null }); }
+    if (M === 'POST') { const url = apiCbOk(body.url); if (!url) throw new HttpError(400, 'url tiene que ser una dirección https pública.'); const r = await lock(async () => apiHookSet(k, url)); return ok({ webhook: { url, secret: r } }); }
+  }
   if ((m = /^\/api\/v1\/(?:clients|demos)\/(\d+)(\/pending)?$/.exec(P)) && (M === 'DELETE' || (M === 'GET' && !m[2] && P.startsWith('/api/v1/clients/')))) {
     const c = db.clients.find((x) => x.id === Number(m[1]));
     const inScope = c && (!sc || sc.has(c.ownerId)) && !jfHidden(u, db.servers.find((x) => x.id === c.serverId));
@@ -17322,6 +17388,13 @@ async function apiV1(req, res, pathname) {
       return ok({ devices: (r.rows || []).slice(0, 30).map((x) => ({ from: x.from, to: x.to, device: x.dev, app: x.app, playing: x.playing })), screens: c.screens || 1 });
     }
     if (M === 'GET' && what === 'history') return ok({ history: db.log.filter((l) => l.clientId === c.id && ['alta', 'demo', 'renovacion', 'edicion', 'transferida', 'aviso', 'caducada'].includes(l.type)).slice(0, 30).map((l) => ({ at: l.ts, type: l.type, text: l.text })) });
+    if (M === 'POST' && what === 'paylink') { // v493: enlace de pago para renovar con el plan ya marcado (sin gastar créditos: se renueva al pagar)
+      if (!siteBase() || !cpEligible(c)) throw new HttpError(400, 'Esta cuenta no se puede pagar online (es de un revendedor o el cobro online no está listo).');
+      const ctx = cpCtx(c), scr = body.screens == null ? c.screens || 1 : Number(body.screens), mm = body.months == null ? null : Number(body.months);
+      if (!cpScreens(c, ctx).includes(scr)) throw new HttpError(400, 'No hay precio para esas pantallas.');
+      const opts = cpOptions(c, ctx, scr), op = mm ? opts.find((x) => x.m === mm) : null; if (mm && !op) throw new HttpError(400, 'No hay precio para ese tiempo.');
+      return ok({ payLink: `${cpLink(c)}?s=${scr}${mm ? '&m=' + mm : ''}`, screens: scr, months: mm, price: op ? op.price : null, currency: (db.settings.currency || 'EUR').toUpperCase(), options: opts.map((x) => ({ months: x.m, price: x.price })) });
+    }
     if (M === 'POST' && what === 'renew') {
       apiNeed(k, 'renew');
       const plan = readPlan(body, c, u), cost = costFor(u, plan.months, plan.screens, kindOfClient(c)), t = today();
@@ -17426,6 +17499,9 @@ ${ep('POST', '/api/v1/clients/pending', '<b>Alta pendiente de pago</b> (o <code>
     "status": "pendiente_pago", "screens": 2, "months": 3, "payLink": "https://TU-PANEL/pagar/1234-xxxx?s=2&m=3", "expires_at": "2026-12-21T22:40:00.000Z" }
 }`)}
 ${ep('GET', '/api/v1/clients/{id}', 'También vale para un alta pendiente: <code>status</code> pasa de <code>pendiente_pago</code> a <code>activa</code> cuando paga.')}
+${ep('POST', '/api/v1/clients/{id}/paylink', '<b>Enlace para renovar pagando</b> (sin gastar créditos): <code>months</code> y <code>screens</code> (opcionales) salen ya marcados. Al pagar, se renueva sola. Devuelve <code>payLink</code>, <code>price</code> y todas las <code>options</code> con su precio.')}
+${ep('POST', '/api/v1/webhook', '<b>Avisos a tu bot</b>: <code>url</code> (https). Te devuelve un <code>secret</code> (solo esta vez) para comprobar la firma <code>X-Panel-Signature</code> (HMAC-SHA256 del cuerpo). Eventos: <code>pago</code>, <code>caduca_pronto</code> (3 días antes, una vez), <code>servidor_caido</code>, <code>servidor_ok</code> y <code>prueba</code>. <code>GET</code> para verlo y <code>DELETE</code> para quitarlo. También se pone en el panel.')}
+${ep('POST', '/api/v1/clients/pending · extra', 'Cabecera <code>Idempotency-Key</code> (opcional): si repites la petición con la misma, devuelve la misma cuenta (<code>repeated: true</code>) en vez de crear otra. Tope: 10 altas pendientes por hora con cada clave (cámbialo en el panel); al pasarlo, error 429.')}
 ${ep('DELETE', '/api/v1/clients/{id}/pending', 'Anula una <b>demo</b> o un <b>alta pendiente de pago</b> (también <code>DELETE /api/v1/demos/{id}</code>). Nunca toca cuentas activas o pagadas, ni las que tienen un pago en curso: da error 409.')}
 ${ep('POST', '/api/v1/clients', '<code>serverId</code>, <code>username</code>, <code>password</code>, <code>months</code>, <code>screens</code>, <code>quality</code>. Opcional: <code>name</code>, contacto, <code>"preview": true</code> para ver el precio.')}
 <h2>6. Errores</h2>
@@ -17749,6 +17825,7 @@ server.listen(PORT, HOST, () => {
   setInterval(() => { if (live()) usdcWatch().catch(() => {}); }, Number(process.env.USDC_MS) || 30000); // v311
   setInterval(() => { if (live()) weeklySend(false).catch((e) => console.error('Resumen semanal:', e.message)); }, Number(process.env.WEEKLY_MS) || 10 * 60000);
   setInterval(() => { if (live()) feedTick().catch((e) => console.error('Canal de contenidos:', e.message)); }, Number(process.env.FEED_MS) || 10 * 60000);
+  setInterval(() => { if (live()) try { apiHookSoonTick(); } catch (e) { console.error('API (avisos):', e.message); } }, Number(process.env.HOOK_SOON_MS) || 3600000); // v493
   setInterval(() => { if (live()) aiSumTick().catch((e) => console.error('IA (memoria):', e.message)); }, Number(process.env.AI_SUM_MS) || 15 * 60000); // v491
   setInterval(() => { if (live()) sdTick().then(() => lock(async () => saveDb())).catch((e) => console.error('Demo automática (avisos):', e.message)); }, Number(process.env.SD_MS) || 2 * 60000); // v301
   try { promoMigrate(); } catch (e) { console.error('v378:', e.message); }

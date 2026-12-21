@@ -2458,6 +2458,7 @@ body{--pc:var(--brand,#3fa9f5)} body.jf{--pc:#a46bff} body.px{--pc:#e5a00d}
 .fu-bottom{display:flex;justify-content:center;margin:16px 0 0}
 .ak-k{display:flex;gap:10px;justify-content:space-between;align-items:flex-start;padding:9px 0;border-top:1px dashed var(--line,#1f2937)}.ak-k>div{min-width:0;overflow-wrap:anywhere}
 .ak-fix{margin-top:6px}
+.ak-hk{margin:6px 0 0;overflow-wrap:anywhere}
 .ak-btns{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.ak-sug{background:rgba(250,204,21,.05);border-radius:12px;padding:10px;border-top:none;margin-bottom:6px}
 .fu-why{margin:-2px 0 10px;font-size:13px;padding:6px 10px;border-radius:10px;background:rgba(234,179,8,.1);color:#fde68a;display:inline-block}
 .rd{display:grid;gap:4px}.rd-t{display:flex;justify-content:space-between;align-items:baseline;font-size:14px}.rd-t b{font-size:16px}.rd-t em{font-style:normal;font-size:12px;color:var(--muted);margin-left:6px;font-weight:600}
@@ -6274,7 +6275,8 @@ const akAll = (sel, r = document) => [...r.querySelectorAll(sel)];
 const apiOkUi = () => { const r = me().role, c = (S.d.settings && S.d.settings.api) || {}; if (me().lite) return false; return r === 'super' || (r === 'admin' && canDo('clients') && c.admins !== false) || ((r === 'reseller' || r === 'sub') && c.vendors === true); };
 function apiLoad() {
   S.ak = { ...(S.ak || {}), busy: true };
-  api('GET', '/api/api-keys').then((r) => { S.ak = { ...r, at: Date.now() }; if (S.view === 'apibot') render(); }, (e) => { S.ak = { error: e.message, at: Date.now() }; if (S.view === 'apibot') render(); });
+  const pend = ['super', 'admin'].includes(me().role) ? api('GET', '/api/pending').catch(() => ({ list: [] })) : Promise.resolve(null); // v493
+  Promise.all([api('GET', '/api/api-keys'), pend]).then(([r, p]) => { S.ak = { ...r, pend: p ? p.list : null, at: Date.now() }; if (S.view === 'apibot') render(); }, (e) => { S.ak = { error: e.message, at: Date.now() }; if (S.view === 'apibot') render(); });
 }
 function vApiBot() {
   const sub = 'Para conectar un bot que atienda a tus clientes: mira su cuenta y cuándo caduca, le renueva, revisa si el servidor va bien o si cambió la dirección, le repara la cuenta y te avisa de los fallos.';
@@ -6285,7 +6287,7 @@ function vApiBot() {
   const pn = a.permNames || {}, base = a.base || location.origin, docs = '/api/v1/docs';
   const perms = (p, id) => Object.keys(pn).map((k) => `<label class="gr-sw ak-p"><input type="checkbox" data-ak-perm="${k}"${id ? ` data-id="${esc(id)}"` : ''}${p[k] ? ' checked' : ''}><span class="sw"></span><b>${esc(pn[k])}</b></label>`).join('');
   const row = (k, other) => `<div class="ak-row" data-id="${esc(k.id)}"><div class="ak-top"><div><b>🔑 ${esc(k.name)}</b>${other ? ` <span class="muted small">de ${esc(k.owner)}</span>` : ''}<br><code class="small">${esc(k.prefix)}…</code> <span class="muted small">· creada ${esc(whenShort(k.createdAt))} · último uso: ${k.lastUsed ? esc(whenShort(k.lastUsed)) : 'nunca'} · ${k.uses || 0} ${k.uses === 1 ? 'petición' : 'peticiones'}${k.all ? ' · 🌐 todos los clientes del panel' : ''}</span></div>
-      <button type="button" class="btn sm danger" data-act="ak-del" data-id="${esc(k.id)}">Borrar</button></div>${other ? '' : `<div class="ak-perms">${perms(k.perms, k.id)}</div>`}</div>`;
+      ${other ? '' : `<button type="button" class="btn sm ghost" data-act="ak-hook" data-id="${esc(k.id)}">📣 Avisos</button> `}<button type="button" class="btn sm danger" data-act="ak-del" data-id="${esc(k.id)}">Borrar</button></div>${!other && k.hook ? `<p class="muted small ak-hk">📣 Avisa a <code>${esc(k.hook.url)}</code>${k.hook.last ? ` · último: ${esc(k.hook.last.event)} ${k.hook.last.error ? '⚠️ ' + esc(k.hook.last.error) : k.hook.last.status >= 200 && k.hook.last.status < 300 ? '✅' : '⚠️ ' + esc(String(k.hook.last.status))}` : ''}</p>` : ''}${other ? '' : `<div class="ak-perms">${perms(k.perms, k.id)}</div>`}</div>`;
   const mine = (a.list || []).map((k) => row(k)).join('') || '<div class="empty">Aún no tienes ninguna clave.</div>';
   const cfg = a.cfg ? `<form class="gr-card c6 on" onsubmit="return false"><div class="gr-h"><span class="gr-i">👥</span><div><h3>Quién puede crear claves</h3><p>Tú siempre puedes. Cada uno solo ve y toca sus propios clientes y gasta sus propios créditos.</p></div></div>
       <div class="gr-b"><label class="gr-sw"><input type="checkbox" data-ak-cfg="admins"${a.cfg.admins ? ' checked' : ''}><span class="sw"></span><b>Administradores y socios (con permiso de clientes)</b></label>
@@ -6302,7 +6304,31 @@ function vApiBot() {
         <div class="ak-perms">${perms(a.permDef || {})}</div>${isSuper() ? '<label class="gr-sw"><input type="checkbox" name="all"><span class="sw"></span><b>🌐 Todos los clientes del panel (no solo los tuyos)</b></label>' : ''}
         <button type="button" class="btn primary" data-act="ak-new">Crear clave</button>` : '<p class="gr-warn">Tu usuario no puede crear claves. Pídeselo al superadministrador.</p>'}</div></form>
     <form class="gr-card c4 on" onsubmit="return false"><div class="gr-h"><span class="gr-i">🔑</span><div><h3>Tus claves</h3><p>Puedes cambiar lo que puede hacer cada una cuando quieras. Si borras una, el bot deja de funcionar al momento.</p></div></div>
-      <div class="gr-b">${mine}</div></form>${cfg}</div>`;
+      <div class="gr-b">${mine}</div></form>${apiPendCard(a)}${cfg}</div>`;
+}
+/* v493: altas que esperan el pago */
+function apiPendCard(a) {
+  if (!a.pend) return '';
+  const left = (u) => { const ms = Date.parse(u) - Date.now(); if (ms <= 0) return 'se borra ya'; const h = Math.floor(ms / 3600000), m = Math.floor((ms % 3600000) / 60000); return h ? `${h} h${m ? ' ' + m + ' min' : ''}` : `${Math.max(1, m)} min`; };
+  const rows = a.pend.map((x) => `<div class="ak-k"><div><b>🛒 ${esc(x.name)}</b> <span class="muted small">${x.username !== x.name ? esc(x.username) + ' · ' : ''}${esc(x.server)}</span><br><span class="small">${esc(x.from)}${x.plan ? ' · ' + esc(x.plan) : ''}</span><br><span class="muted small">${x.paying ? '💳 Pago en curso' : '⏳ Le quedan ' + left(x.until) + ' para pagar'}</span></div>
+    <div class="ak-btns">${x.payLink ? `<button type="button" class="btn sm ghost" data-act="ak-pcopy" data-url="${esc(x.payLink)}">📋 Enlace</button>` : ''}${x.paying ? '' : `<button type="button" class="btn sm danger" data-act="ak-pdel" data-id="${x.id}">Anular</button>`}</div></div>`).join('');
+  return `<form class="gr-card c3 on" onsubmit="return false"><div class="gr-h"><span class="gr-i">🛒</span><div><h3>Esperando el pago</h3><p>Cuentas preparadas (apagadas) que se encienden solas cuando pagan. Si no pagan a tiempo, se borran solas.</p></div></div>
+    <div class="gr-b">${rows || '<div class="empty">Ahora mismo no hay ninguna alta esperando el pago.</div>'}</div></form>`;
+}
+function apiHookDlg(id) {
+  const k = ((S.ak || {}).list || []).find((x) => x.id === id); if (!k) return;
+  openDlg({ title: '📣 Avisos a tu bot', submit: 'Guardar',
+    body: `<p class="muted small">El panel avisa a esta dirección cuando: <b>alguien paga</b>, una cuenta <b>caduca en 3 días</b>, o un <b>servidor se cae o vuelve</b>. Déjala vacía para no avisar.</p>
+      <label class="f">Dirección (https)<input name="url" type="url" placeholder="https://tu-bot.com/avisos" value="${esc((k.hook || {}).url || '')}"></label>
+      <label class="f">Altas pendientes de pago por hora (tope contra abusos)<input name="pendMax" type="number" min="1" max="200" value="${k.pendMax || 10}"></label>
+      ${k.hook ? '<p><button type="button" class="btn sm ghost" data-act="ak-htest" data-id="' + esc(id) + '">📨 Mandar un aviso de prueba</button></p>' : ''}`,
+    onSubmit: async (fd) => {
+      const url = String(fd.get('url') || '').trim(), same = url === ((k.hook || {}).url || '');
+      const r = await api('PUT', '/api/api-keys/' + id + '/hook', { pendMax: Number(fd.get('pendMax')) || 10, ...(same ? {} : { url }) });
+      apiLoad();
+      if (r.secret) setTimeout(() => showDlg('🔐 Clave para comprobar los avisos', `<p>Pásasela a quien programa el bot: sirve para comprobar que los avisos vienen de tu panel (cabecera <code>X-Panel-Signature</code>). <b>Solo se enseña ahora.</b></p><p><code class="ak-key">${esc(r.secret)}</code></p>`), 300);
+      return '✅ Guardado';
+    } });
 }
 function apiWire() {
   const m = $('#main'); if (!m) return;
@@ -9114,6 +9140,7 @@ document.addEventListener('submit', async (e) => {
 /* ---------- Novedades: lo que ha ido cambiando en el panel (lo más nuevo arriba) ---------- */
 let MAIN_PANEL = true; /* v404: false en los paneles alquilados */
 const NEWS = [
+  { v: 493, d: '2026-12-21', items: ['🛒 Bot › API para tu bot: nueva tarjeta «Esperando el pago» con las cuentas preparadas que aún no han pagado (del botón «Comprar» del bot y de la API): plan, cuánto les queda, su enlace y botón para anular', '🛡️ API: tope de altas pendientes por hora con cada clave (10 por defecto, se cambia en «📣 Avisos»), contra abusos', '🔁 API: con la cabecera Idempotency-Key, si el bot repite la petición no se crea otra cuenta', '🔄 API: POST /api/v1/clients/{id}/paylink da el enlace para renovar pagando con el plan ya marcado (sin gastar créditos)', '📣 API: avisos a tu bot (webhook) cuando alguien paga, una cuenta caduca en 3 días o un servidor se cae o vuelve. Se pone en cada clave con «📣 Avisos»'] },
   { v: 492, d: '2026-12-21', items: ['🤖 API para bots: altas pendientes de pago. POST /api/v1/clients/pending (o «pending»: true) crea la cuenta APAGADA con su enlace de pago (con el plan ya marcado); se enciende sola al pagar y, si no paga en el plazo (1 a 48 h), se borra sola. Opcional: aviso a tu bot (callbackUrl) cuando paga o caduca', '🗑️ API: DELETE /api/v1/clients/{id}/pending anula una demo o un alta pendiente (nunca toca cuentas activas, pagadas o con un pago en curso)', '🖥️ API: GET /api/v1/servers ahora dice cuántas cuentas activas tiene cada servidor y las plazas libres'] },
   { v: 491, d: '2026-12-21', items: [], own: ['🧠 La IA recuerda a cada cliente para siempre: al acabar cada conversación apunta en 1-2 frases lo importante (su aparato, el problema y cómo se arregló, lo que pidió) y la próxima vez ya lo sabe', '💡 Aprende de tus respuestas también en tu chat privado: lo que contestas a un cliente aparece en «Para enseñar» (Bot › IA del bot) y con un toque la IA lo aprende', '❓ Nueva lista «Lo que no supo contestar»: enséñale la respuesta y la próxima vez lo hace ella'] },
   { v: 490, d: '2026-12-21', items: [], own: ['🧠 La IA conversa mejor (en Bot › IA del bot):', '💭 Recuerda lo hablado 2 días (antes, 30 minutos) y no lo olvida al actualizar el panel; y conoce lo último que ha pasado con cada cliente el último mes (reparaciones, fallos, renovaciones…)', '✍️ Aprende de ti: cuando contestas a un cliente por Telegram, botón «🧠 Que la IA aprenda esto»; y una nueva tarjeta «Lo que la IA debe saber» para tus notas y sus respuestas aprendidas', '👎 En «Lo que ha hecho», botón «Esto no está bien» en cada respuesta: escribes cómo era y ya no vuelve a fallar en eso', '⏸️ En el bot también espera si el cliente escribe en varios mensajes seguidos y contesta una sola vez a todo'] },
@@ -12282,6 +12309,10 @@ document.addEventListener('click', (e) => {
   if (a === 'ai-delkey') { openDlg({ title: 'Quitar clave', body: '<p>La IA se apaga y el bot contesta como siempre. ¿Seguro?</p>', submit: 'Quitar', danger: true, onSubmit: async () => { const r = await api('PUT', '/api/ai', { delKey: true }); S.ai = { ...r, at: Date.now() }; render(); return 'Clave quitada'; } }); return; }
   if (a === 'ai-logclr') { api('DELETE', '/api/ai/log').then((r) => { S.ai = { ...r, at: Date.now() }; render(); }, (e) => toast(e.message, true)); return; }
   if (a === 'ak-copy') { copyText(S.akKey || '', null, true).then(() => toast('Clave copiada'), (x) => toast(x.message, true)); return; }
+  if (a === 'ak-hook') { apiHookDlg(el.dataset.id); return; } // v493
+  if (a === 'ak-htest') { el.disabled = true; api('PUT', '/api/api-keys/' + el.dataset.id + '/hook', { test: true }).then((r) => toast(r.status >= 200 && r.status < 300 ? '✅ Aviso de prueba recibido por tu bot' : `⚠️ Tu bot no lo ha recibido bien (${r.status || 'sin respuesta'})`, !(r.status >= 200 && r.status < 300)), (e) => toast(e.message, true)).finally(() => { el.disabled = false; apiLoad(); }); return; }
+  if (a === 'ak-pcopy') { navigator.clipboard.writeText(el.dataset.url).then(() => toast('📋 Enlace copiado'), () => toast(el.dataset.url)); return; }
+  if (a === 'ak-pdel') { dConfirm('Anular el alta', 'Se borra la cuenta preparada. No ha pagado, así que no pierde nada.', 'Anular', async () => { await api('DELETE', '/api/pending/' + el.dataset.id); toast('Anulada'); apiLoad(); }); return; }
   if (a === 'ak-del') { const id = el.dataset.id; openDlg({ title: 'Borrar clave', body: '<p>El bot que use esta clave dejará de funcionar al momento. ¿Seguro?</p>', submit: 'Borrar', danger: true, onSubmit: async () => { await api('DELETE', '/api/api-keys/' + id); S.ak = null; return 'Clave borrada'; } }); return; }
   if (a === 'mn-save') { const fm = el.closest('form'), fd = new FormData(fm), k = el.dataset.k;
     const body = k === 'tg' ? { tg: fd.get('tg') === 'on', tgMode: fd.get('tgMode'), tgHour: +fd.get('tgHour') } : { chan: fd.get('chan') || '', header: fd.get('header') || '', footer: fd.get('footer') || '', on: fd.get('on') === 'on' };
