@@ -6396,7 +6396,7 @@ async function refFree(chat, from) {
     if (!c) return;
     const nm = hEsc(botName()), first = hEsc(full.split(' ')[0]);
     const text = [`🎉 <b>¡Ya tienes tu ${rc.newDays >= 28 && rc.newDays <= 31 ? 'primer mes' : durText(rc.newDays)} gratis, ${first}!</b>`, '', `🎁 Regalo de <b>${hEsc(String(r.panelName).split(/\s+/)[0])}</b>${rc.promo && rc.promo.name ? ` · ${hEsc(rc.promo.name)}` : ''}`, `📅 Válido hasta el <b>${hEsc(rcFmtD(c.expires))}</b>`, '',
-      '🔐 <b>TUS DATOS DE ACCESO</b>', ...(s.publicUrl ? [`🌐 Servidor: <code>${hEsc(s.publicUrl)}</code>`] : []), `👤 Usuario: <code>${hEsc(c.embyName)}</code>`, `🔑 Contraseña: <code>${hEsc(c.password)}</code>`, '📌 Puerto: <b>déjalo vacío</b>', '<i>👆 Toca cada dato para copiarlo</i>', '',
+      '🔐 <b>TUS DATOS DE ACCESO</b>', '', ...accLines({ srv: s.publicUrl, port: true, user: c.embyName, pass: `<code>${hEsc(c.password)}</code>` }), '',
       `📺 <b>¿En qué dispositivo quieres disfrutar de ${nm}?</b>`, 'Elige el tuyo y te explico los pasos 👇'].join('\n');
     await tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text, message_effect_id: TG_PARTY, reply_markup: { inline_keyboard: [...sdDevRows(), [{ text: '🏠 Menú', callback_data: 'bm:menu' }]] } })
       .catch(() => tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text, reply_markup: { inline_keyboard: [...sdDevRows(), [{ text: '🏠 Menú', callback_data: 'bm:menu' }]] } }).catch(() => {}));
@@ -6503,19 +6503,30 @@ const hostTxt = (t) => { const n = tkNorm(t); return !!n && n.length < 400 && (H
 const hostRecent = (chat) => { const w = hostShown.get(String(chat)); return !!w && Date.now() - w < 30 * 60000; };
 const hostCatch = (chat, list, text) => !hostRecent(chat) && (list || []).some((y) => hostNewSrv(y) && bizOkAcc(y)) && hostTxt(text);
 const hostShown = new Map(); // chat → cuándo se lo explicamos (si vuelve a decir que no va, seguimos con la ayuda de siempre)
+/** v487: datos de acceso con aire: cada dato con su nombre arriba y el valor debajo, para leerlos bien (clientes mayores) */
+function accLines(o) {
+  const L = [], add = (ic, label, val) => { if (L.length) L.push(''); L.push(`${ic} <b>${label}</b>`, val); };
+  if (o.srv) add('🌐', 'Servidor', `<code>${hEsc(o.srv)}</code>`);
+  if (o.port) add('🔌', 'Puerto', o.port === true ? 'Déjalo <b>vacío</b> (no pongas nada)' : o.port);
+  if (o.user) add('👤', o.userLabel || 'Usuario', `<code>${hEsc(o.user)}</code>`);
+  if (o.pass) add('🔒', 'Contraseña', o.pass);
+  if (o.m3u) add('📺', 'Lista M3U (si tu app la usa)', o.m3u);
+  if (o.tip !== false) L.push('', '👆 <i>Toca un dato y se copia solo</i>');
+  return L;
+}
 function hostNewText(c, s, name, spoiler) {
   const tv = kindOf(s) === 'iptv', host = String(s.publicUrl).replace(/\/+$/, ''), lk = tv ? xuiLinks(c) : null;
   const pass = c.password ? (spoiler ? `<tg-spoiler>${hEsc(c.password)}</tg-spoiler>  <i>(toca para verla)</i>` : `<code>${hEsc(c.password)}</code>`) : '<i>la de siempre</i>';
   return [`🔁 <b>¡Tranquilo${name ? ', ' + name : ''}! Esto se arregla en un minuto</b>`, '',
     'Hace unos meses el servidor estrenó una <b>dirección nueva</b>, pero en tu app seguía puesta la <b>antigua</b> y, como aún funcionaba, no notabas nada. Ahora, <b>por seguridad</b>, hemos <b>apagado la dirección antigua</b>: por eso ya no te entra.', '',
     '<blockquote>✅ <b>No pierdes nada:</b> tus favoritos, lo que estabas viendo y todo lo demás sigue igual. Solo cambia la dirección.</blockquote>', '',
-    '<b>Qué tienes que hacer:</b>',
-    tv ? '1️⃣ En tu app, edita tu lista (o bórrala y añádela otra vez)' : '1️⃣ En la app, cierra sesión (o quita el servidor antiguo)',
-    tv ? '2️⃣ Ponla con estos datos (Xtream Codes):' : '2️⃣ Añade el servidor con estos datos:',
-    `🌐 Servidor: <code>${hEsc(host)}</code>`, ...(tv ? [] : ['🔌 Puerto: <b>déjalo vacío</b> (si tenías un número puesto, bórralo)']),
-    `👤 Usuario: <code>${hEsc(c.embyName)}</code>`, `🔒 Contraseña: ${pass}`,
-    ...(lk && c.password ? [`📺 Si tu app usa lista M3U: <tg-spoiler>${hEsc(lk.m3u)}</tg-spoiler>`] : []),
-    '3️⃣ Entra y ¡a disfrutar! 🍿', '', '<i>👆 Toca cada dato para copiarlo</i>'].join('\n');
+    '━━━━━━━━━━━━━━━',
+    '📋 <b>QUÉ TIENES QUE HACER</b>',
+    '━━━━━━━━━━━━━━━', '',
+    tv ? '1️⃣ <b>Edita tu lista</b> en la app\n      <i>(o bórrala y añádela otra vez)</i>' : '1️⃣ <b>Cierra sesión</b> en la app\n      <i>(o quita el servidor antiguo)</i>', '',
+    tv ? '2️⃣ <b>Ponla con estos datos</b> (Xtream Codes) 👇' : '2️⃣ <b>Añade el servidor</b> con estos datos 👇', '',
+    ...accLines({ srv: host, port: tv ? null : 'Déjalo <b>vacío</b>\n<i>(si tenías un número puesto, bórralo)</i>', user: c.embyName, pass, m3u: lk && c.password ? `<tg-spoiler>${hEsc(lk.m3u)}</tg-spoiler>` : null, tip: false }), '',
+    '3️⃣ <b>Entra</b> y ¡a disfrutar! 🍿', '', '👆 <i>Toca un dato y se copia solo</i>'].join('\n');
 }
 /** devuelve true si se lo ha explicado (y entonces no hace falta nada más) */
 async function hostNewSay(chat, list, force) {
@@ -6572,7 +6583,9 @@ async function botReply(chat, kind, list) {
   }
   if (kind === 'datos') {
     const parts = accs.map((c) => { const s = db.servers.find((x) => x.id === c.serverId) || {};
-      return `🔑 <b>Tus datos${accs.length > 1 ? ' · ' + hEsc(c.panelName) : ''}</b>\n\n👤 Usuario: <code>${hEsc(c.embyName)}</code>\n🔒 Contraseña: ${c.password ? `<tg-spoiler>${hEsc(c.password)}</tg-spoiler>  <i>(toca para verla)</i>` : cliPx(c) ? '<i>la de tu cuenta de Plex</i>' : '<i>pídenosla y te la damos</i>'}${cliTv(c) && xuiLinks(c) && c.password ? `\n📺 Lista M3U: <tg-spoiler>${hEsc(xuiLinks(c).m3u)}</tg-spoiler>` : ''}${s.publicUrl ? `\n🌐 Servidor: <code>${hEsc(s.publicUrl)}</code>${kindOf(s) === 'plex' ? '' : '\n🔌 Puerto: <b>déjalo vacío</b> (no pongas nada)\n\n💡 ¿No ves tu nombre en la lista? Toca <b>«Iniciar sesión manualmente»</b> (o «Manual login») y escribe tu usuario y contraseña <b>tal cual</b> (mayúsculas y minúsculas cuentan)'}` : ''}`; });
+      const px = kindOf(s) === 'plex'; // v487: con aire, un dato por bloque
+      return [`🔑 <b>Tus datos${accs.length > 1 ? ' · ' + hEsc(c.panelName) : ''}</b>`, '', ...accLines({ srv: s.publicUrl, port: s.publicUrl && !px, user: c.embyName, userLabel: px ? 'Cuenta de Plex' : 'Usuario', pass: c.password ? `<tg-spoiler>${hEsc(c.password)}</tg-spoiler>\n<i>(toca para verla)</i>` : cliPx(c) ? '<i>la de tu cuenta de Plex</i>' : '<i>pídenosla y te la damos</i>', m3u: cliTv(c) && xuiLinks(c) && c.password ? `<tg-spoiler>${hEsc(xuiLinks(c).m3u)}</tg-spoiler>` : null }),
+        ...(s.publicUrl && !px ? ['', '💡 <b>¿No ves tu nombre en la lista?</b>', 'Toca <b>«Iniciar sesión manualmente»</b> (o «Manual login») y escribe tu usuario y contraseña <b>tal cual</b> (las mayúsculas cuentan).'] : [])].join('\n'); });
     return send(parts.join('\n\n') + '\n\n🤫 No compartas tus datos con nadie.', null, true);
   }
   if (kind === 'aparatos') { // v284: aparatos modernos: lo que ve ahora, los usados últimamente y cerrar sesión en uno
@@ -11358,7 +11371,7 @@ function sdDevText(k, c, guest) {
   /* v366: formato nuevo: título, pasos con nombre corto en negrita, datos en monoespaciado (sin cita: así se ven más grandes) */
   const s0 = db.servers.find((x) => x.id === c.serverId) || {}, app = kindOf(s0) === 'jellyfin' ? 'Jellyfin' : 'Emby', s = guest ? { ...s0, publicUrl: '' } : s0; // v338: a quien no es cliente no le enseñamos el servidor
   const D = (srv = true) => guest ? ['🌐 Servidor · 👤 Usuario · 🔑 Contraseña', '📌 Puerto: <b>déjalo vacío</b>', '<i>Te los damos al darte de alta o al pedir la prueba gratis 🎁</i>']
-    : [...(srv && s.publicUrl ? [`🌐 Servidor: <code>${hEsc(s.publicUrl)}</code>`] : []), `👤 Usuario: <code>${hEsc(c.embyName)}</code>`, `🔑 Contraseña: <code>${hEsc(c.password || '')}</code>`, ...(srv && s.publicUrl ? ['📌 Puerto: <b>déjalo vacío</b>'] : []), '<i>👆 Toca cada dato para copiarlo</i>'];
+    : ['', ...accLines({ srv: srv && s.publicUrl, port: !!(srv && s.publicUrl), user: c.embyName, pass: `<code>${hEsc(c.password || '')}</code>` })]; // v487: con aire
   const st = (n, t, d) => `${n}️⃣ <b>${t}</b>` + (d ? `\n${d}` : '');
   const head = (t) => [t, '', '¡Vamos a preparar tu dispositivo! 🚀', ''];
   const end = ['', '💡 <b>¿No aparece tu usuario?</b> Toca «Iniciar sesión manualmente» (o «Manual login») y escribe tus datos tal cual: las mayúsculas cuentan.', '', '🆘 Si tienes algún problema, toca <b>«🛠️ Ayuda y soporte técnico»</b> en el menú.']; // v350: con los usuarios ocultos, hay que entrar a mano
@@ -12307,7 +12320,7 @@ function receiptTg(c, o) {
     + (o.expiresBefore && !o.wasDemo ? `\n▫️ <i>Antes vencía el ${hEsc(rcFmtD(o.expiresBefore))}</i>` : '')
     + (auto ? '\n🔁 Renovación automática: <b>activa</b>' : '')
     + (() => { const l = diffDays(o.expiresAfter || c.expires, today()), d = (db.settings.notices.chat || {}).days || 5; return l >= 0 ? `\n📅 Tienes <b>${l} ${l === 1 ? 'día' : 'días'}</b> por delante\n🔔 Te aviso ${d} ${d === 1 ? 'día' : 'días'} antes de que caduque` : ''; })() + '\n\n'
-    + (!(o.wasDemo || o.newBuy) ? '🔑 Tus datos de acceso <b>no cambian</b> (los tienes en «🔑 Mis datos»)\n\n' : '') + (!(o.wasDemo || o.newBuy) ? '' : `🔑 <b>Tus datos de acceso</b>${s.publicUrl ? `\n🌐 Servidor: <code>${hEsc(s.publicUrl)}</code>${s.kind === 'plex' ? '' : '\n🔌 Puerto: <b>déjalo vacío</b> (no pongas nada)'}` : ''}\n👤 ${s.kind === 'plex' ? 'Cuenta de Plex' : 'Usuario'}: <code>${hEsc(c.embyName)}</code>\n🔒 Contraseña: ${c.password ? `<tg-spoiler>${hEsc(c.password)}</tg-spoiler>  <i>(toca para verla)</i>` : s.kind === 'plex' ? '<i>la de tu cuenta de Plex</i>' : '<i>la de siempre</i>'}${s.kind === 'iptv' && xuiLinks(c) && c.password ? `\n📺 Lista M3U: <tg-spoiler>${hEsc(xuiLinks(c).m3u)}</tg-spoiler>` : ''}\n\n`)
+    + (!(o.wasDemo || o.newBuy) ? '🔑 Tus datos de acceso <b>no cambian</b> (los tienes en «🔑 Mis datos»)\n\n' : '') + (!(o.wasDemo || o.newBuy) ? '' : ['🔑 <b>Tus datos de acceso</b>', '', ...accLines({ srv: s.publicUrl, port: !!s.publicUrl && s.kind !== 'plex', user: c.embyName, userLabel: s.kind === 'plex' ? 'Cuenta de Plex' : 'Usuario', pass: c.password ? `<tg-spoiler>${hEsc(c.password)}</tg-spoiler>\n<i>(toca para verla)</i>` : s.kind === 'plex' ? '<i>la de tu cuenta de Plex</i>' : '<i>la de siempre</i>', m3u: s.kind === 'iptv' && xuiLinks(c) && c.password ? `<tg-spoiler>${hEsc(xuiLinks(c).m3u)}</tg-spoiler>` : null })].join('\n') + '\n\n') // v487: con aire
     + `🍿 ${o.newBuy ? 'Tu cuenta ya está lista: ahora te digo cómo empezar a ver 👇' : `${o.wasDemo ? 'Tu cuenta ya está activada' : 'No tienes que hacer nada'}: sigue viendo como siempre.`}\n💙 ¡Gracias por confiar en ${hEsc(brand)}!` + (chanUrl() && !o.chanDone ? '\n\n📢 <b>Únete a nuestro canal de novedades:</b> avisamos de las pelis y series que llegan, estrenos y promociones 🍿' : '');
   const url = rcUrl(c, o), kb = [];
   if (url) kb.push([{ text: '📄 Ver recibo completo', url }]);
