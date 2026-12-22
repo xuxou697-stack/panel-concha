@@ -8316,7 +8316,7 @@ function vApariencia() {
 /* v495: grupo del equipo con apartados */
 function sgCard() {
   const g = S.d.settings.staffGroup, on = g && g.on !== false && g.chat, bot = (S.d.settings.notices.telegram || {}).bot;
-  const T = [['🎬', 'Fallos de contenido'], ['🙋', 'Peticiones'], ['💬', 'Mensajes de clientes'], ['💶', 'Pagos y renovaciones'], ['🎁', 'Demos'], ['📊', 'Resúmenes'], ['🖥️', 'Servidores'], ['🔐', 'Seguridad y sistema']];
+  const T = [['🎬', 'Fallos de contenido'], ['🙋', 'Peticiones'], ['💬', 'Mensajes de clientes'], ['💶', 'Pagos y renovaciones'], ['🎁', 'Demos'], ['📊', 'Resúmenes'], ['🖥️', 'Servidores'], ['🔐', 'Seguridad y sistema'], ['💾', 'Copias de seguridad']];
   const chips = T.map(([e, t]) => `<span class="sg-chip">${e} ${t}</span>`).join('');
   if (on) return `<section><h2>📂 Grupo del equipo</h2><div class="panel pad sg-box"><p>✅ <b>Conectado a «${esc(g.title)}»</b>. Todo lo que el panel os manda a ti y a tu socio llega ahí, ordenado:</p><div class="sg-chips">${chips}</div>
     <label class="gr-sw"><input type="checkbox" data-act="sg-urg"${g.privUrgent !== false ? ' checked' : ''}><span class="sw"></span><b>Lo urgente, también por privado</b></label><p class="muted small">Un servidor caído o un problema con un pago os llega también a cada uno por privado, para no perderlo. Si lo apagas, todo va solo al grupo.</p>
@@ -9156,6 +9156,7 @@ document.addEventListener('submit', async (e) => {
 /* ---------- Novedades: lo que ha ido cambiando en el panel (lo más nuevo arriba) ---------- */
 let MAIN_PANEL = true; /* v404: false en los paneles alquilados */
 const NEWS = [
+  { v: 498, d: '2026-12-22', items: [], own: ['💾 Grupo del equipo: nuevo apartado «Copias de seguridad». La copia diaria llega ahí una sola vez, en vez de a cada uno por privado (el apartado se crea solo)', '🟢 El aviso de «el servidor vuelve a funcionar» ya solo va al grupo; por privado solo os llega cuando se cae'] },
   { v: 497, d: '2026-12-21', items: [], own: ['👀 Grupo del equipo: botones «Lo llevo yo» y «✅ Hecho» en fallos, peticiones y mensajes de clientes, para no contestar los dos a lo mismo (si contestas a un cliente desde el grupo, se marca solo que lo llevas tú)', '🔢 Los apartados muestran cuántos quedan por hacer, por ejemplo «🙋 Peticiones (3)»', '🌙 De 22:00 a 10:00 los avisos del grupo llegan sin sonar, salvo lo urgente', '📌 El resumen de la mañana se queda fijado arriba en «📊 Resúmenes»'] },
   { v: 496, d: '2026-12-21', items: [], own: ['📂 Grupo del equipo: si escribes /avisos en un grupo sin Temas, el bot ahora te dice qué falta en vez de quedarse callado'] },
   { v: 495, d: '2026-12-21', items: [], own: ['📂 Grupo del equipo con apartados: crea un grupo de Telegram con Temas para ti y tu socio, añade el bot de administrador y escribe /avisos. El panel crea solo los apartados (fallos de contenido, peticiones, mensajes de clientes, pagos, demos, resúmenes, servidores y sistema) y manda cada aviso a su sitio, una sola vez para los dos', '💬 Desde el grupo contestáis a los clientes (Responder a su mensaje) y los botones funcionan igual', '🔔 Lo urgente (servidor caído, problemas con un pago) os sigue llegando también por privado (se cambia en Ajustes › Notificaciones)'] },

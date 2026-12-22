@@ -3506,8 +3506,8 @@ global.fetch = async (url, opt) => {
 const tkBizAls = new (require('async_hooks').AsyncLocalStorage)(); // v404: cuando el bot listo contesta en TU Telegram (Business)
 /* v495: GRUPO DEL EQUIPO CON APARTADOS: todo lo que el panel te manda a ti (y a tu socio) va ordenado en un grupo con temas */
 const SG_TOPICS = [['fallos', '🎬 Fallos de contenido', 16749490], ['peticiones', '🙋 Peticiones', 7322096], ['clientes', '💬 Mensajes de clientes', 9367192], ['pagos', '💶 Pagos y renovaciones', 16766590],
-  ['demos', '🎁 Demos', 13338331], ['resumen', '📊 Resúmenes', 7322096], ['servidores', '🖥️ Servidores', 16478047], ['sistema', '🔐 Seguridad y sistema', 13338331]];
-const SG_HELP = { fallos: 'Aquí llegan los fallos de contenido que avisan los clientes, con el botón para avisarle cuando esté arreglado.', peticiones: 'Aquí llegan las pelis y series que piden los clientes.', clientes: 'Aquí llegan los mensajes de clientes que te pasa el bot. Para contestar, responde al mensaje (mantén pulsado › Responder) y le llega a él.', pagos: 'Aquí llegan los pagos, las renovaciones y las altas que esperan el pago.', demos: 'Aquí llegan las demos nuevas, quién no se quedó y por qué.', resumen: 'Aquí llegan el resumen de la mañana, el de la noche y la lista de los que caducan.', servidores: 'Aquí llegan las caídas, cuando vuelven y los cambios de los servidores.', sistema: 'Aquí llegan las copias de seguridad, los avisos de seguridad y lo demás.' };
+  ['demos', '🎁 Demos', 13338331], ['resumen', '📊 Resúmenes', 7322096], ['servidores', '🖥️ Servidores', 16478047], ['sistema', '🔐 Seguridad y sistema', 13338331], ['copias', '💾 Copias de seguridad', 9367192]];
+const SG_HELP = { fallos: 'Aquí llegan los fallos de contenido que avisan los clientes, con el botón para avisarle cuando esté arreglado.', peticiones: 'Aquí llegan las pelis y series que piden los clientes.', clientes: 'Aquí llegan los mensajes de clientes que te pasa el bot. Para contestar, responde al mensaje (mantén pulsado › Responder) y le llega a él.', pagos: 'Aquí llegan los pagos, las renovaciones y las altas que esperan el pago.', demos: 'Aquí llegan las demos nuevas, quién no se quedó y por qué.', resumen: 'Aquí llegan el resumen de la mañana, el de la noche y la lista de los que caducan.', servidores: 'Aquí llegan las caídas, cuando vuelven y los cambios de los servidores.', sistema: 'Aquí llegan los avisos de seguridad y lo demás.', copias: 'Aquí llega cada día la copia de seguridad del panel, cifrada con tu contraseña de copias. Para recuperarla: Ajustes › Copias de seguridad › Restaurar.' };
 const sgAls = new (require('async_hooks').AsyncLocalStorage)(); // al pulsar un botón dentro del grupo
 const sgKindAls = new (require('async_hooks').AsyncLocalStorage)(); // el tipo de aviso, cuando ya lo sabemos
 const sgRecent = new Map(), sgSent = new Map();
@@ -3528,7 +3528,7 @@ function sgKind(t) {
   return 'sistema';
 }
 const SG_KIND_OF = { servers: 'servidores', payments: 'pagos', credits: 'pagos', daily: 'resumen', quality: 'servidores' };
-const sgUrgent = (k, t) => { const s = String(t || ''); return (k === 'servidores' && /no responde|ca[ií]do|🔴/i.test(s)) || ((k === 'pagos' || k === 'sistema') && /⚠️|🚨|error|no se pudo|sabotaje|bloquead/i.test(s)); };
+const sgUrgent = (k, t) => { const s = String(t || ''); if (/🟢|vuelve a funcionar|ya funciona/i.test(s)) return false; return (k === 'servidores' && /no responde|ca[ií]do|🔴/i.test(s)) || ((k === 'pagos' || k === 'sistema') && /⚠️|🚨|error|no se pudo|sabotaje|bloquead/i.test(s)); };
 /** ¿Este mensaje para ti va al grupo? Devuelve { chat, thread, urgent } o null */
 function sgRoute(chat, text, kindHint) {
   const g = sgOn(); if (!g || chat == null) return null;
@@ -3549,6 +3549,15 @@ function sgCount(g, k) { // «🙋 Peticiones (3)»
   sgRenT[k] = setTimeout(() => { const gg = sgOn(); if (!gg) return; const n = Object.values(sgOpen(gg)).filter((o) => o.k === k && !o.done).length, base = (SG_TOPICS.find((x) => x[0] === k) || [])[1]; if (!base) return;
     const name = n ? `${base} (${n})` : base; if ((gg.names || {})[k] === name) return; gg.names = { ...(gg.names || {}), [k]: name }; saveDb();
     tg('editForumTopic', { chat_id: gg.chat, message_thread_id: gg.topics[k], name, _priv: true }).catch((e) => console.error('Grupo (nombre del apartado):', e.message)); }, 3000);
+}
+/** v498: crea un apartado nuevo si aún no existe (sin tener que volver a escribir /avisos) */
+async function sgEnsure(k) {
+  const g = sgOn(); if (!g) return null; if (g.topics[k]) return g.topics[k];
+  const t = SG_TOPICS.find((x) => x[0] === k); if (!t) return null;
+  const r = await tg('createForumTopic', { chat_id: g.chat, name: t[1], icon_color: t[2], _priv: true });
+  g.topics = { ...g.topics, [k]: r.message_thread_id }; saveDb();
+  if (SG_HELP[k]) tg('sendMessage', { chat_id: g.chat, message_thread_id: r.message_thread_id, text: '✅ ' + SG_HELP[k], disable_notification: true, _priv: true }).catch(() => {});
+  return r.message_thread_id;
 }
 /** antes de mandar al grupo: botones y sonido */
 function sgDecor(r, kb) {
@@ -13158,14 +13167,17 @@ async function sendBackupTelegram() {
   if (!to.length) throw new Error('Enlaza tu Telegram en Ajustes › Seguridad para recibir la copia.');
   const buf = encryptBackup(JSON.stringify(db), Buffer.from(c.key, 'hex'), c.salt);
   if (buf.length > 45e6) throw new Error('La copia pesa demasiado para Telegram (más de 45 MB).');
-  for (const chat of [...new Set(to.flatMap(userChats))]) {
+  let dest = [...new Set(to.flatMap(userChats))], thr = 0;
+  if (sgOn()) { try { thr = await sgEnsure('copias'); if (thr) dest = [sgOn().chat]; } catch (e) { console.error('Grupo (apartado de copias):', e.message); } } // v498: la copia, una sola vez, al apartado «💾 Copias de seguridad»
+  for (const chat of dest) {
     const form = new FormData();
+    if (thr) { form.append('message_thread_id', String(thr)); if (sgQuiet()) form.append('disable_notification', 'true'); }
     form.append('chat_id', String(chat));
     form.append('caption', `💾 Copia de seguridad de ${db.settings.brand.name || 'Concha'} · ${whenTxt()}\nCifrada con tu contraseña de copias. Para recuperarla: Ajustes › Copias de seguridad › Restaurar.`);
     form.append('document', new Blob([buf], { type: 'application/octet-stream' }), bkName());
     const res = await fetch(`${TG_API}/bot${cfg.token}/sendDocument`, { method: 'POST', body: form, signal: AbortSignal.timeout(120000) });
     const j = await res.json().catch(() => ({}));
-    if (!j.ok) throw new Error(`Telegram no aceptó la copia: ${j.description || res.status}`);
+    if (!j.ok) { if (thr) { thr = 0; dest.push(...new Set(to.flatMap(userChats))); continue; } throw new Error(`Telegram no aceptó la copia: ${j.description || res.status}`); } // si el grupo falla, a vuestros privados
   }
   return to.length;
 }
