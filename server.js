@@ -3528,7 +3528,7 @@ function sgKind(t) {
   return 'sistema';
 }
 const SG_KIND_OF = { servers: 'servidores', payments: 'pagos', credits: 'pagos', daily: 'resumen', quality: 'servidores' };
-const sgUrgent = (k, t) => { const s = String(t || ''); if (/🟢|vuelve a funcionar|ya funciona/i.test(s)) return false; return (k === 'servidores' && /no responde|ca[ií]do|🔴/i.test(s)) || ((k === 'pagos' || k === 'sistema') && /⚠️|🚨|error|no se pudo|sabotaje|bloquead/i.test(s)); };
+const sgUrgent = (k, t) => { const s = String(t || ''); if (/🟢|vuelve a funcionar|ya funciona|^🩺|^📶/iu.test(s)) return false; return (k === 'servidores' && /no responde|ca[ií]do|🔴/i.test(s)) || ((k === 'pagos' || k === 'sistema') && /⚠️|🚨|error|no se pudo|sabotaje|bloquead/i.test(s)); };
 /** ¿Este mensaje para ti va al grupo? Devuelve { chat, thread, urgent } o null */
 function sgRoute(chat, text, kindHint) {
   const g = sgOn(); if (!g || chat == null) return null;
@@ -5137,7 +5137,14 @@ async function searchFor(c, q, opt = {}) {
   const r = await emby(s, 'GET', `/Users/${encodeURIComponent(c.embyId)}/Items?SearchTerm=${encodeURIComponent(q)}&IncludeItemTypes=Movie,Series&Recursive=true&Limit=${opt.limit || 10}&Fields=ProductionYear,ProviderIds`);
   return ((r && r.Items) || []).map((x) => ({ id: String(x.Id), name: x.Name, year: x.ProductionYear || null, type: x.Type === 'Series' ? 'Serie' : 'Película', s, imdb: String(((x.ProviderIds || {}).Imdb || (x.ProviderIds || {}).IMDB || '')).toLowerCase() }));
 }
-async function botSearch(chat, list, text) {
+/* v500: ¿lo encontrado es lo que busca? (mismo título, o el original; y el año, si lo dijo) */
+const srchNorm = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').replace(/^(el|la|los|las|the) /, '').trim();
+function srchSame(x, titles, yr) {
+  const n = srchNorm(x.name); if (yr && x.year && Math.abs(Number(x.year) - yr) > 1) return false;
+  return titles.filter(Boolean).some((t) => { const q = srchNorm(t); if (!q) return false; if (n === q || n.startsWith(q + ' ') || q.startsWith(n + ' ')) return true;
+    const w = q.split(' ').filter((z) => z.length > 2), hit = w.filter((z) => (' ' + n + ' ').includes(' ' + z + ' ')).length; return w.length >= 2 && hit / w.length >= 0.75 && (!yr || !!x.year); });
+}
+async function botSearch(chat, list, text, pre) {
   const q = String(text).replace(/\s+/g, ' ').trim().slice(0, 60), again = '🔎 Escribe otro título para seguir buscando.';
   const menu = { inline_keyboard: [[{ text: '🏠 Menú', callback_data: 'bm:menu' }]] };
   if (q.length < 2) return tg('sendMessage', { chat_id: chat, text: '🔎 Escríbeme el título de la película o serie (por ejemplo: Dune).', reply_markup: menu });
@@ -5149,9 +5156,9 @@ async function botSearch(chat, list, text) {
     const c = bestAcc(list), pay = c && !c.demo && cpEligible(c) && siteBase() ? [[{ text: '💳 Renovar ahora', url: cpLink(c) }]] : [];
     return tg('sendMessage', { chat_id: chat, text: '🔒 Tu cuenta no está activa ahora mismo.\n\nRenuévala y podrás buscar y ver todo el contenido.', reply_markup: { inline_keyboard: [...pay, ...menu.inline_keyboard] } });
   }
-  let found = [], failed = 0;
+  let found = pre && pre.length ? pre.slice() : [], failed = 0;
   const seen = new Set();
-  for (const c of live.filter((x, i, a) => a.findIndex((y) => y.serverId === x.serverId) === i).slice(0, 2)) {
+  if (!found.length) for (const c of live.filter((x, i, a) => a.findIndex((y) => y.serverId === x.serverId) === i).slice(0, 2)) {
     try { for (const x of await searchFor(c, q)) { const k = String(x.name).toLowerCase() + '|' + (x.year || ''); if (!seen.has(k)) { seen.add(k); found.push(x); } } } catch (e) { failed++; console.error('Bot (buscar):', e.message); }
   }
   { const cc = live[0]; if (found.length) botStat('hit', cc); else if (!failed) { botStat('miss', cc); botMiss(q, cc); } } // v291
@@ -5161,10 +5168,260 @@ async function botSearch(chat, list, text) {
   found.sort((a, b) => (norm(b.name) === nq) - (norm(a.name) === nq) || (norm(b.name).startsWith(nq)) - (norm(a.name).startsWith(nq)) || (b.year || 0) - (a.year || 0));
   found = found.slice(0, 6);
   const top = found[0], line = (x) => `${x.type === 'Serie' ? '📺' : '🎬'} ${hEsc(x.name)}${x.year ? ` (${x.year})` : ''} · ${x.type}`;
-  const cap = `✅ <b>¡Sí, lo tenemos!</b>\n\n<b>${line(top)}</b>${found.length > 1 ? `\n\nTambién he encontrado:\n${found.slice(1).map((x) => '• ' + line(x)).join('\n')}` : ''}\n\n📲 Ábrelo en tu app y búscalo por el nombre.\n\n${again}`;
+  const exact = pre && pre.length ? true : found.some((x) => srchSame(x, [q], 0)); // v500: si no es esa, no decimos «lo tenemos»
+  const cap = `${exact ? '✅ <b>¡Sí, lo tenemos!</b>' : `🔎 <b>«${hEsc(q)}» tal cual no me sale.</b> Lo más parecido que tenemos:`}\n\n<b>${line(top)}</b>${found.length > 1 ? `\n\nTambién he encontrado:\n${found.slice(1).map((x) => '• ' + line(x)).join('\n')}` : ''}\n\n${exact ? '📲 Ábrelo en tu app y búscalo por el nombre.' : '🙋 ¿No es la que buscas? Toca «Pedirla» y la apuntamos para el equipo.'}\n\n${again}`;
+  const kb2 = exact ? menu : { inline_keyboard: [[{ text: '🙋 Pedirla', callback_data: 'bm:pedir' }], ...menu.inline_keyboard] };
   let pic = null; try { pic = await posterBytes(top.s, top.id); } catch { /* sin carátula */ }
-  if (pic) { try { return await tgPhoto(chat, pic.buf, cap, menu, true, pic.type); } catch (e) { console.error('Bot (carátula):', e.message); } }
-  return tg('sendMessage', { chat_id: chat, text: cap, parse_mode: 'HTML', reply_markup: menu });
+  if (pic) { try { return await tgPhoto(chat, pic.buf, cap, kb2, true, pic.type); } catch (e) { console.error('Bot (carátula):', e.message); } }
+  return tg('sendMessage', { chat_id: chat, text: cap, parse_mode: 'HTML', reply_markup: kb2 });
+}
+
+/* ---------- v501: 🩺 Diagnóstico de cortes ----------
+   1) Prueba de velocidad del cliente CONTRA SU SERVIDOR (no contra internet): una página que descarga del propio Emby/Jellyfin
+      con un permiso temporal de su cuenta (se cierra al acabar). 2) Cómo va el servidor en ese momento. 3) Un veredicto claro */
+const SP_TTL = 2 * 3600000;
+function spSrv(c) {
+  const s = c && db.servers.find((x) => x.id === c.serverId);
+  return s && !s.off && ['emby', 'jellyfin'].includes(kindOf(s)) && (process.env.SP_HTTP_OK ? /^https?:\/\//i : /^https:\/\//i).test(String(s.publicUrl || '')) && c.embyName && c.password && (process.env.SP_HTTP_OK ? /^https?:\/\//i : /^https:\/\//i).test(siteBase()) ? s : null;
+}
+function spCreate(c, by, ctx) {
+  const m = db.speedTests || (db.speedTests = {}), now = Date.now();
+  for (const [k, v] of Object.entries(m)) if (now - v.at > SP_TTL) delete m[k];
+  const old = Object.entries(m).find(([, v]) => v.cid === c.id && !v.done && now - v.at < SP_TTL / 2); if (old) { if (ctx) old[1].ctx = ctx; return `${siteBase()}/velocidad/${old[0]}`; }
+  const tok = crypto.randomBytes(12).toString('hex'); m[tok] = { cid: c.id, at: now, by: by || null, ...(ctx ? { ctx } : {}) }; saveDb();
+  return `${siteBase()}/velocidad/${tok}`;
+}
+const spDev = (ua) => { const u = String(ua || ''); return /AFT|Silk/i.test(u) ? 'Fire TV' : /Android TV|BRAVIA|GoogleTV|SMART-TV|Tizen|webOS|Web0S/i.test(u) ? 'Smart TV' : /iPhone|iPad/i.test(u) ? 'iPhone/iPad' : /Android/i.test(u) ? 'Android' : /Windows|Macintosh|Linux/i.test(u) ? 'Ordenador' : 'Navegador'; };
+/* v503: comparar con tus OTROS servidores. A veces a un cliente le va mal un servidor (el camino de su internet hasta ese
+   centro de datos) y con otro va perfecto: la prueba mide también lo que le llega desde ellos (con las carátulas, que no piden cuenta) */
+const spImgCache = new Map();
+async function spImgs(s) {
+  const k = s.id, ca = spImgCache.get(k); if (ca && Date.now() - ca.at < 3600000) return ca.imgs;
+  const pub = String(s.publicUrl).replace(/\/+$/, ''), imgs = [];
+  try {
+    const r = await emby(s, 'GET', '/Items?Recursive=true&IncludeItemTypes=Movie&Limit=24&SortBy=DateCreated&SortOrder=Descending&ImageTypes=Backdrop&Fields=BackdropImageTags');
+    for (const it of ((r && r.Items) || []).slice(0, 14)) {
+      if (imgs.length >= 6) break;
+      try { const inf = await emby(s, 'GET', `/Items/${encodeURIComponent(it.Id)}/Images`); const b = (inf || []).find((x) => x.ImageType === 'Backdrop' && Number(x.Size) > 150000); if (b) imgs.push({ u: `${pub}/Items/${encodeURIComponent(it.Id)}/Images/Backdrop/${b.ImageIndex || 0}${b.ImageTag ? '?tag=' + encodeURIComponent(b.ImageTag) : ''}`, size: Number(b.Size) }); } catch { /* otra */ }
+    }
+  } catch (e) { console.error('Prueba de velocidad (carátulas):', s.name, e.message); }
+  spImgCache.set(k, { at: Date.now(), imgs }); if (spImgCache.size > 50) spImgCache.delete(spImgCache.keys().next().value);
+  return imgs;
+}
+function spAlts(c) {
+  const own = db.servers.find((x) => x.id === c.serverId); if (!own) return [];
+  const room = (s) => { try { assertRoom(s); return true; } catch { return false; } };
+  return db.servers.filter((s) => s.id !== own.id && !s.off && kindOf(s) === kindOf(own) && (process.env.SP_HTTP_OK ? /^https?:\/\//i : /^https:\/\//i).test(String(s.publicUrl || '')) && (!c.quality || packageReady(s, c.quality)) && room(s)).slice(0, 3);
+}
+/** Lo que ve el cliente ahora, y cómo va su servidor (clientes viendo, conversiones, velocidad que saca) */
+async function spServer(c) {
+  const s = db.servers.find((x) => x.id === c.serverId); if (!s || ['plex', 'iptv'].includes(kindOf(s))) return { ok: false, why: 'Este tipo de servidor no da estos datos.' };
+  let ses; try { ses = await Promise.race([emby(s, 'GET', '/Sessions'), new Promise((_, r) => setTimeout(() => r(new Error('El servidor tarda demasiado en contestar')), 8000))]); } catch (e) { return { ok: false, why: e.message, down: true, name: s.name }; }
+  const play = (ses || []).filter((x) => x.NowPlayingItem && x.NowPlayingItem.Type !== 'TvChannel');
+  let total = 0, conv = 0; const slow = [], mine = [];
+  for (const x of play) {
+    const d = tcDetail(x) || {}, ps = x.PlayState || {}, tr = !!x.TranscodingInfo && x.TranscodingInfo.IsVideoDirect === false, mb = tr ? d.tMbps || d.sMbps : d.sMbps;
+    if (!ps.IsPaused) total += mb || 0;
+    if (tr) { conv++; if (!ps.IsPaused && d.fps && d.fps < 23) slow.push(d.fps); }
+    if (ownsEmby(c, x.UserId)) mine.push({ title: sessionTitle(x), device: x.DeviceName || '', app: x.Client || '', paused: !!ps.IsPaused, conv: tr, convAudio: !tr && !!x.TranscodingInfo && x.TranscodingInfo.IsAudioDirect === false, res: d.sRes || '', mbps: mb || 0, src: d.sMbps || 0, fps: d.fps || 0, cause: tr ? tcCause(x).text : '' });
+  }
+  return { ok: true, name: s.name, up: Number(s.upMbps) || 0, playing: play.length, conv, slow, total: Math.round(total), mine };
+}
+/** El veredicto (lo que te importa a ti) y lo que se le dice al cliente */
+function spVerdict(sv, sp) {
+  const L = [], tips = [], v0 = {}; let kind = 'ok';
+  const now = sv && sv.ok && sv.mine.find((m) => !m.paused), need = now ? now.mbps : 0;
+  if (sv && sv.down) { L.push(`🔴 El servidor no contesta (${sv.why}).`); kind = 'server'; }
+  if (sv && sv.ok && sv.up && sv.total > sv.up * 0.85) { L.push(`🔴 El servidor va al límite: está sacando ${sv.total} de ${sv.up} Mbps con ${sv.playing} viendo.`); kind = 'server'; }
+  if (sv && sv.ok && sv.slow.length) { L.push(`🔴 El servidor no da abasto convirtiendo vídeo: ${sv.slow.length} ${sv.slow.length === 1 ? 'conversión va' : 'conversiones van'} a ${Math.min(...sv.slow)} imágenes por segundo (hace falta 24 o más).`); kind = 'server'; }
+  if (now && now.conv) L.push(`🟠 Lo que está viendo se está convirtiendo: ${now.cause || 'vídeo convertido'}.`);
+  if (sp) {
+    const m = Math.round(sp.mbps);
+    if (need && m < need * 1.3) { L.push(`🟠 Le llegan ${m} Mbps desde el servidor y lo que ve pide unos ${Math.round(need)}: no le llega.`); tips.push('cable', 'calidad'); if (kind === 'ok') kind = 'client'; }
+    else if (m < 20) { L.push(`🟠 Le llegan solo ${m} Mbps desde el servidor: para 4K hacen falta 40-80, para 1080p unos 10-20.`); tips.push('cable', 'calidad'); if (kind === 'ok') kind = 'client'; }
+    else if (m < 45) { L.push(`🟡 Le llegan ${m} Mbps: bien para 1080p, justo para 4K pesado.`); tips.push('calidad'); }
+    else L.push(`🟢 Le llegan ${m} Mbps desde el servidor: su conexión va de sobra.`);
+    if (sp.ping > 150) L.push(`🟠 La respuesta tarda mucho (${sp.ping} ms): conexión inestable o wifi lejos del router.`);
+    const best = (sp.alts || []).filter((a) => a.mbps > 0).sort((a, b) => b.mbps - a.mbps)[0];
+    if (best && sp.oi >= 0 && best.mbps >= 25 && sp.oi < best.mbps * 0.5) { L.push(`🔀 Desde su servidor le llegan ${Math.round(sp.oi)} Mbps, pero desde «${best.name}» le llegan ${Math.round(best.mbps)}: el camino de su internet hasta su servidor va mal. Pasarle a «${best.name}» debería acabar con los cortes.`); kind = 'route'; tips.push('route'); v0.route = best; }
+    else if (best && sp.oi >= 0) L.push(`↔️ Comparado con tus otros servidores le llega parecido (el suyo ${Math.round(sp.oi)} Mbps, «${best.name}» ${Math.round(best.mbps)}): cambiarle de servidor no lo arreglaría.`);
+  } else L.push('⚪ Falta la prueba de velocidad del cliente: mándasela para saber si le llega.');
+  if (sv && sv.ok && !sv.down && !sv.slow.length && !(sv.up && sv.total > sv.up * 0.85)) L.push(`🟢 Servidor bien: ${sv.playing} viendo${sv.total ? `, ${sv.total} Mbps en total` : ''}${sv.up ? ` de ${sv.up}` : ''}${sv.conv ? `, ${sv.conv} ${sv.conv === 1 ? 'conversión' : 'conversiones'}` : ''}.`);
+  if (sp && kind === 'ok' && Math.round(sp.mbps) >= 45 && !(now && now.conv)) { L.push('👉 Su conexión y el servidor van bien: seguramente es la app o el aparato (reinstalar la app, probar otra app o reiniciar el aparato).'); kind = 'app'; }
+  return { kind, lines: L, tips, route: v0.route || null };
+}
+function spClientMsg(sp, v) {
+  const m = Math.round(sp.mbps);
+  if (v.route) return { ok: false, t: `Desde tu servidor te llegan <b>${Math.round(sp.oi)} Mbps</b>, pero desde otro de nuestros servidores te llegan <b>${Math.round(v.route.mbps)}</b> 🚀`, d: ['No es tu aparato ni tu internet: es el camino hasta ese servidor.', 'Ya lo hemos visto: te escribimos para pasarte al servidor que te va rápido y se acaban los cortes.'] };
+  if (v.tips.includes('cable')) return { ok: false, t: `Te llegan <b>${m} Mbps</b> desde nuestro servidor. Es poco para ver en alta calidad sin cortes.`, d: ['Si puedes, conecta el aparato por <b>cable</b> al router (en Fire TV, con un adaptador de red).', 'Si va por wifi, acércalo al router o reinicia el router.', 'Mientras, pon la calidad de la app en <b>1080p</b>.'] };
+  if (v.tips.includes('calidad')) return { ok: true, t: `Te llegan <b>${m} Mbps</b> desde nuestro servidor: va bien para 1080p.`, d: ['Si una peli 4K se corta, pon la calidad de la app en <b>1080p</b>.'] };
+  return { ok: true, t: `Te llegan <b>${m} Mbps</b> desde nuestro servidor: ¡tu conexión va de sobra! 🚀`, d: ['Ya lo hemos visto también nosotros y lo revisamos por nuestra parte.'] };
+}
+/** La página de la prueba (el cliente la abre desde el bot o desde el enlace que le mandas) */
+async function spPage(req, res, pathname) {
+  const m = /^\/velocidad\/([0-9a-f]{24})(\/r)?$/.exec(pathname), t = m && (db.speedTests || {})[m[1]];
+  const c = t && Date.now() - t.at < SP_TTL && db.clients.find((x) => x.id === t.cid), s = c && spSrv(c);
+  if (!s) return cpPage(res, 404, 'Enlace caducado', '<h1>Este enlace ha caducado</h1><p class="sub">Pídenos otro y lo probamos en un momento 🙂</p>');
+  const pub = String(s.publicUrl).replace(/\/+$/, '');
+  if (m[2] && req.method === 'POST') { // el resultado
+    let b = {}; try { b = await readBody(req, 4000); } catch { /* vacío */ }
+    const alts = spAlts(c), sp = { mbps: Math.max(0, Math.min(5000, Number(b.mbps) || 0)), ping: Math.max(0, Math.min(9999, Math.round(Number(b.ping) || 0))), aprox: !!b.aprox, dev: spDev(req.headers['user-agent']), net: /^(wifi|cellular|ethernet)$/.test(String(b.net || '')) ? String(b.net) : '', at: new Date().toISOString() };
+    if (Number(b.oi) > 0) sp.oi = Math.min(5000, Number(b.oi)); // v503: lo mismo medido con carátulas en su servidor y en los otros (para comparar igual con igual)
+    if (Array.isArray(b.alts)) sp.alts = b.alts.slice(0, 3).map((a) => { const s2 = alts.find((x) => String(x.id) === String(a && a.id)); return s2 ? { id: s2.id, name: s2.name, mbps: Math.max(0, Math.min(5000, Number(a.mbps) || 0)), ping: Math.max(0, Math.min(9999, Math.round(Number(a.ping) || 0))) } : null; }).filter(Boolean);
+    if (t.tok) fetch(`${pub}/Sessions/Logout`, { method: 'POST', headers: { 'X-Emby-Token': t.tok, 'X-MediaBrowser-Token': t.tok, Authorization: `MediaBrowser Token="${t.tok}"` }, signal: AbortSignal.timeout(8000) }).catch(() => {});
+    if (!sp.mbps) { send(res, 200, { ok: false }); return; }
+    const sv = await spServer(c).catch(() => null), v = spVerdict(sv, sp);
+    const first = !t.done; t.done = true; t.n = (t.n || 0) + 1; delete t.tok;
+    await lock(async () => { c.speedLast = { ...sp, kind: v.kind, ...(v.route ? { route: { id: v.route.id, name: v.route.name, mbps: v.route.mbps } } : {}) }; addLog('aviso', c, `📶 Prueba de velocidad: le llegan ${Math.round(sp.mbps)} Mbps desde el servidor (respuesta ${sp.ping} ms, ${sp.dev})`, null); saveDb(); });
+    if (first || t.n <= 3) notifyStaff('quality', `📶 Prueba de velocidad de ${c.panelName} (${c.embyName}) · ${s.name}\n⬇️ ${Math.round(sp.mbps)} Mbps${sp.aprox ? ' (aprox.)' : ''} · respuesta ${sp.ping} ms · ${sp.dev}${sp.net ? ' · ' + (sp.net === 'cellular' ? 'datos del móvil' : sp.net === 'wifi' ? 'wifi' : 'cable') : ''}${(sp.alts || []).length ? '\n🔀 Otros servidores: ' + sp.alts.map((a) => `${a.name} ${Math.round(a.mbps)} Mbps`).join(' · ') + ` (el suyo, igual medido: ${Math.round(sp.oi || 0)})` : ''}\n\n${v.lines.join('\n')}${v.route ? `\n\n👉 Recomendado: cámbiale a «${v.route.name}» en el panel (Clientes › su ficha › Cambiar de servidor) y mándale la dirección nueva.` : ''}`); // v504: el cambio lo haces tú
+    if (first) spFollow(c, t, sp, sv, v).catch((e) => console.error('Prueba de velocidad (seguir):', e.message)); // v502: se lo explica en su chat
+    send(res, 200, { ok: true, ...spClientMsg(sp, v) }); return;
+  }
+  if (req.method !== 'GET') { res.writeHead(405); return res.end(); }
+  if (!t.tok) { // permiso temporal con su cuenta (no el de administrador)
+    try {
+      const auth = `MediaBrowser Client="Prueba de velocidad", Device="Navegador", DeviceId="sp-${m[1]}", Version="1.0"`;
+      const r = await fetch(`${pub}/Users/AuthenticateByName`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Emby-Authorization': auth, Authorization: auth }, body: JSON.stringify({ Username: c.embyName, Pw: c.password }), signal: AbortSignal.timeout(10000) });
+      const j = await r.json(); if (!j.AccessToken) throw new Error('sin permiso'); t.tok = j.AccessToken;
+    } catch (e) { console.error('Prueba de velocidad (entrar):', e.message); return cpPage(res, 503, 'No disponible', '<h1>Ahora no se puede hacer la prueba</h1><p class="sub">El servidor no contesta. Prueba otra vez en un rato 🙂</p>'); }
+  }
+  const alts = spAlts(c), own = await spImgs(s).catch(() => []), altData = [];
+  for (const a of alts) { const im = await spImgs(a).catch(() => []); if (im.length >= 2) altData.push({ id: a.id, name: a.name, base: String(a.publicUrl).replace(/\/+$/, ''), imgs: im }); }
+  const nonce = crypto.randomBytes(12).toString('base64'), brand = H(db.settings.brand.name || 'Panel'), origin = new URL(pub).origin, origins = [...new Set([origin, ...altData.map((a) => new URL(a.base).origin)])].join(' ');
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src 'self' ${origins}; base-uri 'none'; form-action 'none'` });
+  res.end(`<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Prueba de velocidad · ${brand}</title>
+<style>*{box-sizing:border-box}body{margin:0;min-height:100vh;font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#eef4f8;background:radial-gradient(70% 60% at 10% 0%,#0e4a6b,transparent),radial-gradient(60% 60% at 100% 100%,#4c1d95,transparent),#060b18;display:grid;place-items:center;padding:20px}
+.card{width:min(460px,100%);padding:28px 22px;border-radius:24px;background:rgba(10,16,30,.8);border:1px solid rgba(255,255,255,.14);text-align:center}.brand{font-size:12px;letter-spacing:.18em;text-transform:uppercase;color:#7dd3fc;font-weight:800;margin-bottom:8px}
+h1{margin:0 0 6px;font-size:23px}.sub{color:#9fb6c2;font-size:15px;line-height:1.45;margin:0 0 18px}.big{font-size:64px;font-weight:900;letter-spacing:-.02em;line-height:1;margin:10px 0 2px;font-variant-numeric:tabular-nums}.u{color:#9fb6c2;font-size:15px}
+.bar{height:10px;border-radius:99px;background:rgba(255,255,255,.08);overflow:hidden;margin:18px 0 6px}.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#38bdf8,#a78bfa);transition:width .3s}
+button{margin-top:18px;width:100%;padding:16px;border-radius:16px;border:0;font:inherit;font-size:17px;font-weight:800;color:#fff;background:linear-gradient(90deg,#0ea5e9,#8b5cf6);cursor:pointer}button:disabled{opacity:.5}
+.res{text-align:left;margin-top:18px;padding:14px 16px;border-radius:16px;background:rgba(255,255,255,.06);line-height:1.5;font-size:15px}.res ul{margin:8px 0 0;padding-left:20px}.res.bad{border:1px solid rgba(251,146,60,.5)}.res.good{border:1px solid rgba(74,222,128,.45)}</style>
+<div class="card"><div class="brand">${brand}</div><h1>📶 Prueba de velocidad</h1><p class="sub">Mide lo rápido que te llega el contenido <b>desde nuestro servidor</b>. Hazla en el aparato donde ves, o en el móvil conectado al <b>mismo wifi</b>. Tarda ${altData.length ? 'unos 20' : 'unos 10'} segundos.</p>
+<div class="big" id="n">–</div><div class="u" id="u">Mbps</div><div class="bar"><i id="b"></i></div><div class="u" id="p"></div>
+<button id="go">▶️ Empezar la prueba</button><div id="r"></div></div>
+<script nonce="${nonce}">(function(){var B=${JSON.stringify(pub)},T=${JSON.stringify(t.tok)},R=location.pathname+'/r',OWN=${JSON.stringify(own.length >= 2 ? own : [])},ALT=${JSON.stringify(altData)},$=function(i){return document.getElementById(i)};
+async function imgs(list,ms){var bytes=0,t0=now(),end=t0+ms,i=0;async function w(){while(now()<end){var x=list[(i++)%list.length],u=x.u+(x.u.indexOf('?')>0?'&':'?')+'r='+Math.random();try{var r=await fetch(u,{cache:'no-store'});if(!r.ok)throw 0;var ab=await r.arrayBuffer();bytes+=ab.byteLength}catch(e){try{await fetch(u,{cache:'no-store',mode:'no-cors'});bytes+=x.size}catch(e2){return}}}}await Promise.all([w(),w(),w()]);var s=(now()-t0)/1000;return bytes?bytes*8/s/1e6:0}
+async function pingTo(b){var a=[];for(var i=0;i<3;i++){var t0=now();try{await fetch(b+'/System/Ping?x='+Math.random(),{cache:'no-store',mode:'no-cors'})}catch(e){}a.push(now()-t0)}a.sort(function(x,y){return x-y});return Math.round(a[1])}
+function now(){return (window.performance&&performance.now)?performance.now():Date.now()}
+async function ping(){var a=[];for(var i=0;i<5;i++){var t0=now();try{await fetch(B+'/System/Ping?x='+Math.random(),{cache:'no-store',mode:'no-cors'})}catch(e){}a.push(now()-t0)}a.sort(function(x,y){return x-y});return Math.round(a[2])}
+async function run(){$('go').disabled=true;$('go').textContent='Midiendo…';$('p').textContent='Comprobando la respuesta…';var pg=await ping();$('p').textContent='Respuesta: '+pg+' ms';
+var bytes=0,t0=now(),dur=9000,end=t0+dur,bad=0,ok=0;function show(){var s=(now()-t0)/1000;if(s>0.3)$('n').textContent=Math.round(bytes*8/s/1e6);$('b').style.width=Math.min(100,(now()-t0)/dur*100)+'%'}
+async function w(){while(now()<end){try{var r=await fetch(B+'/Playback/BitrateTest?Size=10000000&api_key='+encodeURIComponent(T)+'&r='+Math.random(),{cache:'no-store'});if(!r.ok)throw 0;
+if(r.body&&r.body.getReader){var rd=r.body.getReader();for(;;){var x=await rd.read();if(x.done)break;bytes+=x.value.length;show();if(now()>end+3000){try{rd.cancel()}catch(e){}break}}}else{var ab=await r.arrayBuffer();bytes+=ab.byteLength;show()}ok++}catch(e){bad++;return}}}
+await Promise.all([w(),w(),w()]);var aprox=false;
+if(!bytes){aprox=true;t0=now();end=t0+dur;for(var k=0;k<6&&now()<end;k++){try{await fetch(B+'/Playback/BitrateTest?Size=10000000&api_key='+encodeURIComponent(T)+'&r='+Math.random(),{cache:'no-store',mode:'no-cors'});bytes+=1e7;show()}catch(e){break}}}
+var secs=(now()-t0)/1000,mb=bytes?bytes*8/secs/1e6:0;$('n').textContent=Math.round(mb);$('b').style.width='100%';
+if(!mb){$('r').innerHTML='<div class="res bad">😕 No se ha podido medir. Prueba otra vez desde otro aparato o escríbenos.</div>';$('go').disabled=false;$('go').textContent='🔁 Repetir';return}
+var oi=0,alts=[];if(ALT.length&&OWN.length){$('p').textContent='Comparando con otros servidores…';oi=await imgs(OWN,4000);for(var q=0;q<ALT.length;q++){$('p').textContent='Comparando con otros servidores ('+(q+1)+'/'+ALT.length+')…';var ap=await pingTo(ALT[q].base);alts.push({id:ALT[q].id,mbps:await imgs(ALT[q].imgs,4000),ping:ap})}$('p').textContent='Respuesta: '+pg+' ms'}
+var net=(navigator.connection&&navigator.connection.type)||'';$('go').textContent='Enviando el resultado…';var j={};try{j=await (await fetch(R,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mbps:mb,ping:pg,aprox:aprox,oi:oi,alts:alts,net:net})})).json()}catch(e){}
+$('go').textContent='✅ Hecho: ya nos ha llegado';if(j&&j.t){var li=(j.d||[]).map(function(x){return '<li>'+x+'</li>'}).join('');$('r').innerHTML='<div class="res '+(j.ok?'good':'bad')+'">'+j.t+(li?'<ul>'+li+'</ul>':'')+'</div>'}}
+$('go').onclick=run})();</script>`);
+}
+route('GET', '/api/clients/:id/diag', '*', async ({ me, params }) => { // v501: el diagnóstico de cortes, para ti y tu socio
+  const c = clientFor(me, params.id), sv = await spServer(c), sp = c.speedLast && Date.now() - Date.parse(c.speedLast.at) < 3 * 86400000 ? c.speedLast : null, v = spVerdict(sv, sp);
+  const s = db.servers.find((x) => x.id === c.serverId);
+  return { server: sv, speed: sp, verdict: v, canTest: !!spSrv(c), canMove: isStaff(me), tg: !!(c.tgChat && !c.tgOffAt), srvId: s ? s.id : null, srvUp: s ? Number(s.upMbps) || 0 : 0, canEditUp: me.role === 'super' };
+});
+route('POST', '/api/clients/:id/speedtest', '*', async ({ me, params, body }) => {
+  const c = clientFor(me, params.id); if (!spSrv(c)) throw new HttpError(400, 'La prueba necesita un servidor Emby o Jellyfin con dirección https, y que el panel tenga la dirección web (Ajustes › Marca).');
+  const link = await lock(async () => spCreate(c, me.id, body && body.send && c.tgChat ? { chat: String(c.tgChat) } : null));
+  if (body && body.send) {
+    if (!c.tgChat || c.tgOffAt) throw new HttpError(400, 'Este cliente no tiene el bot. Copia el enlace y mándaselo por WhatsApp.');
+    await tg('sendMessage', { chat_id: c.tgChat, parse_mode: 'HTML', text: `📶 <b>Vamos a ver qué te llega</b>\n\nToca el botón desde el aparato donde ves (o desde el móvil, en el <b>mismo wifi</b>). En 10 segundos sabremos si te llega bien la imagen desde nuestro servidor y te digo qué hacer 🙂`, reply_markup: { inline_keyboard: [[{ text: '📶 Hacer la prueba de velocidad', url: link }]] } });
+    await lock(async () => { addLog('aviso', c, '📶 Prueba de velocidad enviada por el bot', me); saveDb(); });
+  }
+  return { link };
+});
+/** v503: le pasa al servidor que le va rápido y le manda la dirección nueva por el bot */
+async function spMove(u, c, to) {
+  const warn = await lock(async () => { const w = await moveClient(u, c, to, ''); c.speedLast = null; saveDb(); return w; });
+  if (warn) notifyUser(u, `⚠️ ${c.panelName}: ${warn}`).catch(() => {});
+  if (c.tgChat && !c.tgOffAt) { await tg('sendMessage', { chat_id: c.tgChat, parse_mode: 'HTML', text: `🚀 <b>¡Te hemos pasado a un servidor que te va más rápido!</b>\n\nEn la prueba vimos que el otro te llegaba lento. Solo tienes que poner en tu app la <b>dirección nueva</b> (tu usuario y contraseña son los mismos). Te los dejo aquí 👇` }).catch(() => {}); await botReply(c.tgChat, 'datos', [c]).catch(() => {}); return { sent: true }; }
+  notifyUser(u, `📲 ${c.panelName} no tiene el bot: mándale tú la dirección nueva (${to.publicUrl || to.name}). Su usuario y contraseña son los mismos.`).catch(() => {});
+  return { sent: false, url: to.publicUrl || '' };
+}
+route('POST', '/api/clients/:id/speed-move', '*', async ({ me, params }) => {
+  if (!isStaff(me)) throw new HttpError(403, 'Solo el equipo puede cambiar de servidor desde aquí.');
+  const c = clientFor(me, params.id), r = c.speedLast && c.speedLast.route, to = r && db.servers.find((x) => x.id === r.id);
+  if (!to) throw new HttpError(400, 'No hay una prueba que diga a qué servidor pasarle.');
+  return { ok: true, to: to.name, ...(await spMove(me, c, to)) };
+});
+route('PUT', '/api/servers/:id/uplink', SUPER, ({ me, params, body }) => lock(() => {
+  const s = db.servers.find((x) => String(x.id) === String(params.id)); if (!s) throw new HttpError(404, 'No existe ese servidor.');
+  const v = Math.max(0, Math.min(100000, Math.round(Number(body.mbps) || 0))); if (v) s.upMbps = v; else delete s.upMbps;
+  addLog('ajustes', null, `Velocidad de subida de «${s.name}»: ${v ? v + ' Mbps' : 'sin indicar'}`, me); saveDb(); return { ok: true, up: v };
+}));
+
+/* ---------- v502: la IA entiende los cortes, los explica con palabras normales, arregla lo que puede y APRENDE ----------
+   Cada caso se apunta (aparato + causa → lo que se probó → si funcionó). Con el tiempo, para cada tipo de caso,
+   la IA prueba primero lo que más veces lo ha arreglado (con este cliente y con todos) */
+const tkDiag = new Map(); // chat → { at, cid, key, lines, tried: [], pending }
+const cutDev = (x) => { const t = String(x || ''); return /fire|aft/i.test(t) ? 'Fire TV' : /samsung|tizen/i.test(t) ? 'Samsung' : /\blg\b|webos/i.test(t) ? 'LG' : /iphone|ipad|apple ?tv|tvos|ios/i.test(t) ? 'Apple' : /android|shield|google|bravia|chromecast|tv ?box|mi ?box|philips|tcl|hisense/i.test(t) ? 'Android TV' : /chrome|firefox|edge|safari|windows|mac|web/i.test(t) ? 'Navegador' : 'Otro'; };
+const cutKind = (sv, sp, now) => { if (sp && sp.route) return 'camino lento a su servidor'; if (sv && sv.down) return 'servidor caído'; if (sv && sv.ok && sv.up && sv.total > sv.up * 0.85) return 'servidor al límite'; if (sv && sv.ok && sv.slow.length) return 'servidor no da abasto'; if (now && now.conv) { const t = String(now.cause || ''); return /subt/i.test(t) ? 'subtítulos' : /sonido/i.test(t) ? 'sonido' : /calidad/i.test(t) ? 'calidad en auto' : /formato/i.test(t) ? 'formato' : 'vídeo que convierte'; } if (now && now.convAudio) return 'sonido'; if (sp && now && now.mbps && sp.mbps < now.mbps * 1.3) return 'le llega poca velocidad'; if (sp && sp.mbps < 20) return 'le llega poca velocidad'; if (sp && sp.ping > 150) return 'conexión inestable'; if (sp) return 'conexión bien'; return 'sin datos'; };
+const cutL = () => (db.cutLearn && typeof db.cutLearn === 'object' ? db.cutLearn : (db.cutLearn = {}));
+const cutFixNorm = (x) => String(x || '').toLowerCase().replace(/\s+/g, ' ').replace(/[.«»"]/g, '').trim().slice(0, 70);
+function cutBest(key, n = 4) { // lo que más veces ha funcionado en casos así
+  const m = cutL()[key] || {}; return Object.entries(m).map(([f, v]) => ({ f, ok: v.ok || 0, ko: v.ko || 0 })).filter((x) => x.ok > 0).sort((a, b) => (b.ok / (b.ok + b.ko + 1)) - (a.ok / (a.ok + a.ko + 1)) || b.ok - a.ok).slice(0, n).map((x) => `${x.f} (le funcionó a ${x.ok} de ${x.ok + x.ko})`);
+}
+function cutLearnAdd(chat, c, fix, ok) {
+  const d = tkDiag.get(String(chat)), key = (d && d.key) || 'Otro|sin datos', f = cutFixNorm(fix); if (!f) return;
+  const L = cutL(), m = L[key] || (L[key] = {}), v = m[f] || (m[f] = { ok: 0, ko: 0 }); if (ok) v.ok++; else v.ko++; v.at = new Date().toISOString();
+  if (Object.keys(L).length > 300) delete L[Object.keys(L)[0]]; if (Object.keys(m).length > 40) { const worst = Object.entries(m).sort((a, b) => (a[1].ok - a[1].ko) - (b[1].ok - b[1].ko))[0]; if (worst) delete m[worst[0]]; }
+  if (c) { c.cutCases = [...(c.cutCases || []), { at: new Date().toISOString(), key, fix: f, ok: !!ok }].slice(-8); }
+  if (d) { d.tried.push(`${f}: ${ok ? 'funcionó ✅' : 'no funcionó ❌'}`); if (ok) d.solved = true; }
+}
+/** ¿Hay una versión más ligera (1080p o menos) de la misma peli? */
+async function cutLighter(c, s, x) {
+  try {
+    const it = x && x.NowPlayingItem; if (!it || it.Type !== 'Movie' || !c.embyId) return null;
+    const r = await emby(s, 'GET', `/Users/${encodeURIComponent(c.embyId)}/Items?SearchTerm=${encodeURIComponent(String(it.Name).slice(0, 60))}&IncludeItemTypes=Movie&Recursive=true&Limit=8&Fields=MediaSources,ProductionYear`);
+    const same = ((r && r.Items) || []).filter((y) => srchNorm(y.Name) === srchNorm(it.Name) && (!it.ProductionYear || !y.ProductionYear || y.ProductionYear === it.ProductionYear));
+    for (const y of same) for (const ms of y.MediaSources || []) { const v = (ms.MediaStreams || []).find((m) => m.Type === 'Video'); if (v && v.Height && v.Height <= 1100) return { nombre: ms.Name || y.Name, alto: v.Height, otraFicha: y.Id !== it.Id, mbps: ms.Bitrate ? Math.round(ms.Bitrate / 1e6) : 0 }; }
+  } catch { /* nada */ }
+  return null;
+}
+const cutSrvWarned = new Map();
+/** Lo que la IA necesita para explicarlo bien */
+async function cutDiag(chat, c) {
+  const s = db.servers.find((x) => x.id === c.serverId); const sv = await spServer(c);
+  const sp = c.speedLast && Date.now() - Date.parse(c.speedLast.at) < 3 * 86400000 ? c.speedLast : null, v = spVerdict(sv, sp);
+  const now = sv && sv.ok ? sv.mine.find((m) => !m.paused) || sv.mine[0] : null, dev = cutDev(now ? `${now.device} ${now.app}` : (sp && sp.dev) || ''), kind = cutKind(sv, sp, now), key = `${dev}|${kind}`;
+  let lighter = null; if (now && /4K/.test(now.res) && s && (!sp || sp.mbps < now.mbps * 1.6 || dev === 'Fire TV')) { try { const ses = await emby(s, 'GET', '/Sessions'); lighter = await cutLighter(c, s, (ses || []).find((x) => ownsEmby(c, x.UserId) && x.NowPlayingItem)); } catch { /* nada */ } }
+  const fixes = [];
+  if (/servidor/.test(kind)) { fixes.push('No es cosa suya: díselo con calma (hay mucha gente viendo ahora / el servidor va cargado), que el equipo ya está avisado y en un rato va fino. Mientras, puede bajar la calidad a 1080p para que le vaya mejor.'); const w = cutSrvWarned.get(c.serverId) || 0; if (Date.now() - w > 30 * 60000 && s) { cutSrvWarned.set(c.serverId, Date.now()); notifyStaff('quality', `🩺 ${s.name}: ${v.lines.filter((l) => /🔴/.test(l)).join(' ')}\nLo ha notado ${c.panelName} (se queja de cortes).`); } }
+  if (sp && sp.route) fixes.unshift(`MUY IMPORTANTE: su prueba dice que a su servidor le llega lento (${Math.round(sp.oi || 0)} Mbps) pero a «${sp.route.name}» rápido (${Math.round(sp.route.mbps)}). Es el camino de su internet hasta ese servidor, no su aparato ni su fibra. La solución es cambiarle de servidor: explícaselo con palabras normales y, si le parece bien, pedir_cambio_servidor (lo hace el equipo a mano; tendrá que poner la dirección nueva en la app, con el mismo usuario y contraseña; los favoritos no pasan).`);
+  else if (sp && (sp.alts || []).length && !sp.route) fixes.push('Su prueba compara con otros servidores y le llega parecido: cambiarle de servidor no lo arreglaría.');
+  else if (!sp && spAlts(c).length) fixes.push('La prueba_velocidad también compara con nuestros otros servidores: si a otro le llega mucho más rápido, se arregla cambiándole de servidor. Pídesela.');
+  if (kind === 'subtítulos') fixes.push(TC_FIX_SUBS);
+  if (kind === 'calidad en auto') fixes.push('Que ponga la calidad de la app al máximo (mostrar(calidad) le enseña cómo): en «Auto» el servidor tiene que convertir la imagen.');
+  if (kind === 'sonido') fixes.push(`Su ${dev === 'Otro' ? 'aparato' : dev} no lee ese sonido y se convierte: que cambie la pista de audio (mientras ve: icono de audio → elegir otra, mejor «AC3» o «AAC»). Si usa Emby, que pruebe Moonfin.`);
+  if (kind === 'vídeo que convierte' || kind === 'formato') fixes.push(`Su ${dev === 'Otro' ? 'aparato' : dev} no reproduce ese vídeo directo y el servidor lo convierte. Que pruebe Moonfin si no lo usa, o ver esa peli en otro aparato; avisar_fallo si solo le pasa con esa.`);
+  if (kind === 'le llega poca velocidad' || kind === 'conexión inestable') fixes.push('Le llega poca velocidad desde el servidor (no es su fibra en general: es el camino hasta su aparato, casi siempre el wifi). De uno en uno: acercar el aparato al router o reiniciar el router; conectarlo por cable (en Fire TV con un adaptador de red de unos 15 €); mientras, poner la calidad en 1080p.');
+  if (lighter) fixes.unshift(`Tenemos esa misma peli en versión más ligera (${lighter.alto}p${lighter.mbps ? ', ' + lighter.mbps + ' Mbps' : ''}): ${lighter.otraFicha ? 'que la busque y elija la ficha en ' + lighter.alto + 'p' : 'al darle a reproducir, que elija la versión ' + lighter.alto + 'p'}. Ofrécesela como solución rápida.`);
+  if (kind === 'conexión bien') fixes.push('Su conexión con el servidor va bien y el servidor también: seguramente es la app o el aparato. De uno en uno: cerrar la app del todo y abrirla; desinstalarla y volver a instalarla; probar Moonfin; reiniciar el aparato desenchufándolo 30 segundos.');
+  if (kind === 'sin datos') fixes.push(now ? 'No está claro todavía: pídele la prueba_velocidad para ver si le llega bien.' : 'Ahora mismo no está viendo nada: pídele que ponga lo que le corta y vuelvas a mirar (diagnostico_cortes otra vez), o que haga la prueba_velocidad.');
+  const mine = (c.cutCases || []).slice(-4).map((x) => `${x.key}: ${x.fix} → ${x.ok ? 'le funcionó' : 'no le funcionó'}`);
+  const d = { at: Date.now(), cid: c.id, key, kind, dev, lines: v.lines, tried: (tkDiag.get(String(chat)) || {}).tried || [], pending: null }; tkDiag.set(String(chat), d); if (tkDiag.size > 2000) tkDiag.delete(tkDiag.keys().next().value);
+  return {
+    servidor: sv && sv.ok ? { nombre: sv.name, estado: /servidor/.test(kind) ? kind : 'bien', personasViendo: sv.playing } : { estado: sv && sv.down ? 'caído' : 'sin datos' },
+    viendoAhora: now ? { titulo: now.title, aparato: now.device, app: now.app, calidad: now.res, velocidadQuePide: now.mbps ? now.mbps + ' Mbps' : '', enPausa: now.paused, seConvierte: now.conv ? now.cause || 'sí' : now.convAudio ? 'el sonido' : 'no, va directo' } : null,
+    pruebaVelocidad: sp ? { leLlegan: Math.round(sp.mbps) + ' Mbps', respuesta: sp.ping + ' ms', aparato: sp.dev, hace: Math.round((Date.now() - Date.parse(sp.at)) / 60000) + ' min' } : 'no la ha hecho',
+    aparato: dev, causaProbable: kind, versionMasLigera: lighter, arreglos: fixes,
+    loQueMasHaFuncionadoEnCasosAsi: cutBest(key), conEsteClienteAntes: mine, yaProbadoEnEstaConversacion: d.tried,
+  };
+}
+async function spFollow(c, t, sp, sv, v) { // el resultado de la prueba, explicado en la misma conversación
+  const ctx = t.ctx; if (!ctx || ctx.chat == null) return;
+  const chat = String(ctx.chat), list = db.clients.filter((x) => (ctx.ids || [c.id]).includes(x.id)); if (!list.length) list.push(c);
+  const run = async () => {
+    const now = sv && sv.ok ? sv.mine.find((m) => !m.paused) : null, key = `${cutDev(now ? now.device + ' ' + now.app : sp.dev)}|${cutKind(sv, sp, now)}`;
+    const d = tkDiag.get(chat) || { at: Date.now(), cid: c.id, tried: [] }; d.key = key; d.lines = v.lines; d.at = Date.now(); tkDiag.set(chat, d);
+    const task = `Acaba de hacer la prueba de velocidad que le mandamos porque tiene cortes. Resultado y diagnóstico: ${v.lines.join(' ')}${now ? ` Ahora está viendo «${now.title}» en ${now.res || '?'} en ${now.device || 'su aparato'} (pide unos ${now.mbps} Mbps${now.conv ? ', y se está convirtiendo: ' + (now.cause || '') : ''}).` : ''} Lo que mejor ha funcionado en casos así: ${cutBest(key).join('; ') || 'aún no hay datos'}. Ya probado: ${d.tried.join('; ') || 'nada'}. Explícale con palabras normales qué ha salido y qué significa (sin tecnicismos; los Mbps solo si ayudan a entenderlo), nunca le eches la culpa, y dale UN solo paso para probar ahora. Termina preguntando si mejora.`;
+    let txt = null; try { txt = await aiWrite(c, task, 'velocidad'); } catch { /* sin IA */ }
+    if (!txt) { const m = spClientMsg(sp, v); txt = `📶 ${m.t}\n\n${m.d.map((x) => '• ' + x).join('\n')}\n\n¿Lo pruebas y me dices si mejora? 🙂`; }
+    await tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: txt, reply_markup: { inline_keyboard: [[{ text: '✅ ¡Ya va bien!', callback_data: 'pb:ok' }, { text: '😕 Sigue igual', callback_data: 'pb:sigue' }]] } }).catch((e) => console.error('Prueba de velocidad (contestar):', e.message));
+  };
+  if (ctx.bc) return tkBizRun(ctx.bc, chat, list, run); return run();
 }
 
 /* ---------- Bot: problemas, servidor, pedir, datos, aparatos, precios e invitar ---------- */
@@ -6425,7 +6682,7 @@ async function refBot(chat, c) {
   const rc = refNow(), nm = botName(), bot = (db.settings.notices.telegram || {}).bot || '';
   const menu = [{ text: '🏠 Menú', callback_data: 'bm:menu' }];
   if (c && !refCanInvite(c)) { const link = !c.demo && cpEligible(c) && cpScreens(c, cpCtx(c)).length && siteBase() ? cpLink(c) : null; /* v395: con el mes gratis (o en prueba) todavía no puede invitar */
-    const why = refWhyNot(c), wt = why === 'inactiva' ? `Para invitar, <b>tu cuenta tiene que estar activa</b> 😊\n\nEn cuanto renueves, te aparece aquí tu código para invitar y ganar regalos.` : why === 'nuevo' ? `¡Bienvenido! 😊 Para invitar a tus amigos, primero tienes que <b>activar un plan de 3 meses o más</b>.\n\nEn cuanto lo hagas, te aparece aquí tu código para invitar y ganar regalos 🎁` : `Podrás invitar a tus amigos <b>cuando hagas tu primer pago</b> 😊\n\nEn cuanto renueves, te aparece aquí tu código para invitar y ganar regalos.`; // v422
+    const why = refWhyNot(c), wt = why === 'inactiva' ? `Para invitar, <b>tu cuenta tiene que estar activa</b> 😊\n\nEn cuanto renueves, te aparece aquí tu código para invitar y ganar regalos.` : why === 'nuevo' ? `¡Qué ilusión que quieras traer a tus amigos! 🥰\n\nLas invitaciones se activan cuando tu cuenta tiene <b>un plan de 3 meses o más</b>.\n\nEn cuanto lo tengas, te aparece aquí tu código, y <b>por cada amigo que venga, ganáis regalo los dos</b> 🎁` : `Podrás invitar a tus amigos <b>cuando hagas tu primer pago</b> 😊\n\nEn cuanto renueves, te aparece aquí tu código para invitar y ganar regalos.`; // v422
     return tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: `🎁 <b>Invita a un amigo</b>\n\n${wt}`,
       reply_markup: { inline_keyboard: [...(link ? [[{ text: '💳 Renovar', url: link, style: 'primary' }]] : []), menu] } }); }
   if (!rc.on || !c) {
@@ -6557,9 +6814,10 @@ async function refFree(chat, from) {
 /** El amigo abre el enlace de invitación: le damos la bienvenida y avisamos al dueño (y al vendedor de quien le invitó) */
 const refLeadSeen = new Map();
 /* v395: solo invitan los que ya han pagado alguna vez (los del mes gratis, cuando paguen) */
-const refPaidOnce = (c) => (db.orders || []).some((o) => o.clientId === c.id && o.status === 'paid') || db.log.some((l) => l.clientId === c.id && l.type === 'renovacion');
+const refAltaPaid = (c) => !c.refFree && !c.buyPend && c.paid !== false && db.log.some((l) => l.clientId === c.id && l.type === 'alta'); // v499: alta hecha por ti (ya pagada), no solo pedidos y renovaciones
+const refPaidOnce = (c) => (db.orders || []).some((o) => o.clientId === c.id && o.status === 'paid') || db.log.some((l) => l.clientId === c.id && l.type === 'renovacion') || refAltaPaid(c);
 /* v422 (tu panel): para invitar, la cuenta tiene que estar ACTIVA; y si es un cliente nuevo (menos de 3 meses con nosotros, o vino gratis por invitación), tiene que haber contratado 3 meses o más */
-const refPaid3 = (c) => (db.orders || []).some((o) => o.clientId === c.id && o.status === 'paid' && (Number(o.months) || 0) >= 3) || ((Number(c.lastMonths) || 0) >= 3 && refPaidOnce(c));
+const refPaid3 = (c) => (db.orders || []).some((o) => o.clientId === c.id && o.status === 'paid' && (Number(o.months) || 0) >= 3) || ((Number(c.lastMonths) || 0) >= 3 && refPaidOnce(c)) || (refAltaPaid(c) && c.createdAt && c.expires && diffDays(c.expires, String(c.createdAt).slice(0, 10)) >= 85);
 const refIsNew = (c) => !!c.refFree || (c.createdAt && Date.now() - Date.parse(c.createdAt) < 90 * 86400000);
 const refAlive = (c) => c.status === 'active' && !c.off && !c.buyPend && diffDays(c.expires, today()) >= 0;
 const refWhyNot = (c) => (!c ? 'nocuenta' : c.demo ? 'demo' : !LIC_CLIENT && !refAlive(c) ? 'inactiva' : !LIC_CLIENT && refIsNew(c) && !refPaid3(c) ? 'nuevo' : LIC_CLIENT && c.refFree && !refPaidOnce(c) ? 'nopago' : '');
@@ -7177,6 +7435,16 @@ Si hay que cambiarlo: Panel › Socios › ✏️` : `✅ ${e.name} marcado como
     await lock(async () => { socSetWho(x, mid, 'Telegram'); saveDb(); });
     return tg('sendMessage', { chat_id: chat, text: `📒 Apuntado: ${money2(x.amount)} los ha cobrado ${socMember(mid).name}.${before && before !== mid ? ` (antes ponía ${(socMember(before) || {}).name})` : ''}` }).catch(() => {});
   }
+  if (data.startsWith('mv:')) { // v503: pasarle a otro servidor porque al suyo no le llega bien (botón de la prueba de velocidad)
+    const [, cid, sid] = data.split(':'), u = db.users.find((x) => !x.disabled && isStaff(x) && userChats(x).map(String).includes(String(chat))); if (!u) return;
+    const c = db.clients.find((x) => String(x.id) === cid), to = db.servers.find((x) => String(x.id) === sid), mid = cq.message && cq.message.message_id;
+    const done = (t) => mid ? tg('editMessageReplyMarkup', { chat_id: chat, message_id: mid, reply_markup: { inline_keyboard: [[{ text: t, callback_data: 'sg:x' }]] } }).catch(() => {}) : null;
+    if (!c || !to) return done('⚠️ Ya no existe');
+    if (c.serverId === to.id) return done(`✅ Ya está en ${to.name}`);
+    try { await spMove(u, c, to); } catch (e) { tg('answerCallbackQuery', { callback_query_id: cq.id, text: '⚠️ ' + String(e.message).slice(0, 180), show_alert: true }).catch(() => {}); return; }
+    await done(`✅ Pasado a ${to.name} por ${u.name || u.username}`);
+    return;
+  }
   if (data.startsWith('mp:')) { // confirmar o rechazar un pago a mano (Bizum, PayPal, Revolut)
     const [, act, oid] = data.split(':'); if (!oid) return;
     const o = db.orders.find((x) => x.id === oid && x.kind === 'client' && x.manual);
@@ -7268,6 +7536,7 @@ Abre el email de Plex y pulsa <b>«Aceptar»</b>. Mira también en Spam 😉` })
     const [k0, a1, a2] = k.split(':'), mid = cq.message && cq.message.message_id;
     const html = (text, kb) => tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text, disable_web_page_preview: true, reply_markup: kb });
     if (k0 !== 'uno' && k0 !== 'sigue' && k0 !== 'otro' && k0 !== 'ud') probWait.delete(chat);
+    { const dd = tkDiag.get(String(chat)); if (dd && dd.pending && (k === 'ok' || k0 === 'sigue')) { const f = dd.pending; dd.pending = null; await lock(async () => { cutLearnAdd(chat, c, f, k === 'ok'); saveDb(); }); } } // v502: aprende qué lo arregló
     if (k === 'menu') return html('🛠️ <b>¿Qué te pasa?</b>\n\nToca una opción y te digo cómo arreglarlo 👇', probKb());
     if (k === 'ok' && c && aiInviteOk(c) && await aiInvitePing(c, 'Le acabamos de arreglar la cuenta y nos dice que ya le funciona. Alégrate con él en una frase y dile que disfrute.').catch(() => false)) { probWait.delete(chat); return; } // v476
     if (k === 'ok') { probWait.delete(chat); return tg('sendMessage', { chat_id: chat, text: '🎉 ¡Genial! Nos alegra mucho.\n\nQue disfrutes 🍿', message_effect_id: '5046509860389126442', reply_markup: { inline_keyboard: [[{ text: '🏠 Menú', callback_data: 'bm:menu' }]] } }).catch(() => tg('sendMessage', { chat_id: chat, text: '🎉 ¡Genial! Que disfrutes 🍿' })); }
@@ -7280,7 +7549,8 @@ Abre el email de Plex y pulsa <b>«Aceptar»</b>. Mira también en Spam 😉` })
     if (k === 'todo') { // v356: primero miramos su cuenta y su servidor; luego, ¿dónde lo ve?
       const m = await tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: '🔍 Un momento, miro tu cuenta y tu servidor…' }).catch(() => null);
       const d = await probDiag(c), text = d.stop ? `${d.text}\n\nCuando vuelva, te funcionará sin hacer nada 🙂` : `${d.text}\n\n👍 Por nuestra parte está todo bien. Vamos a probar unos pasos rápidos.\n\n<b>¿Dónde lo estás viendo?</b> 👇`;
-      const kb = d.stop ? probBack([[{ text: '🟢 Ver el estado del servicio', callback_data: 'bm:servidor' }]]) : { inline_keyboard: [...d.kb, ...pDevKb('pb:dv:').inline_keyboard] };
+      const spl = !d.stop && spSrv(c) ? await lock(async () => spCreate(c, null, { chat: String(chat) })) : ''; // v501: que mida lo que le llega desde el servidor
+      const kb = d.stop ? probBack([[{ text: '🟢 Ver el estado del servicio', callback_data: 'bm:servidor' }]]) : { inline_keyboard: [...d.kb, ...(spl ? [[{ text: '📶 Medir lo que me llega del servidor', url: spl }]] : []), ...pDevKb('pb:dv:').inline_keyboard] };
       if (m && m.message_id) return tg('editMessageText', { chat_id: chat, message_id: m.message_id, parse_mode: 'HTML', text, reply_markup: kb }).catch(() => html(text, kb));
       return html(text, kb);
     }
@@ -16316,7 +16586,8 @@ function aiSystem0(chat, list) {
     '- Animaciones: en un momento bueno de verdad (le vuelve a funcionar, se hace cliente o renueva, te da las gracias con cariño) puedes usar celebrar antes de escribir tu mensaje. Poco: no en cada mensaje. Si pregunta cómo funciona o qué es esto: mostrar(video).',
     '- Si el cliente está contento (te da las gracias, dice que ya le va o que le encanta), puedes usar invitar_amigo UNA vez para ofrecerle invitar a un amigo, de pasada. Nunca si está enfadado, tiene un problema sin resolver o está en prueba. Si pregunta cómo invitar o recomendar, invitar_amigo.',
     '- SU SERVIDOR: si dice que está en un servidor (un número como «236» o un nombre) o pregunta si está caído, mira ver_cuenta. Si su cuenta está en otro, díselo con naturalidad («Tu cuenta está en Saturno, no en el 236 😊») y dale direccionParaLaApp para ponerla en la app (puerto vacío); si se lía, guia_aparato. Si está en ese y va bien, dilo y sigue ayudando. Solo hablas de SUS cuentas: nunca busques ni nombres cuentas de otros por un nombre o un usuario.',
-    '- CORTES, PARONES, «SE QUEDA CARGANDO» O VA LENTO (el guion del equipo, siempre con naturalidad y paso a paso, sin soltarlo todo de golpe): 1) estado_servidor. Si está caído, díselo con calma y que le escribimos cuando vuelva. Si está en mantenimiento, igual. 2) Si va bien: reparar_cuenta y que espere un minuto y pruebe. 3) Si después sigue fallando: dile con tacto que su servidor va bien (por ejemplo «ahora mismo hay 68 personas viendo en tu servidor sin cortes; si fallara el servidor nos escribirían todos»), así que el problema está en su lado, y pregúntale si le falla TODO el contenido o algo en concreto (si es algo concreto → fallo_contenido). 4) Si es todo: proponle opciones de una en una y pregunta si mejora: desinstalar la app y volver a instalarla; probar Moonfin si no la usa; reiniciar el router y el aparato (desenchufar 30 s); conectar por cable o acercarse al wifi; probar con los datos del móvil o en otro aparato para ver si es su internet; poner la calidad al máximo para que no tenga que convertir (mostrar(calidad)); cerrar aparatos de sobra si ve en más pantallas que su plan (mostrar(pantallas)). Si después de todo sigue, pasar_a_persona con el resumen de lo probado.',
+    '- CORTES (lo más importante): en cuanto se queje de cortes, parones, que se queda cargando o va lento, y su cuenta está activa, usa diagnostico_cortes y explícale con palabras normales lo que ves (qué está viendo, en qué aparato, si es el servidor, su conexión o la app). Nunca le eches la culpa; un paso cada vez; apunta con apuntar_solucion lo que propones y si funciona: así aprendes qué arregla cada caso. Si se arregla, alégrate con él. Si no, cuando ya no queden pasos, pasar_a_persona (el equipo recibe el diagnóstico y lo probado).',
+    '- CORTES, PARONES, «SE QUEDA CARGANDO» O VA LENTO (el guion del equipo, siempre con naturalidad y paso a paso, sin soltarlo todo de golpe): 1) estado_servidor. Si está caído, díselo con calma y que le escribimos cuando vuelva. Si está en mantenimiento, igual. 2) Si va bien: reparar_cuenta y que espere un minuto y pruebe. 3) Si después sigue fallando: dile con tacto que su servidor va bien (por ejemplo «ahora mismo hay 68 personas viendo en tu servidor sin cortes; si fallara el servidor nos escribirían todos»), así que el problema está en su lado, y pregúntale si le falla TODO el contenido o algo en concreto (si es algo concreto → fallo_contenido). 4) Si es todo: primero prueba_velocidad (mide lo que le llega DESDE nuestro servidor, que no es lo mismo que su fibra; el resultado te llega a ti y al equipo y le dice qué hacer). Luego proponle opciones de una en una y pregunta si mejora: desinstalar la app y volver a instalarla; probar Moonfin si no la usa; reiniciar el router y el aparato (desenchufar 30 s); conectar por cable o acercarse al wifi; probar con los datos del móvil o en otro aparato para ver si es su internet; poner la calidad al máximo para que no tenga que convertir (mostrar(calidad)); cerrar aparatos de sobra si ve en más pantallas que su plan (mostrar(pantallas)). Si después de todo sigue, pasar_a_persona con el resumen de lo probado.',
     '- ERRORES AL REPRODUCIR («error de reproducción», no arranca el vídeo, se queda cargando, se sale): habla como una persona y pregunta de una en una, sin listas, lo que no sepas: en qué aparato lo ve (Fire TV/Fire Stick, Android TV o TV Box, Samsung o LG, móvil…), con qué app (la oficial de Emby, una «Emby mod», «premium» o descargada de internet, Moonfin…), si le pasa con todo o con una peli concreta, y qué mensaje le sale. Si le pasa con todo: ver_cuenta y reparar_cuenta. Si es una peli o serie concreta: fallo_contenido. Si en Fire TV, Android TV o TV Box usa una app de Emby modificada («mod», «premium», APK de internet) o una app antigua: recomiéndale con naturalidad, como un amigo, pasarse a Moonfin (gratis, va mejor con nuestro servidor y es la que soportamos) y mándale los pasos con guia_aparato. Al final, si una guía de GUÍAS CON FOTOS encaja con su caso, mándala con enviar_guia_fotos y dile en una frase que mire las capturas.',
     ...(aigReady().length ? ['- GUÍAS CON FOTOS (id: nombre → cuándo mandarla): ' + aigReady().map((g) => `${g.id}: ${g.name} → ${g.when}`).join(' | ')] : []),
     '- «Superó el límite de dispositivos de Premiere», «adquiera el desbloqueo», «Emby Premiere» o «comuníquese con el administrador»: no es su cuenta ni el servidor; es la app de Emby que usa (la oficial en Android TV o Fire TV, o una «mod»), que pide un pago. Díselo con calma y que se pase a Moonfin (gratis, no pide nada y va mejor): pregúntale el aparato si no lo sabes y guia_aparato; si hay una guía con fotos que encaje, mándala. No hace falta avisar al equipo.',
@@ -16334,9 +16605,13 @@ const AI_TOOLS = [
   { name: 'mostrar', d: 'Le envía al cliente una ficha del bot con botones. renovar: enlace de pago seguro para renovar. precios: tarifas. datos: su usuario y contraseña para entrar (se los manda el panel, tú no los ves). pantallas: aparatos conectados y cerrar los que sobran. guia: cómo poner la app en la tele o el móvil. servidor: cómo está su servidor. novedades: lo último que ha llegado. invitar: invitar a un amigo. mis_peticiones: cómo va lo que ha pedido. calidad: calidad de imagen. menu: menú principal. otra_cuenta: contratar otra cuenta para otra persona. video: el vídeo corto «Así funciona» (para quien pregunta cómo funciona o qué es esto). regalo: regalar una prueba gratis a un amigo. perfiles: por qué no hay perfiles y cómo van los favoritos. cambio_servidor: cómo cambiarse de servidor (con botón para pedirlo). paso_a_paso: le enseña a renovar o contratar paso a paso. buscar: cómo buscar pelis y series.', p: { opcion: { type: 'string', enum: Object.keys(AI_SHOW) } }, req: ['opcion'] },
   { name: 'ver_precios', d: 'Los precios de verdad (por pantallas y meses, con lo que sale al mes y lo que ahorra), las pantallas que tiene ahora, los meses recomendados y la promoción activa si la hay. Úsala cuando pregunte precios, qué plan le conviene, o quiera más pantallas o más tiempo.', p: {} },
   { name: 'boton_pago', d: 'Pone debajo de tu mensaje el botón «Renovar ahora» con su enlace de pago seguro (tarjeta o cripto). Úsalo cuando quiera renovar, pagar o su cuenta esté caducada. Tú explica en una o dos frases qué hacer.', p: {} },
+  { name: 'diagnostico_cortes', d: 'Mira por dentro por qué le corta: cómo va su servidor ahora, qué está viendo y en qué aparato, si se está convirtiendo y por qué, su prueba de velocidad, si hay una versión más ligera de esa peli, los arreglos que tocan y lo que mejor ha funcionado antes en casos iguales. Úsala SIEMPRE que se queje de cortes, parones, que se queda cargando o va lento, antes de proponer nada.', p: {} },
+  { name: 'apuntar_solucion', d: 'Apunta qué le has propuesto y si le ha funcionado, para aprender. Llámala con estado «probando» cuando le propongas un arreglo, y con «funciono» o «no_funciono» cuando te diga si mejora.', p: { arreglo: { type: 'string', description: 'El arreglo en pocas palabras (p. ej. «calidad a 1080p», «cable de red», «cambiar subtítulos», «reinstalar la app», «versión 1080p de la peli»)' }, estado: { type: 'string', enum: ['probando', 'funciono', 'no_funciono'] } }, req: ['arreglo', 'estado'] },
+  { name: 'pedir_cambio_servidor', d: 'Avisa al equipo para que le pase (a mano) al servidor que su prueba de velocidad dice que le va rápido. Úsala solo si diagnostico_cortes lo recomienda y el cliente está de acuerdo.', p: {} },
+  { name: 'prueba_velocidad', d: 'Le pone debajo de tu mensaje el botón para medir en 10 segundos lo que le llega desde su servidor (no su fibra en general). Úsala cuando se queja de cortes o lentitud con todo y su cuenta y el servidor están bien, o si dice que su internet va perfecto. El resultado le sale a él con qué hacer, y le llega al equipo.', p: {} },
   { name: 'reparar_cuenta', d: 'Revisa y resetea su cuenta en el servidor (tarda hasta un minuto) cuando no le va, no carga, se corta o no le deja entrar. Te devuelve qué ha encontrado y pone debajo de tu mensaje los botones «Ya funciona» y «Sigue igual». Tú se lo cuentas en tus palabras.', p: {} },
   { name: 'cambio_direccion', d: 'Si su servidor ha cambiado de dirección, le explica el cambio y le manda la dirección nueva con sus datos. Úsala cuando no le conecta o no encuentra el servidor y ver_cuenta dice direccionNueva=true.', p: {} },
-  { name: 'buscar_titulo', d: 'Busca si una película o serie está en su servidor y se lo enseña.', p: { titulo: { type: 'string', description: 'Título de la película o serie' } }, req: ['titulo'] },
+  { name: 'buscar_titulo', d: 'Busca si una película o serie está en su servidor y se lo enseña. Si el cliente da el año, un actor o más pistas, pásalo todo: el panel solo le dice «lo tenemos» si es esa misma.', p: { titulo: { type: 'string', description: 'Título como lo dice el cliente (sin el año)' }, anio: { type: 'number', description: 'Año, si lo sabes (lo dice él o lo deduces con seguridad por el actor)' }, titulo_original: { type: 'string', description: 'Título original o en inglés si lo conoces con seguridad (p. ej. «Sígueme el rollo» (2011) → «Just Go with It»). Los servidores a veces la tienen con ese nombre' } }, req: ['titulo'] },
   { name: 'pedir_titulo', d: 'Empieza la petición de una película o serie que no está. El panel le pregunta el servidor, le enseña las opciones de IMDb para que toque la suya (con año), las temporadas y el idioma, y llega al equipo con el enlace de IMDb. Pasa todo lo que sepas.', p: { titulo: { type: 'string', description: 'Título que pide (sin el año)' }, tipo: { type: 'string', enum: ['peli', 'serie', 'doc'] }, anio: { type: 'integer', description: 'Año, si lo ha dicho' } }, req: ['titulo'] },
   { name: 'fallo_contenido', d: 'Para avisar de una PELI o SERIE que falla (no arranca, tirones, se corta, sin sonido, subtítulos, idioma, imagen). Pasa todo lo que te haya dicho; si falta algo, te dice qué preguntarle. Con todo, le sale el resumen para confirmar y llega al equipo con el enlace de IMDb.', p: { tipo: { type: 'string', enum: ['peli', 'serie'] }, titulo: { type: 'string' }, temporada: { type: 'integer' }, capitulos: { type: 'string', description: 'Números exactos, por ejemplo «3, 5, 7-9»' }, problema: { type: 'string', enum: ['tirones', 'corta', 'noinicia', 'audio', 'subs', 'idioma', 'imagen', 'otro'] }, detalle: { type: 'string', description: 'Si problema es otro: qué le pasa' }, momento: { type: 'string', enum: ['ini', 'mid', 'fin', 'ns'] }, servidor: { type: 'string', description: 'Solo si tiene varias cuentas en distintos servidores' } } },
   { name: 'avisar_fallo', d: 'Apunta un fallo que NO es de una peli o serie concreta (un error de la app, algo que sigue sin funcionar después de reparar). Para pelis o series que fallan: fallo_contenido.', p: { descripcion: { type: 'string', description: 'Qué le pasa, con sus palabras' } }, req: ['descripcion'] },
@@ -16403,16 +16678,46 @@ async function aiTool(name, a, chat, list, msg, st, text) {
     return `${r.fixed ? `Reparada: había ${r.fixed === 1 ? 'una cosa mal' : r.fixed + ' cosas mal'} en su cuenta y ya está bien.` : 'Revisada y reseteada: en el servidor está todo bien.'} Dile que espere un minuto, cierre la app del todo, la abra otra vez y pruebe. Debajo de tu mensaje salen los botones «Ya funciona» y «Sigue igual». Pregúntale si ya le va.`;
   }
   if (name === 'cambio_direccion') { if (await hostNewSay(chat, list, true)) return sent('explicación del cambio de dirección con su dirección nueva y sus datos'); return 'Su servidor no ha cambiado de dirección. Sigue con reparar_cuenta.'; }
-  if (name === 'buscar_titulo') { // v479: la IA sabe si está o no (si no está, no le mandamos el «no lo tenemos»: le ofrece pedirla)
+  if (name === 'diagnostico_cortes') { // v502
+    const c = bestAcc(list.filter((x) => !x.demo && x.status === 'active')) || bestAcc(list); if (!c) return 'No tiene cuenta activa: usa ver_cuenta.';
+    tgTyping(chat); const r = await cutDiag(chat, c);
+    return `Diagnóstico (solo para ti, NO se lo copies): ${JSON.stringify(r)}\nCómo contestarle: explícale con palabras normales lo que has visto (por ejemplo «ya veo, estás viendo X en 4K en tu Fire TV, y esa versión pide mucha velocidad»), sin tecnicismos y sin echarle la culpa («lo miramos juntos»). Propón primero lo que más ha funcionado en casos así y lo que no se ha probado ya; UN solo paso cada vez y pregunta si mejora. Al proponerlo, apuntar_solucion con estado «probando». Si no ha hecho la prueba y no está claro, prueba_velocidad. Si ya se probó todo y sigue, pasar_a_persona.`;
+  }
+  if (name === 'apuntar_solucion') { // v502: así aprende
+    const f = str(a.arreglo, 80), e = String(a.estado || ''); if (!f) return 'Falta el arreglo.';
+    const d = tkDiag.get(String(chat)) || (() => { const n = { at: Date.now(), cid: (bestAcc(list) || {}).id, key: 'Otro|sin datos', tried: [], pending: null }; tkDiag.set(String(chat), n); return n; })();
+    if (e === 'probando') { d.pending = f; return 'Apuntado. Cuando te diga si mejora, vuelve a llamarla con «funciono» o «no_funciono».'; }
+    const c = db.clients.find((x) => x.id === d.cid) || bestAcc(list); d.pending = null; await lock(async () => { cutLearnAdd(chat, c, f, e === 'funciono'); saveDb(); });
+    return e === 'funciono' ? 'Apuntado ✅. Alégrate con él en una frase y que disfrute.' : 'Apuntado. Propón el siguiente arreglo que no se haya probado (uno solo), o si ya no quedan, pasar_a_persona.';
+  }
+  if (name === 'pedir_cambio_servidor') { // v503
+    const c = bestAcc(list.filter((x) => !x.demo && x.status === 'active')) || bestAcc(list), r = c && c.speedLast && c.speedLast.route;
+    if (!r) return 'No hay una prueba que diga que otro servidor le va mejor. Primero prueba_velocidad.';
+    const to = db.servers.find((x) => x.id === r.id), s = c && db.servers.find((x) => x.id === c.serverId); if (!to) return 'Ese servidor ya no está. pasar_a_persona.';
+    notifyStaff('quality', `🔀 ${c.panelName} (${c.embyName}) quiere que le pases de servidor por los cortes.\nEn ${s ? s.name : 'su servidor'} le llegan ${Math.round(c.speedLast.oi || 0)} Mbps y en ${to.name} ${Math.round(r.mbps)}.\nCámbiale tú en el panel (su ficha › Cambiar de servidor) y mándale la dirección nueva.`); // v504: sin botón, lo cambias tú
+    await lock(async () => { addLog('aviso', c, `🔀 Pide cambio de servidor a ${to.name} por los cortes`, null); saveDb(); });
+    return `Avisado el equipo. Dile que en cuanto le pasen al servidor nuevo le llegará un mensaje con la dirección nueva para ponerla en la app (mismo usuario y contraseña) ${tkNight() ? 'mañana a primera hora' : 'en un rato'}, y que con eso se acaban los cortes.`;
+  }
+  if (name === 'prueba_velocidad') { // v501
+    const c = bestAcc(list.filter((x) => !x.demo && x.status === 'active')) || bestAcc(list);
+    if (!c || !spSrv(c)) return 'La prueba no está disponible para su servidor. Sigue con los otros pasos.';
+    const bz = tkBizAls.getStore(), link = await lock(async () => spCreate(c, null, bz ? { chat: String(bz.chat), bc: bz.bc, ids: [...bz.ids] } : { chat: String(chat), ids: list.map((x) => x.id) })); st.kb.push([{ text: '📶 Hacer la prueba de velocidad', url: link }]);
+    return 'Listo: debajo de tu mensaje le sale «📶 Hacer la prueba de velocidad». Dile en 1 o 2 frases que lo toque desde el aparato donde ve (o el móvil en el mismo wifi), que tarda 10 segundos y que así vemos si le llega bien la imagen desde nuestro servidor, que no es lo mismo que la velocidad de su fibra. El resultado le sale en la pantalla con qué hacer.';
+  }
+  if (name === 'buscar_titulo') { // v479 / v500: busca con el título del cliente y el original, y solo dice «lo tenemos» si es la misma
     const t = str(a.titulo, 80); if (!t) return 'Falta el título.'; if (!alive) return 'Su cuenta está caducada. Usa boton_pago.';
+    const orig = str(a.titulo_original, 80), yr = Number(a.anio) >= 1920 && Number(a.anio) <= 2040 ? Number(a.anio) : 0;
     const live = list.filter((c) => c.status === 'active' && c.embyId && !cliTv(c));
     if (!live.length) { await botSearch(chat, list, t); return sent(`búsqueda de «${t}»`); }
     let found = [], failed = 0; const seen = new Set();
-    for (const c of live.filter((x, i, arr) => arr.findIndex((y) => y.serverId === x.serverId) === i).slice(0, 2)) { try { for (const x of await searchFor(c, t)) { const k = String(x.name).toLowerCase() + '|' + (x.year || ''); if (!seen.has(k)) { seen.add(k); found.push(x); } } } catch { failed++; } }
+    for (const c of live.filter((x, i, arr) => arr.findIndex((y) => y.serverId === x.serverId) === i).slice(0, 2)) for (const q of [t, orig].filter((x, i, arr) => x && arr.findIndex((y) => srchNorm(y) === srchNorm(x)) === i)) { try { for (const x of await searchFor(c, q)) { const k = String(x.name).toLowerCase() + '|' + (x.year || ''); if (!seen.has(k)) { seen.add(k); found.push(x); } } } catch { failed++; } }
     if (!found.length && failed) return 'Ahora mismo no se ha podido buscar (el servidor no contesta). Díselo y que lo pruebe en un rato.';
-    if (!found.length) { botStat('miss', live[0]); botMiss(t, live[0]); return `NO está «${t}» en su servidor (ni nada parecido). Díselo en una frase y ofrécele pedirla: si dice que sí (o ya lo pidió claramente), pedir_titulo con ese título. Si crees que lo escribió mal, pregúntale el título exacto o en inglés.`; }
-    await botSearch(chat, list, t);
-    return `SÍ está. Le ha salido la ficha con la carátula. Encontrado: ${found.slice(0, 6).map((x) => `${x.name}${x.year ? ' (' + x.year + ')' : ''} · ${x.type}`).join('; ')}. Si buscaba una temporada o capítulos concretos, eso el buscador no lo sabe: si dice que le faltan, pedir_titulo. No repitas la ficha: como mucho una frase.`;
+    const want = `«${t}»${yr ? ' (' + yr + ')' : ''}`;
+    if (!found.length) { botStat('miss', live[0]); botMiss(t, live[0]); return `NO está ${want} en su servidor (ni nada parecido). Díselo en una frase y ofrécele pedirla: si dice que sí (o ya lo pidió claramente), pedir_titulo con ese título${yr ? ' y el año' : ''}. Si crees que lo ha escrito mal, pregúntale cómo se escribe.`; }
+    const same = found.filter((x) => srchSame(x, [t, orig], yr));
+    if (!same.length) { botStat('miss', live[0]); botMiss(t, live[0]); return `NO está ${want}. Lo que sale al buscar es otra cosa: ${found.slice(0, 4).map((x) => `${x.name}${x.year ? ' (' + x.year + ')' : ''}`).join('; ')}. NO es la que busca: no se la enseñes ni digas «lo tenemos». Dile con naturalidad que esa no la tenemos y ofrécele pedirla (pedir_titulo con el título${yr ? ' y el año' : ''}).`; }
+    await botSearch(chat, list, t, same);
+    return `SÍ está. Le ha salido la ficha con la carátula. Encontrado: ${same.slice(0, 6).map((x) => `${x.name}${x.year ? ' (' + x.year + ')' : ''} · ${x.type}`).join('; ')}. Si buscaba una temporada o capítulos concretos, eso el buscador no lo sabe: si falta algo, pedir_titulo con el título y la temporada. No repitas lo que dice la ficha: como mucho una frase.`;
   }
   if (name === 'pedir_titulo') {
     const t = str(a.titulo, 80); if (!alive) return 'Su cuenta está caducada. Usa mostrar(renovar).';
@@ -16469,15 +16774,17 @@ async function aiTool(name, a, chat, list, msg, st, text) {
   }
   if (name === 'invitar_amigo') { // v476
     const c = bestAcc(list.filter((x) => !x.demo && x.status === 'active')) || bestAcc(list);
-    if (!c || !refCanInvite(c) || !refNow().on) { if (/invit|recomend|amig/i.test(String(text || ''))) { await botReply(chat, 'invitar', list); return sent('cómo invitar a un amigo'); } return 'Ahora no toca ofrecerlo (no tiene invitación disponible). No lo menciones.'; }
+    if (!c || !refCanInvite(c) || !refNow().on) { if (/invit|recomend|amig|c[oó]digo|navidad|promo/i.test(String(text || ''))) { await botReply(chat, 'invitar', list); const why = c ? refWhyNot(c) : 'nocuenta'; return why ? `Ya le ha salido el mensaje que explica por qué todavía no puede invitar (${why === 'nuevo' ? 'su cuenta aún no tiene un pago de 3 meses o más' : why === 'inactiva' ? 'su cuenta no está activa' : why === 'demo' ? 'está en prueba' : 'aún no ha hecho su primer pago'}). NO lo repitas ni inventes otros motivos (nada de días que le quedan). Como mucho una frase cariñosa: que nos encanta que quiera traer amigos y que en cuanto se active le avisamos. Si insiste o no lo entiende, pasar_a_persona.` : sent('cómo invitar a un amigo'); } return 'Ahora no toca ofrecerlo (no tiene invitación disponible). No lo menciones.'; }
     const asked = /invit|recomend|amig|c[oó]digo/i.test(String(text || ''));
     if (!asked && !aiInviteOk(c)) return 'Ahora no toca ofrecerlo (ya se le ofreció hace poco o no es buen momento). No lo menciones.';
     const { kb, info } = await aiInviteInfo(c); st.kb.push(...kb);
     await lock(async () => { c.aiInvAt = new Date().toISOString(); saveDb(); });
+    if (asked) return `Listo: debajo de tu mensaje le sale el botón «📤 Invitar a un amigo» (manda su invitación con su código a quien elija). Datos: ${JSON.stringify(info)}. Te lo ha pedido él: muéstrate encantado y agradecido de que nos recomiende${info.promocion && info.promocion.nombre ? ` y nombra la promoción («${info.promocion.nombre}»${info.promocion.hasta ? ', hasta el ' + info.promocion.hasta : ''})` : ''}. En 2 o 3 frases cálidas: lo que se lleva su amigo y lo que gana él, y que ${info.amigosQuePuedeInvitar ? `puede invitar hasta a ${info.amigosQuePuedeInvitar} amigos y cada uno le suma su regalo` : 'cada amigo que traiga le suma otro regalo, sin límite'}: anímale a mandárselo a varios. Dile que toque el botón y elija a quién; y que si a algún amigo le cuesta, que escriba aquí al bot y le ayudamos en todo.`;
     return `Listo: debajo de tu mensaje le sale el botón «📤 Invitar a un amigo» (le manda su invitación con su código a quien elija). Datos: ${JSON.stringify(info)}. Díselo en 1 o 2 frases naturales, sin presión, con lo que se lleva cada uno.`;
   }
   if (name === 'pasar_a_persona') {
-    const res = str(a.resumen, 600) || 'Quiere hablar con una persona.', r = tkNight(); st.hand = true; aiDay().hand++;
+    const dg = tkDiag.get(String(chat)), dgt = dg && Date.now() - dg.at < 3 * 3600000 ? `\n\n🩺 Diagnóstico de cortes: ${(dg.lines || []).join(' ')}${dg.tried && dg.tried.length ? `\n🔧 Ya probado: ${dg.tried.join('; ')}` : ''}` : ''; // v502: el caso hecho
+    const res = (str(a.resumen, 600) || 'Quiere hablar con una persona.') + dgt, r = tkNight(); st.hand = true; aiDay().hand++;
     if (!tkInBiz()) await tkToStaff(chat, list, `🤖 Resumen de la IA: ${res}\n\n💬 Su último mensaje: ${String(text || '').slice(0, 500)}`, (msg && msg.from) || {});
     else { const c = bestAcc(list); try { notifyStaff('payments', `🤖 ${c ? c.panelName : 'Un cliente'} necesita que le contestes tú en tu chat privado: ${res}`, { owner: c && c.ownerId }); } catch { /* nada */ } }
     return `Hecho: ya se lo he pasado al equipo. ${r ? `Ahora está cerrado: una persona le contesta ${r.when} a partir de las ${r.open}.` : 'Una persona le contesta por aquí en un rato.'} Díselo en una o dos frases amables, sin prometer nada más.`;
@@ -17081,7 +17388,7 @@ const aiView = () => {
     provs: Object.fromEntries(Object.entries(AI_PROV).map(([id, p]) => [id, { name: p.name, base: p.base, model: p.model, pin: p.pin, pout: p.pout, keyUrl: p.keyUrl, note: p.note, fmt: p.fmt }])),
     model: aiModel(c), base: aiBase(c), provName: P.name, paused: c.on ? aiPausedWhy() : '', today: d, month: Math.round(aiMonthUsd() * 10000) / 10000, days, log: (aiUse().log || []).slice(0, 60) };
 };
-route('GET', '/api/ai', SUPER, () => ({ ...aiView(), know: (db.aiKnow || []).slice(0, 100), sug: (db.aiKnowSug || []).slice(0, 40), memos: db.clients.reduce((n, c) => n + ((c.aiMemo || []).length ? 1 : 0), 0) })); // v490: + lo que ha aprendido · v491: + para enseñar
+route('GET', '/api/ai', SUPER, () => ({ ...aiView(), know: (db.aiKnow || []).slice(0, 100), sug: (db.aiKnowSug || []).slice(0, 40), memos: db.clients.reduce((n, c) => n + ((c.aiMemo || []).length ? 1 : 0), 0), cuts: Object.entries(cutL()).map(([k, m]) => ({ k, fixes: Object.entries(m).map(([f, v]) => ({ f, ok: v.ok || 0, ko: v.ko || 0 })).sort((a, b) => b.ok - a.ok || a.ko - b.ko).slice(0, 5), n: Object.values(m).reduce((t, v) => t + (v.ok || 0) + (v.ko || 0), 0) })).sort((a, b) => b.n - a.n).slice(0, 12) })); // v490 · v502: + lo aprendido de los cortes: + lo que ha aprendido · v491: + para enseñar
 route('POST', '/api/ai/sug/:id', SUPER, ({ me, params, body }) => lock(async () => { // v491: enseñar (tal cual o corregida) o descartar una respuesta tuya
   const g = (db.aiKnowSug || []).find((x) => x.id === params.id); if (!g) throw new HttpError(404, 'Ya no está.');
   db.aiKnowSug = db.aiKnowSug.filter((x) => x.id !== params.id);
@@ -17725,6 +18032,7 @@ const server = http.createServer(async (req, res) => {
     if (SUPERSEDED && req.method !== 'GET' && req.method !== 'HEAD') return send(res, 503, { error: 'El panel se está actualizando. Espera unos segundos y vuelve a intentarlo.' });
     if ((pathname === '/condiciones' || pathname === '/privacidad') && req.method === 'GET') return condPage(res); // v368
     if (pathname.startsWith('/pagar/') && (req.method === 'GET' || req.method === 'POST')) return await cpRoute(req, res, pathname);
+    if (pathname.startsWith('/velocidad/') && (req.method === 'GET' || req.method === 'POST')) return await spPage(req, res, pathname); // v501
     if (pathname.startsWith('/cripto/') && req.method === 'GET') return usdcCreditPage(res, pathname); // v315
     if (req.method === 'POST' && pathname.startsWith('/api/ai-guide-upload/')) return await aigUpload(req, res, decodeURIComponent(pathname.slice('/api/ai-guide-upload/'.length))); // v481
     if (req.method === 'GET' && /^\/api\/ai-guide-img\/[\w]+\/\d+$/.test(pathname)) { const [, , , gid, gn] = pathname.split('/'); return aigImg(req, res, gid, gn); } // v481
