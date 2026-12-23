@@ -6532,6 +6532,9 @@ function aiKnowCard(a, c) {
     <div class="gr-b"><label class="f">Tus notas <span class="muted small">(lo que quieras que sepa: horarios, avisos, cómo lo hacéis vosotros…)</span>
       <textarea id="aiNotes" rows="5" maxlength="3000" placeholder="Ejemplos:&#10;- El servidor 236 se reinicia los sábados a las 4 de la mañana: si no va a esa hora, que espere 10 minutos.&#10;- Los cambios de servidor los hacemos solo al renovar.">${esc(c.notes || '')}</textarea></label>
       <button type="button" class="btn primary" data-act="ai-save" data-k="notes">Guardar notas</button>
+      <label class="f" style="margin-top:16px">🛠️ Problemas y soluciones <span class="muted small">(cómo arregláis los fallos de siempre: error de reproducción, no deja entrar, apps… La IA lo sigue paso a paso)</span>
+      <textarea id="aiSop" rows="10" maxlength="8000">${esc(c.sop || '')}</textarea></label>
+      <button type="button" class="btn primary" data-act="ai-save" data-k="sop">Guardar problemas y soluciones</button>
       ${sug ? `<h4 class="iv-h" style="margin-top:16px">💡 Para enseñar <span class="muted small">(${(a.sug || []).length})</span></h4><p class="muted small">Respuestas tuyas a clientes. Si sirven para más gente, pulsa <b>✅ Enseñar</b> y la IA contestará así. Si era algo personal de ese cliente, <b>✖️ No</b>.</p>${sug}` : ''}
       ${miss ? `<h4 class="iv-h" style="margin-top:16px">❓ Lo que no supo contestar</h4><p class="muted small">Enséñale qué responder y la próxima vez lo hará ella.</p>${miss}` : ''}
       <p class="muted small" style="margin-top:14px">🧠 Recuerda lo hablado con cada cliente: ahora tiene notas de <b>${a.memos || 0}</b> ${a.memos === 1 ? 'cliente' : 'clientes'} (su aparato, sus problemas y cómo se arreglaron…) y no las olvida.</p>
@@ -6550,6 +6553,7 @@ function aiSave(el) {
   const f = $('#aiForm'), l = $('#aiLim'), b = {};
   if (el.dataset.k === 'extra') { const x = $('#aiExtra'); b.back = x.elements.back.checked; b.demo = x.elements.demo.checked; b.invite = x.elements.invite.checked; b.guest = x.elements.guest.checked; b.soon = x.elements.soon.checked; b.daily = x.elements.daily.checked; for (const k of ['wb', 'why', 'thanks', 'hola', 'hold', 'memo', 'autoLearn']) if (x.elements[k]) b[k] = x.elements[k].checked; /* v489 · v517 */ b.audio = x.elements.audio.checked; b.audioProv = x.elements.audioProv.value; if (x.elements.audioKey.value.trim()) b.audioKey = x.elements.audioKey.value.trim(); }
   else if (el.dataset.k === 'notes') { b.notes = $('#aiNotes').value; } // v490
+  else if (el.dataset.k === 'sop') { b.sop = $('#aiSop').value; } // v524
   else if (el.dataset.k === 'lim') { b.who = l.elements.who.value; b.biz = l.elements.biz.checked; for (const k of ['perDay', 'dayMax', 'monthUsd']) b[k] = l.elements[k].value; }
   else { b.prov = f.elements.prov.value; b.model = f.elements.model.value; b.base = f.elements.base.value; if (f.elements.key.value.trim()) b.key = f.elements.key.value.trim(); b.on = f.elements.on.checked; }
   el.disabled = true;
@@ -9226,6 +9230,9 @@ document.addEventListener('submit', async (e) => {
 /* ---------- Novedades: lo que ha ido cambiando en el panel (lo más nuevo arriba) ---------- */
 let MAIN_PANEL = true; /* v404: false en los paneles alquilados */
 const NEWS = [
+  { v: 524, d: '2026-12-23', items: [], own: ['🛠️ La IA ya sabe cómo soluciona el equipo los problemas de siempre: «error de reproducción» (si es una película, todo o una caída general), «no me deja entrar», qué app usar en cada aparato (Moonfin), básico o 4K, una cuenta en varias casas y créditos al borrar cuentas', '✏️ Lo tienes en IA → Lo que la IA debe saber → «Problemas y soluciones»: puedes cambiarlo cuando quieras'] },
+  { v: 523, d: '2026-12-23', items: [], own: ['☁️ Hoja de la nube nueva: todos los precios juntos arriba, con lo que pagaría en cada caso (solo la nube 300 €, con panel 325 €, montada por vosotros: el primer mes 360 € y después 330 €), y las condiciones cortas y claras debajo'] },
+  { v: 522, d: '2026-12-23', items: [], own: ['📺 Pantallas: la IA sabe que un revendedor puede dar 1, 2 o hasta 4 pantallas a cada cliente, y que con 4 se gasta el doble de créditos (el panel lo cobra solo). Ya no lo pasa al equipo', '🎁 Si la conversación va de revender, la prueba que ofrece es siempre la de revendedor (24 h con 4K), no la normal de 4 horas'] },
   { v: 521, d: '2026-12-23', items: [], own: ['🔘 Cuando la IA hace elegir al cliente, le pone botones con las respuestas («Que me lo montéis vosotros» / «Lo monto yo»): el cliente toca una y no hay líos', '🧭 Si el cliente contesta solo «tú» o «vosotros», la IA lo entiende desde su punto de vista (= vosotros, el equipo), y si no está claro vuelve a preguntar con botones'] },
   { v: 520, d: '2026-12-23', items: [], own: ['🧠 La IA sabe qué nube ofrecer a cada uno: con pocos clientes, la nube a 100 € por servidor con vuestro montaje; con muchos, el token de 300 € (que se monta él, o se lo montáis vosotros con montaje y mantenimiento). Pregunta siempre cuántos clientes tiene antes de recomendar'] },
   { v: 518, d: '2026-12-23', items: [], own: ['🗂️ Carta de opciones nueva: clara, ordenada y bonita (negritas y recuadros), con los precios de ahora y una sola cifra para empezar como revendedor (50 créditos, o 20 si tiene pocos clientes)', '🔗 Arreglado: «€/mes» salía en azul como si fuera un comando; ahora pone «€ al mes» en todas las hojas'] },
