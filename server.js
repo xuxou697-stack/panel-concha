@@ -11211,6 +11211,24 @@ async function bizRenGo(chat, from, c) {
   await bizWait(500);
   return tkBizRun(cn.id, chat, [c], () => tkGuideStart(chat, [c], c)); // el paso a paso de siempre (4 pasos, «No me sale», aviso a los 15 min…)
 }
+/** v530: saca usuario y contraseña de lo que escriba el cliente, lo mande como lo mande */
+function bizCredScan(text) {
+  const raw = String(text || '').replace(/[«»"'`*_]/g, ' ');
+  const cand = new Set();
+  for (let t of raw.split(/\s+/)) {
+    t = t.replace(/^[^\p{L}\p{N}@]+/u, ''); if (!t) continue; // quita emojis y símbolos del principio
+    const vs = [t, t.replace(/[.,;!?]+$/, '')]; const i = t.search(/[:=]/); if (i >= 0) { const r = t.slice(i + 1); vs.push(r, r.replace(/[.,;!?]+$/, '')); }
+    for (const v of vs) if (v && v.length <= 80) cand.add(v);
+  }
+  const low = new Map([...cand].map((v) => [v.toLowerCase().replace(/^@/, ''), v]));
+  const users = db.clients.filter((c) => !c.demo && [c.embyName, c.email].filter(Boolean).some((v) => low.has(String(v).toLowerCase())));
+  if (!users.length) return null;
+  const ok = users.filter((c) => c.password && cand.has(String(c.password)));
+  if (ok.length) { const c = ok.find((y) => y.status !== 'trash') || ok[0]; const u = [c.embyName, c.email].filter(Boolean).find((v) => low.has(String(v).toLowerCase())); return { user: low.get(String(u).toLowerCase()), pass: String(c.password), c }; }
+  const c = users[0], u = [c.embyName, c.email].filter(Boolean).find((v) => low.has(String(v).toLowerCase()));
+  const m = raw.match(/(?:contrase(?:ñ|n)a|password|passw|pass|clave|pwd)\s*[:=]?\s*(\S+)/i);
+  return { user: low.get(String(u).toLowerCase()), pass: m ? m[1] : '' };
+}
 async function bizRenTry(chat, from, text) {
   const x = bizSt()[String(chat)] || {}, w = x.wait; if (!w) return;
   const toks = String(text || '').replace(/[«»"']/g, ' ').split(/\s+/).map((t) => t.replace(/[.,;!?]+$/, '')).filter(Boolean);
@@ -11221,6 +11239,10 @@ async function bizRenTry(chat, from, text) {
     if (w.tries >= 4) { delete x.wait; x.tri = w.host ? { t: 'ot', a: '', b: '', extra: `Le falla (cambio de dirección del servidor), pero no consiguió darnos su usuario y contraseña (usuario que probó: ${String(w.user || toks[0] || '?').slice(0, 30)})`, at: new Date().toISOString() } : w.pet ? { t: 'ot', a: '', b: '', extra: `Quiere pedir contenido${w.t ? ` («${w.t}»)` : ''}, pero no consiguió darnos su usuario y contraseña (usuario que probó: ${String(w.user || toks[0] || '?').slice(0, 30)})`, at: new Date().toISOString() } : { t: 'pay', a: 'ren', b: '', extra: `No consiguió darnos su usuario y contraseña (usuario que probó: ${String(w.user || toks[0] || '?').slice(0, 30)})`, at: new Date().toISOString() }; saveDb(); return bizHandoff(chat, from, w.host ? '🔁 no le va (dirección antigua)' : w.pet ? '🙋 quiere pedir una peli o serie' : '🔄 quiere renovar'); }
     return bizSend(chat, msg + `\n\n<i>${4 - w.tries === 1 ? 'Te queda 1 intento y luego te ayuda una persona 🙂' : ''}</i>`.replace(/\n\n<i><\/i>$/, ''), kb);
   };
+  { // v530: aunque lo mande con etiquetas («usuario: … Password: …»), copiado de nuestro mensaje (Host, Port…) o todo junto, buscamos su usuario y su contraseña
+    const sc = bizCredScan(text);
+    if (sc && sc.user) { toks.length = 0; toks.push(sc.user); if (sc.pass) toks.push(sc.pass); else w.user = ''; words.length = 0; }
+  }
   // no nos da los datos (escribe otra cosa): insistimos con cariño
   if (!toks.length || toks.length > 3 || /\b(no se|ni idea|no lo se|no me acuerdo|no recuerdo|que es eso|para que|no tengo)\b/.test(words.join(' '))) {
     if (/\b(no me acuerdo|no recuerdo|no lo se|no se|ni idea|no tengo)\b/.test(words.join(' '))) return bizCallback({ message: { chat: { id: chat }, message_id: 0 }, from, data: 'bz:rnx', id: '' });
