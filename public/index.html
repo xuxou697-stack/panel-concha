@@ -2458,6 +2458,8 @@ body{--pc:var(--brand,#3fa9f5)} body.jf{--pc:#a46bff} body.px{--pc:#e5a00d}
 .fu-bottom{display:flex;justify-content:center;margin:16px 0 0}
 .ak-k{display:flex;gap:10px;justify-content:space-between;align-items:flex-start;padding:9px 0;border-top:1px dashed var(--line,#1f2937)}.ak-k>div{min-width:0;overflow-wrap:anywhere}
 .ak-fix{margin-top:6px}
+.vpay{border:1px solid rgba(148,163,184,.3);background:rgba(148,163,184,.08);color:inherit;border-radius:99px;padding:4px 10px;font:inherit;font-size:12.5px;cursor:pointer}.vpay.on{border-color:rgba(245,158,11,.55);background:rgba(245,158,11,.12)}
+.ld-r{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid rgba(148,163,184,.15)}.ld-r:first-of-type{border-top:0}.ld-r>div:first-child{display:flex;flex-direction:column;gap:2px;font-size:14px}.ld-r small{color:var(--muted,#94a3b8)}.ld-r.done{opacity:.6}.ld-b{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.ld-b input{max-width:150px}
 .cut-r{display:flex;flex-direction:column;gap:4px;padding:10px 0;border-top:1px solid rgba(148,163,184,.15)}.cut-r:first-of-type{border-top:0}.cut-f{display:flex;gap:10px;font-size:13.5px;color:var(--muted,#94a3b8)}.cut-f i{font-style:normal;min-width:64px;color:inherit;opacity:.9}
 .diag-open{margin-top:8px}.dg-v{display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:14px;margin-bottom:10px;font-size:15px}.dg-v em{font-style:normal;font-size:22px}.dg-v.bad{background:rgba(248,113,113,.12);border:1px solid rgba(248,113,113,.35)}.dg-v.warn{background:rgba(251,191,36,.1);border:1px solid rgba(251,191,36,.3)}.dg-v.good{background:rgba(74,222,128,.1);border:1px solid rgba(74,222,128,.3)}
 .dg-l{margin:0 0 6px;padding-left:4px;list-style:none;line-height:1.5;font-size:14px}.dg-l li{margin:4px 0}.dg-h{margin:16px 0 8px;font-size:14px}.dg-now{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border-radius:12px;background:rgba(148,163,184,.08);margin-bottom:6px;font-size:13.5px}.dg-now span{color:var(--muted,#94a3b8)}.dg-btns{display:flex;flex-wrap:wrap;gap:8px}.dg-up .inrow{display:flex;gap:8px}.dg-up input{max-width:140px}
@@ -4005,7 +4007,8 @@ const socToast = (r) => (r && r.soc ? ` · 📒 ${eur(r.soc.amount)} para ${r.so
 document.addEventListener('input', (e) => { if (e.target.name === 'socAmount') e.target.dataset.touched = '1'; });
 document.addEventListener('input', (e) => { if (e.target.id === 'aiAskQ') S.aiAskQ = e.target.value; }); // v484
 document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'aiAskQ') { e.preventDefault(); aiAskGo(e.target.value); } });
-document.addEventListener('change', (e) => {
+document.addEventListener('change', (e) => { // v511: fecha de un interesado
+  const t = e.target; if (t && t.dataset && t.dataset.act === 'ld-date') { api('POST', `/api/leads/${t.dataset.id}`, { date: t.value }).then(() => toast('📅 Fecha cambiada'), (er) => toast(er.message, true)); return; }
   const f = e.target.form; if (!f || !f.querySelector('[data-socf]')) return;
   if (e.target.name === 'months' || e.target.name === 'screens') { const a = f.elements.socAmount; if (a && !a.dataset.touched && f.elements.months && f.elements.screens) a.value = socPrice(+f.elements.months.value, +f.elements.screens.value); }
   if (e.target.name === 'ownerId') { const o = S.d.users.find((u) => u.id === +e.target.value), box = f.querySelector('[data-socf]'); box.hidden = !!(o && o.role !== 'super' && o.role !== 'admin'); }
@@ -6445,6 +6448,8 @@ function vIaBot() {
       <div class="gr-b">${days ? `<div class="tw"><table class="tbl"><thead><tr><th>Día</th><th>Mensajes</th><th>A una persona</th><th>Fallos</th><th>Gasto aprox.</th></tr></thead><tbody>${days}</tbody></table></div>` : '<p class="muted">Aún nada.</p>'}<p class="muted small">El gasto es aproximado (con los precios de la lista). El de verdad lo ves en la web de tu IA.</p></div></form>
     ${aiKnowCard(a, c)}
     ${aiCutCard(a)}
+    ${aiResCard(a)}
+    ${aiLeadCard(a)}
     <form class="gr-card c3 on" onsubmit="return false"><div class="gr-h"><span class="gr-i">📝</span><div><h3>Lo que ha hecho</h3><p>Los últimos mensajes: lo que escribió el cliente, lo que contestó y qué herramientas usó.</p></div></div>
       <div class="gr-b">${log}${(a.log || []).length ? '<p><button type="button" class="btn sm" data-act="ai-logclr">Borrar la lista</button></p>' : ''}</div></form></div>`;
 }
@@ -6489,6 +6494,27 @@ document.addEventListener('change', async (ev) => { const inp = ev.target; if (!
     try { const r = await fetch('/api/ai-guide-upload/' + inp.dataset.aig, { method: 'POST', headers: { 'x-aig-upload': '1', 'Content-Type': f.type || 'image/jpeg' }, body: f, credentials: 'same-origin' }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'No se pudo subir'); n++; } catch (e) { toast(e.message, true); break; } }
   if (n) toast(`✅ ${n === 1 ? 'Foto subida' : n + ' fotos subidas'}`); S.ai = null; render(); });
 /* v490: lo que la IA debe saber (tus notas) y las respuestas que le has enseñado */
+/* v511: interesados que se lo están pensando (la IA los apunta y te avisa el día que toca) */
+function aiLeadCard(a) {
+  const L = (a.leads || []).filter((l) => !l.done), D = (a.leads || []).filter((l) => l.done).slice(0, 5);
+  const row = (l) => `<div class="ld-r${l.done ? ' done' : ''}"><div><b>${esc(l.name)}</b>${l.user ? ` <a href="https://t.me/${esc(l.user)}" target="_blank" rel="noopener">@${esc(l.user)}</a>` : ''}<span>${esc(l.note || '')}</span><small>${l.clients ? `👥 ${l.clients} clientes · ` : ''}${l.option ? esc(l.option.replace(/_/g, ' ')) + ' · ' : ''}dijo «${esc(l.when || 'más adelante')}» · 📅 ${esc(l.date || '')}</small></div><div class="ld-b">${l.done ? `<button type="button" class="btn sm ghost" data-act="ld-del" data-id="${l.id}">Quitar</button>` : `<input type="date" value="${esc(l.date || '')}" data-act="ld-date" data-id="${l.id}"><button type="button" class="btn sm" data-act="ld-done" data-id="${l.id}">✅ Hecho</button>`}</div></div>`;
+  return `<section><h2>🤝 Interesados</h2><div class="panel pad">${L.length || D.length ? `<p class="muted small" style="margin:0 0 8px">Los que se lo están pensando. El día que dijeron, te aviso en el grupo para que les escribas tú. Puedes cambiar la fecha o marcarlo hecho.</p>${L.map(row).join('')}${D.length ? `<p class="muted small" style="margin:12px 0 4px">Hechos</p>${D.map(row).join('')}` : ''}` : '<p class="muted small" style="margin:0">Todavía nadie. Cuando un futuro revendedor o cliente de la nube diga «te digo en febrero», la IA lo apunta aquí y ese día te avisa.</p>'}</div></section>`;
+}
+/* v505: futuros revendedores: lo que la IA les puede contar */
+function aiResCard(a) {
+  const r = a.res || { on: true, text: '' };
+  const ph = 'Escribe aquí lo que quieras que sepa. Por ejemplo:\n• Recarga mínima: 10 créditos.\n• Los créditos no caducan.\n• Cada cuánto recargar: cuando quieras, según tus ventas.\n• Os damos soporte por Telegram y un grupo de novedades.\n• Para empezar: te creamos el panel en el momento.';
+  return `<section><h2>🤝 Futuros revendedores</h2><div class="panel pad">
+    <label class="gr-sw"><input type="checkbox" data-act="ai-res-on"${r.on ? ' checked' : ''}><span class="sw"></span><b>Que la IA conteste a quien quiere ser revendedor</b></label>
+    <p class="muted small">Contesta con los datos reales del panel: los créditos que gasta cada cuenta, el precio del crédito y los paquetes, si puede dar demos y cuánto contenido hay y entra cada semana. Lo que no sepa no se lo inventa: te lo pasa, y cuando contestas tú, lo aprende (en «💡 Para enseñar»).</p>
+    <label class="gr-sw"><input type="checkbox" data-act="ai-res-trial"${r.trial !== false ? ' checked' : ''}><span class="sw"></span><b>Prueba especial para futuros revendedores (24 h con 4K)</b></label>
+    <label class="f">🗂️ Carta con todas las opciones <span class="muted">(la manda tal cual a quien pide precios sin saber aún qué quiere)</span><textarea id="aiResCarta" rows="8" maxlength="3800">${esc(r.carta || '')}</textarea></label>
+    <label class="f">📄 Hoja de precios para revendedores <span class="muted">(la IA la manda tal cual cuando preguntan por precios o condiciones)</span><textarea id="aiResSheet" rows="8" maxlength="3800">${esc(r.sheet || '')}</textarea></label>
+    <label class="f">☁️ Hoja de la nube, servidores y montaje <span class="muted">(la manda tal cual a quien quiere su propio Emby)</span><textarea id="aiResNube" rows="8" maxlength="3800">${esc(r.nube || '')}</textarea></label>
+    <label class="f">🤝 Acuerdo de la nube con montaje <span class="muted">(sin token: 100 € por servidor, montaje, mantenimiento…)</span><textarea id="aiResMont" rows="8" maxlength="3800">${esc(r.mont || '')}</textarea></label>
+    <label class="f">🧠 Lo que la IA sabe de los revendedores (condiciones, dudas que suelen tener y cómo contestas)<textarea id="aiResText" rows="12" maxlength="12000" placeholder="${esc(ph)}">${esc(r.text || '')}</textarea></label>
+    <button type="button" class="btn sm" data-act="ai-res-save">Guardar</button></div></section>`;
+}
 /* v502: lo que la IA ha aprendido de los cortes (qué arregla cada caso) */
 function aiCutCard(a) {
   const L = a.cuts || [];
@@ -7187,6 +7213,7 @@ function vActs(u, compact) {
   const can = canManage(u);
   const ib = (act, icon, label, cls = '') => `<button type="button" class="vib ${cls}" data-act="${act}" data-id="${u.id}" title="${label}" aria-label="${label}">${ic(icon)}${compact ? '' : `<span>${label}</span>`}</button>`;
   return `${can && hasCredits(u) ? `<button type="button" class="btn sm primary" data-act="user-credits" data-id="${u.id}">${ic('coins')}Créditos</button>` : ''}
+    ${isSuper() && ['reseller', 'sub'].includes(u.role) && payPartners().length ? `<button type="button" class="vpay${payToName(u) ? ' on' : ''}" data-act="user-payto" data-id="${u.id}" title="De quién es: toca para cambiarlo">💰 ${esc(payToName(u) || (ownerUserF() || {}).name || 'Yo')}</button>` : ''}
     ${isSuper() && ['reseller', 'sub'].includes(u.role) ? `<button type="button" class="vlite${u.lite ? ' on' : ''}" data-act="user-lite" data-id="${u.id}" title="${u.lite ? 'Tiene el panel básico: toca para darle el completo' : 'Tiene el panel completo: toca para dejarle el básico'}" aria-pressed="${!!u.lite}">${u.lite ? '🔒 Básico' : '✨ Completo'}</button>` : ''}
     ${ib('user-stats', 'chart', 'Estadísticas')}${hasCredits(u) ? ib('user-ledger', 'history', 'Historial') : ''}
     ${can ? ib('user-edit', 'edit', 'Editar') + ib('user-power', u.disabled ? 'play' : 'power', u.disabled ? 'Activar' : 'Desactivar', u.disabled ? '' : 'warn') + ib('user-more', 'more', 'Más') : ''}`;
@@ -7420,6 +7447,16 @@ function dXtreme(u) {
     onSubmit: async (fd) => { await api('PUT', `/api/users/${u.id}`, { xtreme: { url: fd.get('url'), user: fd.get('user'), note: fd.get('note') } }); return 'Panel Xtreme vinculado'; },
   });
 }
+/* v513: 💰 de quién es este revendedor (tú o tu socio): sus pagos y su dinero van al que le toca */
+const payPartners = () => (S.d.users || []).filter((x) => x.role === 'super' && !x.owner && !x.disabled);
+const payToName = (u) => { let x = u; for (let i = 0; i < 3 && x; i++) { if (x.payTo) { const p = (S.d.users || []).find((y) => y.id === x.payTo); return p ? p.name : ''; } x = x.parentId ? (S.d.users || []).find((y) => y.id === x.parentId) : null; } return ''; };
+function payToField(u) {
+  if (!isSuper() || !payPartners().length) return '';
+  const own = ownerUserF(), cur = u ? u.payTo || '' : '';
+  return `<h2 class="sep">💰 ¿De quién es este revendedor?</h2>
+    <label class="f" style="max-width:320px">Cobra<select name="payTo"><option value=""${!cur ? ' selected' : ''}>${esc(own ? own.name : 'Yo')} (dueño)</option>${payPartners().map((p) => `<option value="${p.id}"${String(cur) === String(p.id) ? ' selected' : ''}>${esc(p.name)} (socio)</option>`).join('')}</select></label>
+    <p class="muted small" style="margin:-6px 0 4px">Sus compras de créditos con tarjeta van al Stripe de quien cobra, y sus recargas a mano se apuntan a su nombre en las cuentas. Si es un subreseller, va con su reseller.</p>`;
+}
 /** Pagina para crear un vendedor o editar su perfil */
 function vVendedor() {
   const u = S.vendorId ? S.d.users.find((x) => x.id === S.vendorId) : null;
@@ -7430,6 +7467,7 @@ function vVendedor() {
   const chk = (name, on, label) => `<label class="check"><input type="checkbox" name="${name}"${on ? ' checked' : ''}> ${label}</label>`;
   const adminPart = !staff() ? '' : `
     <div id="vendOpts"${role === 'admin' ? ' hidden' : ''}>
+    ${payToField(u)}
     <h2 class="sep">Precio</h2>
     <label class="f" style="max-width:260px">Precio propio por crédito (opcional)<input type="number" name="creditPrice" min="0" max="100000" step="0.01" value="${u ? u.creditPrice || '' : (S.d.settings.priceTiers || []).length ? '' : S.d.settings.creditPrice || ''}" placeholder="${(S.d.settings.priceTiers || []).length ? 'Precios por cantidad' : '0,00'}"><small class="muted" style="font-weight:400">Vacío = usa el precio general${(S.d.settings.priceTiers || []).length ? ' por cantidad' : ''} de Precios y paquetes.</small></label>
     <p class="muted small" style="margin:-6px 0 4px">Es informativo: sirve para ver cuánto valen en dinero los créditos que tiene. No cambia lo que cuesta cada alta.</p>
@@ -9186,6 +9224,16 @@ document.addEventListener('submit', async (e) => {
 /* ---------- Novedades: lo que ha ido cambiando en el panel (lo más nuevo arriba) ---------- */
 let MAIN_PANEL = true; /* v404: false en los paneles alquilados */
 const NEWS = [
+  { v: 514, d: '2026-12-23', items: [], own: ['🔎 Avisos de fallos de contenido: el enlace de IMDb busca con el título limpio (sin «(concierto 2003)», años ni etiquetas) y hay también un enlace de Google, que encuentra conciertos y cosas que IMDb no tiene', '🎞️ El aviso trae los datos del archivo que falla (formato del vídeo, calidad, sonido) y una pista de la causa, por ejemplo «el vídeo está en MPEG-2, que muchas teles no leen»'] },
+  { v: 513, d: '2026-12-23', items: [], own: ['💰 De quién es cada revendedor: en Vendedores toca la etiqueta «💰» (o Editar perfil) y elige si es tuyo o de tu socio', '💳 Las compras de créditos con tarjeta de los revendedores de tu socio van a su Stripe (si falla, al tuyo y queda apuntado), y sus recargas a mano se apuntan a su nombre en las cuentas. Los subresellers van con su reseller'] },
+  { v: 512, d: '2026-12-23', items: [], own: ['📅 Precios 2027: la IA sabe que habrá subida para los revendedores pero que aún no está decidida; no dice cifras y explica que avisarás con tiempo'] },
+  { v: 511, d: '2026-12-22', items: [], own: ['🗂️ Carta con todas las opciones y precios en un solo mensaje (revendedor, nube con token, nube con montaje y solo montaje)', '🧮 La IA da el presupuesto exacto: primer mes y cada mes, según los clientes y la opción', '🤝 Interesados: la IA apunta a los que se lo piensan («te digo en febrero») y ese día te avisa en el grupo para que les escribas tú', '🎁 Prueba especial para futuros revendedores: 24 h y con 4K', '🌱 Pack inicio (20 créditos, sin mínimo) para quien empieza con pocos clientes', '📄 Hojas sin huecos: día de pago claro, «empezamos al recibir el pago y entregamos en 24 h», y la condición de los 30 créditos igual en todas partes', '💬 Respuestas más amables cuando hay que decir que no'] },
+  { v: 510, d: '2026-12-22', items: [], own: ['🛠️ Opción «solo montaje»: si alguien trae su propia nube y servidores, la IA le explica que montáis todo por 60 € el servidor, el panel por plataformas (25 € con una, 15 € más por cada otra, las tres por 40 €) y el mantenimiento a 30 € por servidor', '🖥️ Sabe recomendar servidores (Hetzner AX o Ikoula) y cómo contestar cuando a alguien le parece caro, ofreciendo la opción que le encaja'] },
+  { v: 509, d: '2026-12-22', items: [], own: ['💬 Revendedores y nube: la IA habla como una persona, en conversación natural, y convence de que sois la mejor opción (la nube se actualiza todos los días, los mejores precios del mercado, panel automatizado, soporte rápido)', '⚠️ Y es honesta con el riesgo: depende de plataformas externas, puede fallar y el acuerdo no es un contrato legal (lo dice cuando hablan de garantías o al cerrar)'] },
+  { v: 508, d: '2026-12-22', items: [], own: ['☁️ La IA conoce las dos opciones de la nube: con token (300 €/mes, la gestiona él) o con vuestro montaje y sin token (100 € por servidor, montaje 60 €, mantenimiento 30 €, panel 25 € opcional), y manda el «Acuerdo Amistoso de Servicio» tal cual', '🧠 Ha aprendido de la conversación con Citoh: unos 100 clientes por servidor (35-40 a la vez), el servidor recomendado, pago único en fecha fija, 24 h para entregar tras pagar, dominio propio, que la estructura de la nube no se toca, 4K, peticiones, Jellyfin y facturas'] },
+  { v: 507, d: '2026-12-22', items: [], own: ['☁️ Nube, servidores y montaje: la IA ya sabe tus tarifas (nube 300 €/mes, panel 25 €, las dos 325 €, montaje 60 € por servidor, mantenimiento 30 €/mes) y las condiciones, y manda tu hoja tal cual', '🧭 Pregunta primero qué necesita (contenido, servidor, montaje, panel) y cuántos clientes tiene, como haces tú; con pocos le orienta a revendedor y con muchos a la nube, o le manda las dos hojas'] },
+  { v: 506, d: '2026-12-22', items: [], own: ['📄 Revendedores: la IA ya sabe tu hoja de precios y condiciones (3,5 € el crédito, pack de 100 a 300 €, 50 para abrir y 30 al mes, 2 pantallas por crédito…) y la manda tal cual cuando preguntan', '🧠 Ha aprendido de tu conversación con un futuro revendedor: si sale rentable, que los 30 créditos no son un cobro fijo, pantallas no son perfiles, qué hacer con pocos clientes, y que las ofertas especiales las hablas tú', '✍️ Todo está en IA › «Futuros revendedores»: puedes cambiarlo cuando quieras'] },
+  { v: 505, d: '2026-12-22', items: [], own: ['🤝 Futuros revendedores: la IA contesta a quien pregunta por revender (precios, créditos, cada cuánto recargar, si el contenido se actualiza…) con los datos reales del panel: créditos que gasta cada cuenta, precio del crédito y paquetes, demos, y cuántas pelis, series y novedades de la semana hay', '✍️ En IA › «Futuros revendedores» escribes lo que quieras que cuente (recarga mínima, si caducan los créditos, cómo empezar…). Lo que no sepa, te lo pasa; cuando contestas tú, lo aprende'] },
   { v: 504, d: '2026-12-22', items: [], own: ['🔀 Cambio de servidor por cortes: ya no hay botón automático. El panel te recomienda a qué servidor pasarle y el cambio lo haces tú, como siempre'] },
   { v: 503, d: '2026-12-22', items: [], own: ['🔀 La prueba de velocidad compara con tus otros servidores: a veces a un cliente le va mal un servidor (el camino de su internet hasta ese centro de datos) y con otro va perfecto. Si es así, os llega al grupo a qué servidor conviene pasarle, y el cambio lo haces tú', '🤖 La IA se lo explica al cliente con palabras normales y, si le parece bien, os pide el cambio', '📱 La prueba dice si la hizo con wifi o con los datos del móvil'] },
   { v: 502, d: '2026-12-22', items: [], own: ['🩺 La IA entiende los cortes: cuando un cliente se queja (en el bot o en tu Telegram), mira por dentro qué pasa (servidor, lo que está viendo, su aparato, su velocidad) y se lo explica con palabras normales, sin echarle la culpa, un paso cada vez', '🔧 Arregla ella lo que puede: subtítulos, calidad en «Auto», sonido que el aparato no lee, una versión 1080p de la misma peli si su wifi no da para 4K, o le explica con calma que el servidor va cargado (y os avisa)', '📶 Cuando el cliente hace la prueba de velocidad, la IA le contesta en su chat qué ha salido y qué probar', '🧠 Aprende de cada caso: apunta qué se probó y si funcionó, y la próxima vez propone primero lo que mejor ha ido (lo ves en IA › «Lo que ha aprendido de los cortes»)', '🤝 Si no lo arregla, os pasa el caso hecho: el diagnóstico y lo que ya se probó'] },
@@ -12368,6 +12416,13 @@ document.addEventListener('click', (e) => {
   if (a === 'ak-copy') { copyText(S.akKey || '', null, true).then(() => toast('Clave copiada'), (x) => toast(x.message, true)); return; }
   if (a === 'sg-urg') { api('PUT', '/api/staff-group', { privUrgent: el.checked }).then(async () => { await reload(); toast('Guardado'); }, (e) => toast(e.message, true)); return; } // v495
   if (a === 'sg-off') { dConfirm('Desconectar el grupo', 'Los avisos volverán a llegaros por privado, como antes. Para volver a conectarlo, escribe /avisos en el grupo.', 'Desconectar', async () => { await api('PUT', '/api/staff-group', { on: false }); await reload(); toast('Desconectado'); }); return; }
+  if (a === 'user-payto') { const u = S.d.users.find((x) => x.id === id); if (!u) return; if (u.role === 'sub' && !u.payTo && u.parentId) return toast('Un subreseller va con su reseller: cámbialo en su reseller.', true);
+    const opts = [null, ...payPartners().map((p) => p.id)], next = opts[(opts.indexOf(u.payTo || null) + 1) % opts.length];
+    api('PUT', `/api/users/${u.id}`, { payTo: next }).then(async () => { await reload(); const p = next && S.d.users.find((x) => x.id === next); toast(`💰 ${u.name} es ahora de ${p ? p.name : (ownerUserF() || {}).name || 'ti'}`); }, (e) => toast(e.message, true)); return; } // v513
+  if (a === 'ai-res-trial') { api('PUT', '/api/ai', { resTrial: el.checked }).then(() => toast('Guardado'), (e) => toast(e.message, true)); return; } // v511
+  if (a === 'ld-done' || a === 'ld-del') { api('POST', `/api/leads/${el.dataset.id}`, a === 'ld-done' ? { done: true } : { del: true }).then(async () => { await reload(); toast('Hecho'); }, (e) => toast(e.message, true)); return; }
+  if (a === 'ai-res-on') { api('PUT', '/api/ai', { resOn: el.checked }).then(() => toast('Guardado'), (e) => toast(e.message, true)); return; } // v505
+  if (a === 'ai-res-save') { api('PUT', '/api/ai', { resText: (document.getElementById('aiResText') || {}).value || '', resSheet: (document.getElementById('aiResSheet') || {}).value || '', resNube: (document.getElementById('aiResNube') || {}).value || '', resMont: (document.getElementById('aiResMont') || {}).value || '', resCarta: (document.getElementById('aiResCarta') || {}).value || '' }).then(() => toast('✅ Guardado: la IA ya lo sabe'), (e) => toast(e.message, true)); return; }
   if (a === 'dg-move') { const cc = S.d.clients.find((x) => x.id === id); dConfirm('Cambiar de servidor', 'Se le crea la cuenta en el servidor nuevo con su mismo usuario y contraseña, se borra del antiguo y, si tiene el bot, le llega la dirección nueva. Los favoritos no pasan.', 'Cambiar', async () => { const r = await api('POST', `/api/clients/${id}/speed-move`); await reload(); toast(r.sent ? `🔀 Pasado a ${r.to}: ya le ha llegado la dirección nueva` : `🔀 Pasado a ${r.to}. Mándale tú la dirección nueva: ${r.url}`); if (cc) dDiag(S.d.clients.find((x) => x.id === id) || cc); }); return; } // v503
   if (a === 'dg-send') { api('POST', `/api/clients/${id}/speedtest`, { send: true }).then(() => toast('📲 Enviada: cuando la haga, os llega el resultado al grupo'), (e) => toast(e.message, true)); return; } // v501
   if (a === 'dg-link') { api('POST', `/api/clients/${id}/speedtest`, {}).then((r) => { const t = `📶 Para ver si te llega bien la imagen desde nuestro servidor, abre este enlace en el aparato donde ves (o en el móvil, en el mismo wifi). Tarda 10 segundos:\n${r.link}`; (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('🔗 Copiado: pégaselo por WhatsApp'), () => prompt('Copia este mensaje:', t)); }, (e) => toast(e.message, true)); return; }
@@ -13089,6 +13144,7 @@ document.addEventListener('submit', (e) => {
     if (fd.get('password')) body.password = fd.get('password');
     if (staff()) {
       if (f.elements.parentId && fd.get('parentId') && (editing ? true : role === 'sub')) body.parentId = +fd.get('parentId');
+      if (f.elements.payTo) body.payTo = fd.get('payTo') ? +fd.get('payTo') : null; // v513
       Object.assign(body, { creditPrice: +(fd.get('creditPrice') || 0), allowNegative: fd.get('allowNegative') === 'on', allowDemos: fd.get('allowDemos') === 'on', serverIds: fd.getAll('srv').map(Number), ...(isSuper() && f.querySelector('[name=plat]') ? { platforms: fd.getAll('plat') } : {}) });
     }
     if (editing) body.disabled = fd.get('disabled') === 'on';
