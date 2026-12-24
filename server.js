@@ -12306,9 +12306,48 @@ route('POST', '/api/broadcast/preview', '*', ({ me, body }) => {
 let bcJob = null;
 route('GET', '/api/broadcast', '*', ({ me }) => ({ job: bcJob && (isStaff(me) || bcJob.byId === me.id) ? { total: bcJob.total, done: bcJob.done, ok: bcJob.ok, fail: bcJob.fail, finished: bcJob.finished } : null,
   history: db.broadcasts.filter((b) => isStaff(me) || b.byId === me.id).slice(0, 10) }));
+/* ---------- v559: vídeos (y fotos grandes) para el mensaje a clientes: se suben aparte y Telegram los guarda la 1.ª vez ---------- */
+const BC_DIR = path.join(DATA_DIR, 'bcmedia');
+const bcMediaOf = (u) => { const m = (db.settings.bcMedia || {})[u.id]; return m && fs.existsSync(path.join(BC_DIR, m.file)) ? m : null; };
+async function bcUpload(req, res) {
+  const me = currentUser(req);
+  if (!me) return send(res, 401, { error: 'Inicia sesión.' });
+  if (req.headers['x-bc-upload'] !== '1') return send(res, 400, { error: 'Subida no válida.' });
+  const ct = String(req.headers['content-type'] || '').toLowerCase(), vid = /^video\//.test(ct), img = /^image\/(jpeg|png|webp)/.test(ct);
+  if (!vid && !img) return send(res, 400, { error: 'Elige un vídeo (MP4) o una foto (JPG o PNG).' });
+  const max = vid ? 48e6 : 10e6, chunks = []; let size = 0;
+  try { await new Promise((ok, ko) => { req.on('data', (ch) => { size += ch.length; if (size > max) { ko(new HttpError(413, vid ? 'El vídeo pesa demasiado (máximo 48 MB).' : 'La foto pesa demasiado (máximo 10 MB).')); req.destroy(); return; } chunks.push(ch); }); req.on('end', ok); req.on('error', ko); }); }
+  catch (e) { return send(res, e.status || 400, { error: e.message }); }
+  const buf = Buffer.concat(chunks);
+  if (vid && (buf.length < 1000 || buf.slice(4, 8).toString('latin1') !== 'ftyp')) return send(res, 400, { error: 'Tiene que ser un vídeo MP4 (o MOV del iPhone).' });
+  if (buf.length < 200) return send(res, 400, { error: 'El archivo está vacío.' });
+  const ext = vid ? (/quicktime/.test(ct) ? 'mov' : 'mp4') : ct.includes('png') ? 'png' : ct.includes('webp') ? 'webp' : 'jpg', file = `u${me.id}.${ext}`;
+  fs.mkdirSync(BC_DIR, { recursive: true });
+  for (const f of fs.readdirSync(BC_DIR)) if (f.startsWith(`u${me.id}.`)) { try { fs.unlinkSync(path.join(BC_DIR, f)); } catch { /* nada */ } }
+  fs.writeFileSync(path.join(BC_DIR, file), buf);
+  await lock(async () => { db.settings.bcMedia = { ...(db.settings.bcMedia || {}), [me.id]: { kind: vid ? 'video' : 'photo', type: vid ? (ext === 'mov' ? 'video/quicktime' : 'video/mp4') : ct.split(';')[0], file, size: buf.length, at: new Date().toISOString(), fid: '' } }; saveDb(); });
+  return send(res, 200, { ok: true, kind: vid ? 'video' : 'photo', size: buf.length });
+}
+/** Manda el vídeo o la foto subida: la 1.ª vez se sube a Telegram; luego se reutiliza (va mucho más rápido) */
+async function bcSendMedia(chat, m, caption) {
+  const cfg = db.settings.notices.telegram, vid = m.kind === 'video', meth = vid ? 'sendVideo' : 'sendPhoto', fld = vid ? 'video' : 'photo';
+  const base = { chat_id: String(chat), ...(caption ? { caption: caption.slice(0, 1024) } : {}), ...(vid ? { supports_streaming: true } : {}) };
+  if (m.fid) { try { return await tg(meth, { ...base, [fld]: m.fid }); } catch (e) { if (!/file|wrong|invalid/i.test(e.message)) throw e; m.fid = ''; } }
+  const form = new FormData(); for (const [x, v] of Object.entries(base)) form.append(x, String(v));
+  form.append(fld, new Blob([fs.readFileSync(path.join(BC_DIR, m.file))], { type: m.type }), m.file);
+  const res = await fetch(`${TG_API}/bot${cfg.token}/${meth}`, { method: 'POST', body: form, signal: AbortSignal.timeout(300000) });
+  const j = await res.json().catch(() => ({}));
+  if (!j.ok) throw new Error(`Telegram no aceptó ${vid ? 'el vídeo' : 'la foto'}: ${j.description || res.status}`);
+  const r = j.result || {}, fid = vid ? (r.video || r.document || {}).file_id : ((r.photo || []).slice(-1)[0] || {}).file_id;
+  if (fid) m.fid = fid;
+  return r;
+}
 route('POST', '/api/broadcast', '*', ({ me, body }) => {
   const text = typeof body.text === 'string' ? body.text.trim().slice(0, 2000) : '';
-  if (text.length < 3) throw new HttpError(400, 'Escribe el mensaje.');
+  let photo = null, pType = 'image/jpeg'; // v558: con foto (opcional)
+  if (typeof body.photo === 'string' && body.photo) { const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(body.photo); if (!m) throw new HttpError(400, 'La foto no es válida (JPG o PNG).'); photo = Buffer.from(m[2], 'base64'); pType = m[1]; if (photo.length > 900000) throw new HttpError(400, 'La foto es muy grande.'); }
+  const media = body.media ? bcMediaOf(me) : null; if (body.media && !media) throw new HttpError(400, 'El vídeo o la foto ya no está: vuelve a elegirlo.'); if (media) photo = null; // v559
+  if (text.length < 3 && !photo && !media) throw new HttpError(400, 'Escribe el mensaje o pon una foto o un vídeo.');
   if (!db.settings.notices.telegram.token) throw new HttpError(400, 'El bot de Telegram no está configurado.');
   if (bcJob && !bcJob.finished) throw new HttpError(409, 'Ya se está enviando otro mensaje. Espera a que termine.');
   const list = bcTargets(me, body);
@@ -12317,16 +12356,17 @@ route('POST', '/api/broadcast', '*', ({ me, body }) => {
   const job = bcJob;
   (async () => {
     for (const c of list) {
-      try { await tg('sendMessage', { chat_id: c.tgChat, text: fillText(text, c) }); job.ok++; }
+      try { const t1 = text ? fillText(text, c) : ''; if (media) { await bcSendMedia(c.tgChat, media, t1.length <= 1024 ? t1 : ''); if (t1.length > 1024) await tg('sendMessage', { chat_id: c.tgChat, text: t1 }); } else if (photo) { await tgPhoto(c.tgChat, photo, t1.length <= 1024 ? t1 || undefined : undefined, null, false, pType, undefined, -1); if (t1.length > 1024) await tg('sendMessage', { chat_id: c.tgChat, text: t1 }); } else await tg('sendMessage', { chat_id: c.tgChat, text: t1 }); job.ok++; } // v558: con foto
       catch (e) { job.fail++; if (/blocked|chat not found|deactivated/i.test(e.message)) await lock(async () => { delete c.tgChat; saveDb(); }); }
       job.done++;
       await new Promise((r) => setTimeout(r, Number(process.env.BC_DELAY_MS) || 60)); // Telegram admite unos 30 mensajes por segundo
     }
     job.finished = true;
+    if (media && media.fid) lock(async () => { const mm = (db.settings.bcMedia || {})[me.id]; if (mm && mm.file === media.file) { mm.fid = media.fid; saveDb(); } }).catch(() => {});
     await lock(async () => {
-      db.broadcasts.unshift({ at: new Date().toISOString(), by: me.name, byId: me.id, text: text.slice(0, 300), total: job.total, ok: job.ok, fail: job.fail });
+      db.broadcasts.unshift({ at: new Date().toISOString(), by: me.name, byId: me.id, text: (media ? (media.kind === 'video' ? '🎬 ' : '🖼️ ') : photo ? '🖼️ ' : '') + text.slice(0, 300), total: job.total, ok: job.ok, fail: job.fail });
       db.broadcasts = db.broadcasts.slice(0, 50);
-      addLog('aviso', null, `Mensaje por Telegram a ${job.ok} clientes${job.fail ? ` (${job.fail} no se pudieron enviar)` : ''}: ${text.slice(0, 80)}`, me);
+      addLog('aviso', null, `Mensaje por Telegram a ${job.ok} clientes${job.fail ? ` (${job.fail} no se pudieron enviar)` : ''}: ${photo ? '🖼️ ' : ''}${text.slice(0, 80)}`, me);
       saveDb();
     });
   })().catch((e) => { job.finished = true; console.error('Envío a clientes:', e.message); });
@@ -18410,6 +18450,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname.startsWith('/cripto/') && req.method === 'GET') return usdcCreditPage(res, pathname); // v315
     if (req.method === 'POST' && pathname.startsWith('/api/ai-guide-upload/')) return await aigUpload(req, res, decodeURIComponent(pathname.slice('/api/ai-guide-upload/'.length))); // v481
     if (req.method === 'GET' && /^\/api\/ai-guide-img\/[\w]+\/\d+$/.test(pathname)) { const [, , , gid, gn] = pathname.split('/'); return aigImg(req, res, gid, gn); } // v481
+    if (req.method === 'POST' && pathname === '/api/bc-upload') return await bcUpload(req, res); // v559
     if (req.method === 'POST' && pathname.startsWith('/api/anim-upload/')) return await animUpload(req, res, decodeURIComponent(pathname.slice('/api/anim-upload/'.length))); // v371/v382: corregido (cortaba la primera letra)
     if (req.method === 'POST' && pathname === '/api/app-upload') return await appUpload(req, res);
     if ((req.method === 'GET' || req.method === 'HEAD') && /^\/app(\/|\.apk$|$)/.test(pathname) && (pathname === '/app' || pathname === '/app/' || pathname === '/app.apk' || pathname === '/app/version.json' || /^\/app\/[\w.-]+\.apk$/.test(pathname))) return appDownload(req, res, pathname);

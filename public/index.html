@@ -4007,6 +4007,23 @@ const socToast = (r) => (r && r.soc ? ` · 📒 ${eur(r.soc.amount)} para ${r.so
 document.addEventListener('input', (e) => { if (e.target.name === 'socAmount') e.target.dataset.touched = '1'; });
 document.addEventListener('input', (e) => { if (e.target.id === 'aiAskQ') S.aiAskQ = e.target.value; }); // v484
 document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'aiAskQ') { e.preventDefault(); aiAskGo(e.target.value); } });
+document.addEventListener('change', (e) => { // v558: foto del mensaje a clientes (se reduce a JPG para que pese poco)
+  if (!e.target || e.target.id !== 'bcPhoto') return;
+  const f = e.target.files && e.target.files[0]; if (!f) return;
+  if (/^video\//.test(f.type) || /\.(mp4|mov|m4v)$/i.test(f.name)) { // v559: vídeo: se sube aparte (hasta 48 MB)
+    if (f.size > 48e6) return toast('El vídeo pesa demasiado (máximo 48 MB).', true);
+    const t = $('#bcText'); if (t) S.bc.text = t.value;
+    toast('⏳ Subiendo el vídeo…');
+    fetch('/api/bc-upload', { method: 'POST', headers: { 'x-bc-upload': '1', 'Content-Type': f.type || (/\.mov$/i.test(f.name) ? 'video/quicktime' : 'video/mp4') }, body: f, credentials: 'same-origin' })
+      .then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'No se pudo subir.'); S.bc.photo = ''; S.bc.media = { kind: 'video', url: URL.createObjectURL(f), name: f.name, size: f.size }; render(); toast('🎬 Vídeo listo'); })
+      .catch((x) => toast(x.message, true));
+    return;
+  }
+  if (!/^image\//.test(f.type)) return toast('Elige una foto o un vídeo.', true);
+  const rd = new FileReader();
+  rd.onload = () => { const im = new Image(); im.onload = () => { try { const mx = 1280, k = Math.min(1, mx / Math.max(im.width, im.height)), cv = document.createElement('canvas'); cv.width = Math.round(im.width * k); cv.height = Math.round(im.height * k); cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height); let q = 0.88, url = cv.toDataURL('image/jpeg', q); while (url.length > 1150000 && q > 0.4) { q -= 0.1; url = cv.toDataURL('image/jpeg', q); } const t = $('#bcText'); if (t) S.bc.text = t.value; S.bc.photo = url; S.bc.media = null; render(); toast('🖼️ Foto lista'); } catch (x) { toast('No se pudo leer la foto.', true); } }; im.onerror = () => toast('No se pudo leer la foto.', true); im.src = rd.result; };
+  rd.readAsDataURL(f);
+});
 document.addEventListener('change', (e) => { // v511: fecha de un interesado
   const t = e.target; if (t && t.dataset && t.dataset.act === 'ld-date') { api('POST', `/api/leads/${t.dataset.id}`, { date: t.value }).then(() => toast('📅 Fecha cambiada'), (er) => toast(er.message, true)); return; }
   const f = e.target.form; if (!f || !f.querySelector('[data-socf]')) return;
@@ -9236,6 +9253,8 @@ document.addEventListener('submit', async (e) => {
 /* ---------- Novedades: lo que ha ido cambiando en el panel (lo más nuevo arriba) ---------- */
 let MAIN_PANEL = true; /* v404: false en los paneles alquilados */
 const NEWS = [
+  { v: 559, d: '2026-12-24', items: [], own: ['🎬 Mensaje a clientes: ahora también puedes mandar un vídeo (hasta 48 MB) o una foto desde la galería del móvil, con el texto debajo. Ideal para vídeos promocionales'] },
+  { v: 558, d: '2026-12-24', items: [], own: ['🖼️ Mensaje a clientes (Mensajes → A los clientes): ahora puedes poner una foto, que llega con el texto debajo. Por ejemplo, la felicitación de Navidad'] },
   { v: 557, d: '2026-12-24', items: [], own: ['🖥️ A quien coge el token, la IA le ofrece siempre el panel monitor como 2.ª o 3.ª opción: ve en un solo sitio cuántos clientes están viendo en cada servidor'] },
   { v: 556, d: '2026-12-24', items: [], own: ['🔑 Token de la nube: 300 € al mes, da igual cuántos clientes tenga. La IA ya no pregunta clientes: pregunta en cuántos servidores lo pondrá (de 1 a 4, 300 €; con 5 o más, te lo pasa a ti para ponerle precio)'] },
   { v: 555, d: '2026-12-24', items: [], own: ['💶 La IA ya no aconseja precio de venta al revendedor ni le calcula ganancias: cada uno pone su precio'] },
@@ -9896,6 +9915,8 @@ function vMensajeCli() {
       ${bcInfo()}
       <label class="f" style="margin-top:14px">Mensaje<textarea name="text" id="bcText" rows="6" maxlength="2000" placeholder="Hola {nombre} 👋&#10;&#10;Esta noche de 2:00 a 3:00 haremos mantenimiento del servidor. Disculpa las molestias.">${esc(b.text)}</textarea></label>
       <p class="small muted" style="margin:-6px 0 14px">Puedes usar {nombre}, {usuario}, {vence} y {cuando}: se rellenan con los datos de cada cliente.</p>
+      <label class="f">🖼️ Foto o 🎬 vídeo <span class="muted small">(opcional: elígelo de tu galería; llega con el mensaje debajo)</span><input type="file" id="bcPhoto" accept="image/*,video/*"></label>
+      <div id="bcPhotoPrev" style="margin:-4px 0 14px">${b.media && b.media.kind === 'video' ? `<video src="${b.media.url}" controls playsinline style="max-width:260px;max-height:260px;border-radius:12px;display:block"></video><div class="small muted" style="margin-top:4px">🎬 ${esc(b.media.name || 'Vídeo')} · ${Math.round((b.media.size || 0) / 1e5) / 10} MB</div><button type="button" class="btn sm" data-act="bc-nophoto" style="margin-top:6px">Quitar el vídeo</button>` : b.photo ? `<img src="${b.photo}" alt="" style="max-width:220px;max-height:220px;border-radius:12px;display:block"><button type="button" class="btn sm" data-act="bc-nophoto" style="margin-top:6px">Quitar la foto</button>` : ''}</div>
       ${S.d.me.role === 'super' ? `<div class="panel" style="padding:10px;margin:0 0 14px"><b>✍️ Escribir con IA</b><p class="small muted" style="margin:4px 0 8px">Cuéntale en una frase lo que quieres decir (o escribe un borrador arriba) y la IA lo escribe bonito, con su estilo. Lo puedes cambiar antes de enviar.</p>
         <div style="display:flex;gap:6px;flex-wrap:wrap"><input id="bcIdea" maxlength="600" style="flex:1;min-width:200px" placeholder="Ej.: esta noche de 2 a 3 hay mantenimiento en Saturno"><button type="button" class="btn" data-act="bc-ai">✍️ Escribir con IA</button></div></div>` : ''}
       <div class="dfoot" style="justify-content:flex-start"><button class="btn primary" type="submit">${ic('send')}Enviar por Telegram</button></div>
@@ -12446,6 +12467,7 @@ document.addEventListener('click', (e) => {
   if (a === 'ak-new') { apiNew(); return; } // v470
   if (a === 'ai-save') { aiSave(el); return; } // v471
   if (a === 'ai-mode') { el.disabled = true; api('PUT', '/api/ai', { mode: el.dataset.m }).then((r) => { S.ai = { ...r, know: (S.ai || {}).know, sug: (S.ai || {}).sug, memos: (S.ai || {}).memos, at: Date.now() }; toast(el.dataset.m === 'off' ? '⚪ IA apagada: contesta solo el panel' : el.dataset.m === 'learn' ? '🎓 La IA solo aprende: contesta siempre el panel' : '🟢 La IA ayuda al panel'); render(); }, (e) => { toast(e.message, true); el.disabled = false; }); return; } // v536
+  if (a === 'bc-nophoto') { const t = $('#bcText'); if (t) S.bc.text = t.value; S.bc.photo = ''; S.bc.media = null; render(); return; } // v558
   if (a === 'bc-ai') { const t = $('#bcText'), i = $('#bcIdea'); el.disabled = true; el.textContent = '⏳ Escribiendo…'; api('POST', '/api/ai/write', { kind: 'broadcast', idea: i ? i.value : '', current: t ? t.value : '' }).then((r) => { S.bc.text = r.text; if (t) t.value = r.text; toast('✅ Listo. Revísalo y envíalo cuando quieras'); }, (e) => toast(e.message, true)).finally(() => { el.disabled = false; el.textContent = '✍️ Escribir con IA'; }); return; } // v484
   if (a === 'iv-ai') { const f = el.closest('form'), v = (k) => (f && f.querySelector(`[name=${k}]`) ? f.querySelector(`[name=${k}]`).value : ''); el.disabled = true; el.textContent = '⏳ Escribiendo…'; api('POST', '/api/ai/write', { kind: 'promo', name: v('pname'), until: v('puntil') }).then((r) => { S.bc = S.bc || {}; S.bc.text = r.text; S.view = 'mensajecli'; render(); if (typeof bcRefresh === 'function') bcRefresh(); window.scrollTo(0, 0); toast('✅ Aquí tienes el anuncio. Revísalo y pulsa Enviar'); }, (e) => { toast(e.message, true); el.disabled = false; el.textContent = '✍️ Escribir el anuncio con IA'; }); return; }
   if (a === 'ai-ask') { const i = $('#aiAskQ'); aiAskGo(i ? i.value : S.aiAskQ); return; } // v484
@@ -13144,8 +13166,9 @@ document.addEventListener('submit', (e) => {
     e.preventDefault();
     const b = S.bc, text = e.target.elements.text.value.trim(); b.text = text;
     if (!b.prev || !b.prev.targets) return toast('Ninguno de esos clientes tiene Telegram enlazado.', true);
-    dConfirm('Enviar mensaje a clientes', `Le llegará por Telegram a <b>${plural(b.prev.targets, 'cliente', 'clientes')}</b>. No se puede deshacer.<pre class="qprev">${esc(text)}</pre>`, 'Enviar ahora',
-      async () => { await api('POST', '/api/broadcast', { text, who: b.who, serverId: b.serverId, ownerId: b.ownerId }); b.text = ''; setTimeout(bcRefresh, 300); }, 'Enviando…');
+    if (text.length < 3 && !b.photo && !b.media) return toast('Escribe el mensaje o pon una foto o un vídeo.', true);
+    dConfirm('Enviar mensaje a clientes', `Le llegará por Telegram a <b>${plural(b.prev.targets, 'cliente', 'clientes')}</b>. No se puede deshacer.${b.media ? `<p style="margin:10px 0">🎬 <b>Con vídeo:</b> ${esc(b.media.name || '')}</p>` : b.photo ? `<img src="${b.photo}" alt="" style="max-width:200px;border-radius:10px;display:block;margin:10px 0">` : ''}${text ? `<pre class="qprev">${esc(text)}</pre>` : ''}`, 'Enviar ahora',
+      async () => { await api('POST', '/api/broadcast', { text, who: b.who, serverId: b.serverId, ownerId: b.ownerId, ...(b.media ? { media: true } : b.photo ? { photo: b.photo } : {}) }); b.text = ''; b.photo = ''; b.media = null; setTimeout(bcRefresh, 300); }, 'Enviando…'); // v558: con foto
     return;
   }
   if (e.target.id === 'qguard') {
