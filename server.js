@@ -3771,7 +3771,7 @@ Si te has equivocado, escríbelo otra vez (tienes una hora).` }).catch(() => {})
         }
         if (!mine.length && !/^\//.test(text) && aiGuestOn(chat)) { // v483: aún no es cliente y escribe: contesta la IA (si falla, lo de siempre)
           if (aiCfg().hold === false && botTooFast(chat)) continue; const fr = msg.from || {}, m0 = msg; // v490: con la espera, los seguidos se juntan en vez de perderse
-          const gGo = async (text) => { if (await aiGuestTalk(chat, fr, text, m0)) return; if (animOn('howto') && /c[oó]mo\s+funciona|qu[eé]\s+es\s+(?:emby|esto|serviparte)/i.test(text)) return howtoSend(chat); if (sdCfg().on) return sdOffer(chat); return tg('sendMessage', { chat_id: chat, text: '👋 ¡Hola! Para activar tus avisos abre el enlace personal que te ha enviado tu proveedor y pulsa «Iniciar».' }).catch(() => {}); };
+          const gGo = async (text) => { if (aiPanelFirst()) { /* v533: lo de siempre del panel primero */ if (animOn('howto') && /c[oó]mo\s+funciona|qu[eé]\s+es\s+(?:emby|esto|serviparte)/i.test(text)) return howtoSend(chat); if (/precio|tarifa|cu[aá]nto\s+(?:vale|cuesta|es)/i.test(text) && !/revend|reseller|nube|alquil|panel|cr[eé]dito/i.test(text)) return sdPrices(chat); if (sdCfg().on && /prueba|probar|demo|gratis/i.test(text) && !/revend|reseller/i.test(text)) return sdOffer(chat); } if (await aiGuestTalk(chat, fr, text, m0)) return; if (animOn('howto') && /c[oó]mo\s+funciona|qu[eé]\s+es\s+(?:emby|esto|serviparte)/i.test(text)) return howtoSend(chat); if (sdCfg().on) return sdOffer(chat); return tg('sendMessage', { chat_id: chat, text: '👋 ¡Hola! Para activar tus avisos abre el enlace personal que te ha enviado tu proveedor y pulsa «Iniciar».' }).catch(() => {}); };
           if (aiCfg().hold !== false) aiHold(chat, text, gGo); else jobs.push(() => gGo(text)); // v490
           continue;
         }
@@ -5363,6 +5363,7 @@ route('PUT', '/api/servers/:id/uplink', SUPER, ({ me, params, body }) => lock(()
    la IA prueba primero lo que más veces lo ha arreglado (con este cliente y con todos) */
 const tkDiag = new Map(); // chat → { at, cid, key, lines, tried: [], pending }
 const aiPriceSent = new Map(); // v526: a quién le ha llegado ya la tarifa (para no mandarla dos veces)
+const tkNightSaid = new Map(); // v535: a quién le hemos dicho ya de noche «te he leído»
 const aiResChat = new Map(); // v522: chats que hablan de revender (para darles su prueba de 24 h con 4K)
 const aiOpts = new Map(); // v521: chat → opciones de los botones que le puso la IA
 const cutDev = (x) => { const t = String(x || ''); return /fire|aft/i.test(t) ? 'Fire TV' : /samsung|tizen/i.test(t) ? 'Samsung' : /\blg\b|webos/i.test(t) ? 'LG' : /iphone|ipad|apple ?tv|tvos|ios/i.test(t) ? 'Apple' : /android|shield|google|bravia|chromecast|tv ?box|mi ?box|philips|tcl|hisense/i.test(t) ? 'Android TV' : /chrome|firefox|edge|safari|windows|mac|web/i.test(t) ? 'Navegador' : 'Otro'; };
@@ -6370,7 +6371,7 @@ async function botTalk(chat, list, text, msg) {
     if (tkOn() && ['pedirsrv', 'pedir'].includes(tkIntent(text).k)) { const off = tkAllReqOff(list); if (off) return tkPickReqSrv(chat, list, off.id); } // v440: pide algo y su servidor no admite peticiones → se lo explico
     return;
   }
-  if (aiFor(list, chat) && !['ok', 'risa'].includes(tkIntent(text).k) && await aiTalk(chat, list, text, msg)) return; // v471: con la IA encendida contesta ella (si falla, sigue el bot de siempre)
+  if (aiFor(list, chat) && !['ok', 'risa'].includes(tkIntent(text).k) && !(aiPanelFirst() && tkIntent(tkSplitHello(text) || text).k) && await aiTalk(chat, list, text, msg)) return; // v471 · v533: si el panel entiende lo que pide, lo hace el panel: con la IA encendida contesta ella (si falla, sigue el bot de siempre)
   const alive = botAlive(list), rest = tkSplitHello(text); let it = tkIntent(rest || text);
   if (it.k === 'iptv' && list.some((x) => x.status !== 'trash' && cliTv(x))) it = it.alt; // v455: quien ya tiene IPTV con nosotros sigue con la ayuda de siempre
   // si empieza por «hola» y luego dice algo más, primero saluda
@@ -6473,7 +6474,7 @@ async function botTalk(chat, list, text, msg) {
     case 'buscar': if (alive && it.q && it.q.length >= 2) { tgTyping(chat); return botSearch(chat, list, it.q); } return botReply(chat, 'buscar', list);
     case 'pedir': if (alive && it.q) return botRequest(chat, list, it.q); return botReply(chat, 'menu', list);
     default: {
-      if (tkInBiz()) { const r = tkNight(); if (!r) return; await lock(async () => { tkHuh(text, c); saveDb(); }).catch(() => {}); return tkSay(chat, `🌙 Te he leído${name ? ', ' + name : ''} 🙂 Ahora el equipo descansa y <b>${r.when} a partir de las ${r.open}</b> te contesto personalmente.\n\nMientras, si es algo de esto, te lo resuelvo yo ahora mismo 👇`, tkSelfKb(), true); }
+      if (tkInBiz()) { const r = tkNight(); if (!r) return; await lock(async () => { tkHuh(text, c); saveDb(); }).catch(() => {}); { const k = String(chat), was = tkNightSaid.get(k) || 0; if (Date.now() - was < 3 * 3600000) return; tkNightSaid.set(k, Date.now()); } /* v535: este aviso, como mucho una vez cada 3 horas */ return tkSay(chat, `🌙 Te he leído${name ? ', ' + name : ''} 🙂 Ahora el equipo descansa y <b>${r.when} a partir de las ${r.open}</b> te contesto personalmente.\n\nMientras, si es algo de esto, te lo resuelvo yo ahora mismo 👇`, tkSelfKb(), true); }
       tkLast.set(chat, String(text).slice(0, 60)); if (tkLast.size > 3000) tkLast.clear();
       await lock(async () => { tkHuh(text, c); saveDb(); }).catch(() => {});
       { /* v458: si no le entiendo dos veces seguidas, no le dejo dando vueltas: se lo paso a una persona (de día) */
@@ -11009,7 +11010,24 @@ const hoursLine = () => { const r = bizHours(); return r ? `🕙 Atención perso
 const nightLine = () => { const r = bizHours(); return r && r.out ? `🌙 <b>Ahora estamos fuera de horario.</b> Lo recibimos igual y te contestamos ${r.when} a partir de las <b>${r.open}</b>. El bot sigue funcionando para todo lo demás 🙂` : ''; };
 /** v331: «no me funciona», «no carga», «se corta»… */
 const BIZ_FIX = /\b(no\s+(me\s+)?(va|funciona|carga|anda|entra|abre|conecta|deja)|no\s+puedo\s+(ver|entrar|acceder|conectar)|sin\s+poder\s+(ver|entrar|acceder|conectar)|no\s+(me\s+)?deja\s+(entrar|acceder)|se\s+(corta|para|queda|cuelga|traba)|pantalla\s+negra|alcanzar|acceder|conectar|bloquead[oa]|disponible|error|ca[ií]d[oa]|buffer|cargando|lento|sin\s+se[ñn]al)/i;
+/** v532: lo primero que ve el cliente al escribir (si hace 12 h que no hablamos) es la tarjeta de bienvenida de siempre; después, lo que haya pedido */
 function bizMsg(m, jobs, again, held) {
+  let pre = null;
+  try {
+    const b = bizCfg(), cn = m && bizConns()[m.business_connection_id], now = Date.now();
+    if (b.on && cn && cn.on && cn.can && m.chat && m.chat.type === 'private' && !m.sender_business_bot && m.from && !m.from.is_bot && String(m.from.id) !== String(cn.user)) {
+      const x = bizSt()[String(m.chat.id)] || {}, t = String(m.text || m.caption || '').trim(), q = (Number(b.quiet) || 3) * 3600000, H12 = 12 * 3600000;
+      if (!t.startsWith('/') && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < q) && !(x.wait && x.wait.exp > now) && !(x.menuAt && now - x.menuAt < H12) && !(x.hiAt && now - x.hiAt < H12)) pre = { chat: m.chat.id, from: m.from };
+    }
+  } catch { pre = null; }
+  const n0 = jobs.length, r = bizMsg0(m, jobs, again, held);
+  if (pre && jobs.length > n0) {
+    const x = bizSt()[String(pre.chat)]; if (x) { x.hiAt = Date.now(); saveDb(); }
+    const f = jobs[n0]; jobs[n0] = () => { bizSeq(pre.chat, () => bizMenu(pre.chat, pre.from)); return f(); };
+  }
+  return r;
+}
+function bizMsg0(m, jobs, again, held) {
   const b = bizCfg(), cn = bizConns()[m.business_connection_id] || null;
   b.lastMsg = new Date().toISOString();
   if (!m.chat || m.chat.type !== 'private') return;
@@ -11047,6 +11065,11 @@ function bizMsg(m, jobs, again, held) {
   }
   if (x.wait && x.wait.k === 'note' && x.wait.exp > now && (text || m.photo)) { jobs.push(() => { bizSeq(m.chat.id, () => bizNote(m.chat.id, m.from, text || '📸 (ha mandado una foto)')); }); return; } // v341: los detalles que nos da
   if (x.wait && x.wait.k === 'ren' && x.wait.exp > now && text) { jobs.push(() => { bizSeq(m.chat.id, () => bizRenTry(m.chat.id, m.from, text)); }); return; } // v436: nos dice su usuario para renovar
+  if (text && !text.startsWith('/') && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000)) { // v535: aunque no se lo hayamos pedido (y aunque sea de noche)
+    if (/\b(no es mi cuenta|esa no es (la )?mia|no es la mia|cuenta equivocada|no es la (cuenta )?correcta|esa cuenta no es)\b/i.test(tkNorm(text))) { delete x.acc; delete x.accOk; x.renAt = now; const fr = m.from; jobs.push(() => { bizSeq(m.chat.id, async () => { await bizSend(m.chat.id, '🙏 <b>¡Perdona!</b> Vamos a buscar <b>tu cuenta</b> bien.'); return bizRenAsk(m.chat.id, fr, true); }); }); return; }
+    const sc = !(x.wait && x.wait.exp > now) && bizCredScan(text);
+    if (sc && sc.c) { x.wait = { k: 'ren', exp: now + 45 * 60000, tries: 0, user: '' }; const fr = m.from; jobs.push(() => { bizSeq(m.chat.id, () => bizRenTry(m.chat.id, fr, text)); }); return; } // nos manda su usuario y contraseña: le identificamos y seguimos con su cuenta
+  }
   if (x.wait && x.wait.k === 'link' && x.wait.exp > now && text) { jobs.push(() => { bizSeq(m.chat.id, () => bizLinkTry(m.chat.id, m.from, text)); }); return; } // v330: nos da su usuario y contraseña
   if (tkBizOn() && text && !text.startsWith('/') && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000)) { // v404: el bot listo, también aquí
     const tb = tkBizClients(m.chat.id, m.from);
@@ -11061,13 +11084,13 @@ function bizMsg(m, jobs, again, held) {
       const hw = tkHuman.get(ch); if (hw && hw.ask) tkHuman.delete(ch);
       void mm0;
       let it = tkIntent(tkSplitHello(text) || text); if (it.k === 'iptv' && tb.list.some((y) => y.status !== 'trash' && cliTv(y))) it = it.alt; // v455: el que ya tiene IPTV, como siempre
-      if (tkNight() || TK_BIZ_DAY.has(it.k) || (CF_CONTENT.test(tkNorm(text)) && CF_BAD.test(tkNorm(text))) || (aiCfg().biz !== false && aiFor(tb.list, ch))) { /* v471: con la IA, también de día */ /* v419: también «me falla la serie X» → ficha del fallo */ x.menuAt = now; botStat('bizTalk'); const bc = cn.id, mm = m, ll = tb.list; jobs.push(() => { bizSeq(mm.chat.id, () => tkBizRun(bc, mm.chat.id, ll, () => botTalk(mm.chat.id, ll, text, mm))); }); return; }
+      if (tkNight() || TK_BIZ_DAY.has(it.k) || (CF_CONTENT.test(tkNorm(text)) && CF_BAD.test(tkNorm(text))) || (aiCfg().biz !== false && aiFor(tb.list, ch) && !(aiPanelFirst() && it.k))) { /* v471: con la IA, también de día */ /* v419: también «me falla la serie X» → ficha del fallo */ x.menuAt = now; botStat('bizTalk'); const bc = cn.id, mm = m, ll = tb.list; jobs.push(() => { bizSeq(mm.chat.id, () => tkBizRun(bc, mm.chat.id, ll, () => botTalk(mm.chat.id, ll, text, mm))); }); return; }
     } else if (['pedirsrv', 'pedir'].includes(tkIntent(tkSplitHello(text) || text).k) && !(x.petAt && now - x.petAt < 10 * 60000)) { // v447: pide una peli o serie y aún no sabemos qué cuenta es: primero le identificamos y luego la petición de siempre
       x.petAt = now; x.menuAt = now; botStat('bizpet'); if (tkOn()) bizReact(m.chat.id, m.message_id, '👍');
       const it1 = tkIntent(tkSplitHello(text) || text), tt = tkReqTitle(text) || (it1.k === 'pedir' && it1.q) || '', fr1 = m.from;
       jobs.push(() => { bizSeq(m.chat.id, () => bizPetAsk(m.chat.id, fr1, tt)); }); return;
     } else if (aiBizOn() && bizProbText(text) && !(x.fixAskAt && now - x.fixAskAt < 10 * 60000)) { // v479: avisa de un fallo y no sabemos quién es: su usuario y sigue la IA
-      x.menuAt = now; botStat('bizfix'); const fr2 = m.from, t2 = text; jobs.push(() => { bizSeq(m.chat.id, () => bizFixAccAsk(m.chat.id, fr2, t2)); }); return;    } else if (!bizClient(m.chat.id) && !bizRenText(text) && tkBizRun(cn.id, m.chat.id, [], () => aiGuestOn(m.chat.id))) { // v483: aún no es cliente (o no sabemos quién es): habla la IA y el panel pone sus botones; si falla, el menú de siempre
+      x.menuAt = now; botStat('bizfix'); const fr2 = m.from, t2 = text; jobs.push(() => { bizSeq(m.chat.id, () => bizFixAccAsk(m.chat.id, fr2, t2)); }); return;    } else if (!bizClient(m.chat.id) && !bizRenText(text) && !(aiPanelFirst() && (bizNewText(text) || BIZ_FIX.test(text) || /^\/?(men[uú]|start|info|ayuda|hola)\b/i.test(text) && text.length < 25 || tkIntent(tkSplitHello(text) || text).k)) && tkBizRun(cn.id, m.chat.id, [], () => aiGuestOn(m.chat.id))) { // v483: aún no es cliente (o no sabemos quién es): habla la IA y el panel pone sus botones; si falla, el menú de siempre
       x.menuAt = now; x.n = (x.n || 0) + 1; if (!x.first) x.first = now; const fr3 = m.from, t3 = text, bc3 = cn.id, ch3 = m.chat.id, m3 = m;
       jobs.push(() => { bizSeq(ch3, () => tkBizRun(bc3, ch3, [], async () => { if (!(await aiGuestTalk(ch3, fr3, t3, m3))) await bizMenu(ch3, fr3); })); }); return;
     }
@@ -11150,7 +11173,8 @@ async function bizHostGo(chat, from, c) {
   return bizSend(chat, ['⚠️ <b>Muy importante: únete a tu bot personal</b> 🤖', '', 'Así, si algún día cambia algo (como ahora la dirección), <b>te avisamos al momento</b> y no te quedas sin ver nada.', '', '🔑 Ahí tienes siempre tus datos', '🔔 Te avisa antes de que caduque', '🔄 Renuevas en 1 minuto', '', '👇 Toca el botón y pulsa <b>«Iniciar»</b>. Es gratis y tarda 5 segundos.'].join('\n'), { inline_keyboard: [botBtn] });
 }
 /* v479: con la IA, quien avisa de un fallo en tu chat privado y aún no sabemos quién es: le pedimos su usuario (natural) y sigue la IA */
-const aiBizOn = () => { const a = aiCfg(); return !!(a.on && a.key && a.biz !== false && !LIC_CLIENT && tkOn() && !aiPausedWhy()); };
+const aiPanelFirst = () => aiCfg().panelFirst !== false; // v533: primero el panel de siempre (botones, pasos, animaciones); la IA solo cuando el panel no sabe qué contestar
+const aiBizOn = () => { const a = aiCfg(); return !!(a.on && !a.learnOnly && a.key && a.biz !== false && !LIC_CLIENT && tkOn() && !aiPausedWhy()); };
 const BIZ_PROB = /\b(contenido|no (esta|va|se ve|se oye|funciona|carga|me va|me deja)( bien)?|mal|error|falla\w*|fallo\w*|problema\w*|sin (sonido|audio|subtitulos|imagen)|subtitulo\w*|audio|sonido|idioma|doblaje|pixelad\w*|pantalla negra|se (me )?(corta|para|queda|congela|cuelga)\w*|congela\w*|tirones|caid[oa]s?|no (me )?conecta\w*|conectar\w*|no (me )?entra|corte\w*|se corta\w*|parones|se para\w*|cargando|buffer\w*|va lento|lentitud)\b/;
 const bizProbText = (t) => { const n = tkNorm(t); return n.length >= 4 && n.length < 400 && BIZ_PROB.test(n) && !bizNewText(t); };
 async function bizFixAccAsk(chat, from, text) {
@@ -11211,23 +11235,25 @@ async function bizRenGo(chat, from, c) {
   await bizWait(500);
   return tkBizRun(cn.id, chat, [c], () => tkGuideStart(chat, [c], c)); // el paso a paso de siempre (4 pasos, «No me sale», aviso a los 15 min…)
 }
-/** v530: saca usuario y contraseña de lo que escriba el cliente, lo mande como lo mande */
+/** v530: saca usuario y contraseña de lo que escriba el cliente, lo mande como lo mande · v531: el usuario y la contraseña tienen que ser trozos DISTINTOS del mensaje */
 function bizCredScan(text) {
   const raw = String(text || '').replace(/[«»"'`*_]/g, ' ');
-  const cand = new Set();
+  const cand = []; let idx = 0;
   for (let t of raw.split(/\s+/)) {
     t = t.replace(/^[^\p{L}\p{N}@]+/u, ''); if (!t) continue; // quita emojis y símbolos del principio
-    const vs = [t, t.replace(/[.,;!?]+$/, '')]; const i = t.search(/[:=]/); if (i >= 0) { const r = t.slice(i + 1); vs.push(r, r.replace(/[.,;!?]+$/, '')); }
-    for (const v of vs) if (v && v.length <= 80) cand.add(v);
+    const vs = [t, t.replace(/[.,;!?]+$/, '')]; const k = t.search(/[:=]/); if (k >= 0) { const r = t.slice(k + 1); vs.push(r, r.replace(/[.,;!?]+$/, '')); }
+    for (const v of new Set(vs)) if (v && v.length <= 80) cand.push({ v, i: idx });
+    idx++;
   }
-  const low = new Map([...cand].map((v) => [v.toLowerCase().replace(/^@/, ''), v]));
-  const users = db.clients.filter((c) => !c.demo && [c.embyName, c.email].filter(Boolean).some((v) => low.has(String(v).toLowerCase())));
-  if (!users.length) return null;
-  const ok = users.filter((c) => c.password && cand.has(String(c.password)));
-  if (ok.length) { const c = ok.find((y) => y.status !== 'trash') || ok[0]; const u = [c.embyName, c.email].filter(Boolean).find((v) => low.has(String(v).toLowerCase())); return { user: low.get(String(u).toLowerCase()), pass: String(c.password), c }; }
-  const c = users[0], u = [c.embyName, c.email].filter(Boolean).find((v) => low.has(String(v).toLowerCase()));
-  const m = raw.match(/(?:contrase(?:ñ|n)a|password|passw|pass|clave|pwd)\s*[:=]?\s*(\S+)/i);
-  return { user: low.get(String(u).toLowerCase()), pass: m ? m[1] : '' };
+  if (idx < 2) return null; // un solo trozo: no adivinamos (puede ser solo la contraseña)
+  const lowOf = (v) => String(v).toLowerCase().replace(/^@/, '');
+  const hits = [];
+  for (const c of db.clients) { if (c.demo) continue; const names = [c.embyName, c.email].filter(Boolean).map(lowOf); const u = cand.find((x) => names.includes(lowOf(x.v))); if (u) hits.push({ c, u }); }
+  if (!hits.length) return null;
+  const ok = hits.filter((h) => h.c.password && cand.some((x) => x.i !== h.u.i && x.v === String(h.c.password)));
+  if (ok.length) { const h = ok.find((y) => y.c.status !== 'trash') || ok[0]; return { user: h.u.v, pass: String(h.c.password), c: h.c }; }
+  const h = hits[0], m = raw.match(/(?:contrase(?:ñ|n)a|password|passw|pass|clave|pwd)\s*[:=]?\s*(\S+)/i);
+  return { user: h.u.v, pass: m && lowOf(m[1]) !== lowOf(h.u.v) ? m[1] : '' };
 }
 async function bizRenTry(chat, from, text) {
   const x = bizSt()[String(chat)] || {}, w = x.wait; if (!w) return;
@@ -11240,8 +11266,10 @@ async function bizRenTry(chat, from, text) {
     return bizSend(chat, msg + `\n\n<i>${4 - w.tries === 1 ? 'Te queda 1 intento y luego te ayuda una persona 🙂' : ''}</i>`.replace(/\n\n<i><\/i>$/, ''), kb);
   };
   { // v530: aunque lo mande con etiquetas («usuario: … Password: …»), copiado de nuestro mensaje (Host, Port…) o todo junto, buscamos su usuario y su contraseña
-    const sc = bizCredScan(text);
-    if (sc && sc.user) { toks.length = 0; toks.push(sc.user); if (sc.pass) toks.push(sc.pass); else w.user = ''; words.length = 0; }
+    const nm = (c, v) => [c.embyName, c.email].filter(Boolean).some((y) => String(y).toLowerCase() === String(v).toLowerCase().replace(/^@/, ''));
+    const plain = toks.length >= 2 && toks.length <= 3 && db.clients.some((c) => !c.demo && nm(c, toks[0]) && String(c.password || '') === toks.slice(1).join(' ')); // v537: «usuario contraseña» tal cual: manda lo de siempre
+    const sc = plain || (toks.length === 1 && w.user) ? null : bizCredScan(text);
+    if (sc && sc.user && (sc.c || toks.length < 2 || toks.length > 3)) { toks.length = 0; toks.push(sc.user); if (sc.pass) toks.push(sc.pass); else w.user = ''; words.length = 0; }
   }
   // no nos da los datos (escribe otra cosa): insistimos con cariño
   if (!toks.length || toks.length > 3 || /\b(no se|ni idea|no lo se|no me acuerdo|no recuerdo|que es eso|para que|no tengo)\b/.test(words.join(' '))) {
@@ -11352,6 +11380,7 @@ function bizPicked(cq) {
   tg('editMessageReplyMarkup', { business_connection_id: cn.id, chat_id: m.chat.id, message_id: m.message_id, reply_markup: { inline_keyboard: label ? [[{ text: '✓ ' + label, callback_data: 'bz:nop' }]] : [] } }).catch(() => {});
 }
 async function bizMenu(chat, from, again) {
+  if (!again) { const xs = bizSt()[String(chat)]; if (xs && xs.hiSent && Date.now() - xs.hiSent < 120000) return; if (xs) xs.hiSent = Date.now(); } // v532: la bienvenida, una sola vez
   const b = bizCfg(), c = bizClient(chat), bot = db.settings.notices.telegram.bot, nm = botName();
   const first = from && from.first_name ? ' ' + hEsc(String(from.first_name).split(/\s+/)[0].slice(0, 20)) : (c && c.panelName ? ' ' + hEsc(String(c.panelName).split(/\s+/)[0]) : '');
   const L = again ? [`😊 <b>¿Te ayudo con algo más${first ? ',' + first : ''}?</b>`] : [`<b>¡Hola${first}!</b> Gracias por escribir a <b>${hEsc(nm)}</b> 🎬`, '', `<b>${hEsc(nm)}</b> te contesta en cuanto pueda 🙂`];
@@ -16627,7 +16656,7 @@ function aiPausedWhy() {
 /** ¿La IA atiende a este cliente? (si no, el bot de siempre) */
 function aiFor(list, chat) {
   if (LIC_CLIENT || !tkOn()) return false;
-  const c = aiCfg(); if (!c.on || !c.key) return false;
+  const c = aiCfg(); if (!c.on || !c.key || c.learnOnly) return false; // v536: «solo aprende» → no contesta
   const a = bestAcc(list || []); if (!a) return false;
   const o = db.users.find((u) => u.id === a.ownerId); if (!o) return false;
   if (!(o.role === 'super' || (c.who !== 'super' && o.role === 'admin'))) return false; // resellers y subresellers: no
@@ -16683,6 +16712,7 @@ function aiSystem0(chat, list) {
     '- LA NUBE ES NUESTRA (v526): si habla de alquilar el servicio, «alquiler de acceso completo», «600 TB», biblioteca, nube, token, contenido para su servidor, «montaje de servidores» o «tu propio servidor», o pega un anuncio así, ES NUESTRO: lo anunciamos nosotros. Nunca digas que no es nuestro ni que no sabes el precio. Usa hoja_precios_nube (le llegan todos los precios) y pregúntale cuántos clientes tiene o quiere tener; si le puede cuadrar revender, carta_opciones.',
     '- ASÍ LO HACE EL DUEÑO (v527, conversación de ejemplo con alguien que quería alquilar): 1) Mensajes CORTOS y directos, como habla él; nada de párrafos largos ni rodeos. 2) Datos: tenemos más o menos 450 TB de contenido en español y se actualiza todos los días. 3) Si pregunta por el alquiler o la nube: «Sí, tenemos alquiler de contenido» y enseguida pregúntale: «¿Tienes clientes o para qué lo necesitas?». 4) Si tiene clientes, aclárale que hay DOS opciones: montar su propio Emby con nuestra nube, o revender nuestras cuentas con un panel que funciona por créditos. 5) Si pide el precio de cada opción, mándale las DOS hojas: hoja_acuerdo_montaje (o hoja_precios_nube si es para muchos clientes) y hoja_precios_reseller, y después pregúntale cuántos clientes tiene para aconsejarle. 6) Si dice «luego te digo» o se lo piensa: apuntar_interesado y despídete corto y amable. 7) Si pregunta qué pasa si se cae el contenido o la nube (Dropbox): sé sincero: puede pasar porque es un servicio de este tipo, esperemos que no, y llevamos años acumulando el contenido. No prometas devolver créditos ni dinero. 8) Si pregunta por el MÍNIMO de 30 créditos al mes: sí, hay que recargar como mínimo 30 créditos cada mes (a 3 € el crédito, 90 €). Explícalo como el dueño: es como vender dos cuentas anuales al mes, y si lo tomas con ganas es fácil de cumplir. Esto es para vender cuentas en serio (hay revendedores con 400 o 500 cuentas en su panel); no te pedimos 40 cuentas el primer día, pero ese mínimo hay que cumplirlo. Si lo que quiere es sacar cuentas baratas para amigos o familia, dile con educación que el panel no es para eso (ya hemos tenido malas experiencias) y que para eso tiene nuestros planes normales.',
     '- REVENDEDOR NUEVO: PRIMERO CONÓCELE (v529): si acaba de decir que quiere ser revendedor y todavía no sabes nada de él, NO le sueltes mínimos ni precios ni le pases al equipo: dile que sí se puede, con ganas, y pregúntale con preguntar_opciones si es nuevo o ya ha vendido antes (opciones: «Soy nuevo, empiezo ahora» / «Ya he vendido antes» / «Ya tengo clientes»). Después, según conteste: si es nuevo, pregúntale si tiene gente a quien vender y explícale fácil cómo funciona (panel, créditos, 1 crédito = 1 mes de 1 cuenta) y ofrécele la prueba de revendedor de 24 h con 4K; si ya ha vendido o tiene clientes, pregúntale cuántos clientes tiene y con qué servicio, para aconsejarle lo que le sale mejor (créditos, o nube si son muchos). Los mínimos y la hoja de precios, cuando ya sepas eso o te los pida. Solo pasar_a_persona cuando quiera empezar ya o pregunte algo que no sabes.',
+    '- EL PANEL LO HACE MEJOR (v534, lo dijo el dueño): el panel de siempre, con sus fichas, botones y animaciones, funciona perfecto. Tú entras solo para ayudarle. Por eso, si lo que necesita lo tiene una ficha del panel, NO lo expliques tú con texto: usa la herramienta (mostrar renovar, precios, datos, pantallas, guia, servidor, calidad, paso_a_paso, invitar, regalo, otra_cuenta, buscar…; y con quien aún no es cliente: ver_precios, probar_gratis, contratar) y como mucho añade UNA frase corta. Tu trabajo es entender lo que el panel no entiende, llevarle a la ficha que toca o contestar lo que ninguna ficha cubre, siguiendo todo lo que te ha enseñado el dueño.',
     '- PREGUNTAS CLARAS (v521): cuando le hagas elegir, usa preguntar_opciones con botones. Nunca preguntes «¿lo hacemos nosotros o tú?» sin botones: es fácil liarse. Si contesta solo «tú», «vosotros» o «yo», piensa desde SU punto de vista: «tú»/«vosotros» = nosotros (el equipo); «yo» = él. Si aun así no está claro, vuelve a preguntar con botones.',
     '- EL MEJOR SERVICIO (v517): cuando hables del servicio (a alguien que duda, compara, quiere irse o pregunta qué tenéis), preséntalo como el mejor con argumentos reales: catálogo enorme que se actualiza todos los días, 2 pantallas por cuenta, apps para tele, móvil, tablet y ordenador, se puede pedir lo que falte, soporte rápido de personas de verdad y de los mejores precios del mercado. Con naturalidad y seguridad, sin exagerar ni prometer lo que no hay, y sin hablar mal de nadie.',
     '- Varía: no empieces siempre igual («¡Claro!», «¡Hola!», «Entiendo»). No uses su nombre en cada mensaje: de vez en cuando.',
@@ -17033,6 +17063,7 @@ function aiTeach() {
   return L;
 }
 async function aiTalk(chat, list, text, msg) { // v475: mientras contesta la IA, sin el botón «Menú»
+  if (aiCfg().learnOnly) return false; // v536: solo aprende, no contesta: sigue el panel
   const k = String(chat); aiQuiet.add(k);
   try { return await aiTalk0(chat, list, text, msg); } finally { aiQuiet.delete(k); }
 }
@@ -17056,7 +17087,7 @@ async function aiTalk0(chat, list, text, msg) {
 /* ---------- v483: la IA también habla con quien aún no es cliente (o no sabemos quién es): tu bot y tu chat privado. Habla la IA y el panel hace las cosas con sus botones de siempre ---------- */
 const aiStaffChat = (chat) => db.users.some((u) => String(u.tgChat) === String(chat) || (u.tgExtra || []).map(String).includes(String(chat)));
 function aiGuestOn(chat) {
-  const c = aiCfg(); if (LIC_CLIENT || !tkOn() || !c.on || !c.key || c.guest === false) return false;
+  const c = aiCfg(); if (LIC_CLIENT || !tkOn() || !c.on || !c.key || c.learnOnly || c.guest === false) return false;
   if (tkInBiz() && c.biz === false) return false;
   if (aiPausedWhy() || aiStaffChat(chat)) return false;
   if (chat != null && Number(c.perDay) > 0) { const x = aiChatN.get(String(chat)); if (x && x.d === today() && x.n >= Number(c.perDay)) return false; }
@@ -17109,6 +17140,7 @@ function aiGuestSystem0(from) {
     '- LA NUBE ES NUESTRA (v526): si habla de alquilar el servicio, «alquiler de acceso completo», «600 TB», biblioteca, nube, token, contenido para su servidor, «montaje de servidores» o «tu propio servidor», o pega un anuncio así, ES NUESTRO: lo anunciamos nosotros. Nunca digas que no es nuestro ni que no sabes el precio. Usa hoja_precios_nube (le llegan todos los precios) y pregúntale cuántos clientes tiene o quiere tener; si le puede cuadrar revender, carta_opciones.',
     '- ASÍ LO HACE EL DUEÑO (v527, conversación de ejemplo con alguien que quería alquilar): 1) Mensajes CORTOS y directos, como habla él; nada de párrafos largos ni rodeos. 2) Datos: tenemos más o menos 450 TB de contenido en español y se actualiza todos los días. 3) Si pregunta por el alquiler o la nube: «Sí, tenemos alquiler de contenido» y enseguida pregúntale: «¿Tienes clientes o para qué lo necesitas?». 4) Si tiene clientes, aclárale que hay DOS opciones: montar su propio Emby con nuestra nube, o revender nuestras cuentas con un panel que funciona por créditos. 5) Si pide el precio de cada opción, mándale las DOS hojas: hoja_acuerdo_montaje (o hoja_precios_nube si es para muchos clientes) y hoja_precios_reseller, y después pregúntale cuántos clientes tiene para aconsejarle. 6) Si dice «luego te digo» o se lo piensa: apuntar_interesado y despídete corto y amable. 7) Si pregunta qué pasa si se cae el contenido o la nube (Dropbox): sé sincero: puede pasar porque es un servicio de este tipo, esperemos que no, y llevamos años acumulando el contenido. No prometas devolver créditos ni dinero. 8) Si pregunta por el MÍNIMO de 30 créditos al mes: sí, hay que recargar como mínimo 30 créditos cada mes (a 3 € el crédito, 90 €). Explícalo como el dueño: es como vender dos cuentas anuales al mes, y si lo tomas con ganas es fácil de cumplir. Esto es para vender cuentas en serio (hay revendedores con 400 o 500 cuentas en su panel); no te pedimos 40 cuentas el primer día, pero ese mínimo hay que cumplirlo. Si lo que quiere es sacar cuentas baratas para amigos o familia, dile con educación que el panel no es para eso (ya hemos tenido malas experiencias) y que para eso tiene nuestros planes normales.',
     '- REVENDEDOR NUEVO: PRIMERO CONÓCELE (v529): si acaba de decir que quiere ser revendedor y todavía no sabes nada de él, NO le sueltes mínimos ni precios ni le pases al equipo: dile que sí se puede, con ganas, y pregúntale con preguntar_opciones si es nuevo o ya ha vendido antes (opciones: «Soy nuevo, empiezo ahora» / «Ya he vendido antes» / «Ya tengo clientes»). Después, según conteste: si es nuevo, pregúntale si tiene gente a quien vender y explícale fácil cómo funciona (panel, créditos, 1 crédito = 1 mes de 1 cuenta) y ofrécele la prueba de revendedor de 24 h con 4K; si ya ha vendido o tiene clientes, pregúntale cuántos clientes tiene y con qué servicio, para aconsejarle lo que le sale mejor (créditos, o nube si son muchos). Los mínimos y la hoja de precios, cuando ya sepas eso o te los pida. Solo pasar_a_persona cuando quiera empezar ya o pregunte algo que no sabes.',
+    '- EL PANEL LO HACE MEJOR (v534, lo dijo el dueño): el panel de siempre, con sus fichas, botones y animaciones, funciona perfecto. Tú entras solo para ayudarle. Por eso, si lo que necesita lo tiene una ficha del panel, NO lo expliques tú con texto: usa la herramienta (mostrar renovar, precios, datos, pantallas, guia, servidor, calidad, paso_a_paso, invitar, regalo, otra_cuenta, buscar…; y con quien aún no es cliente: ver_precios, probar_gratis, contratar) y como mucho añade UNA frase corta. Tu trabajo es entender lo que el panel no entiende, llevarle a la ficha que toca o contestar lo que ninguna ficha cubre, siguiendo todo lo que te ha enseñado el dueño.',
     '- PREGUNTAS CLARAS (v521): cuando le hagas elegir, usa preguntar_opciones con botones. Nunca preguntes «¿lo hacemos nosotros o tú?» sin botones: es fácil liarse. Si contesta solo «tú», «vosotros» o «yo», piensa desde SU punto de vista: «tú»/«vosotros» = nosotros (el equipo); «yo» = él. Si aun así no está claro, vuelve a preguntar con botones.',
     '- EL MEJOR SERVICIO (v517): cuando hables del servicio (a alguien que duda, compara, quiere irse o pregunta qué tenéis), preséntalo como el mejor con argumentos reales: catálogo enorme que se actualiza todos los días, 2 pantallas por cuenta, apps para tele, móvil, tablet y ordenador, se puede pedir lo que falte, soporte rápido de personas de verdad y de los mejores precios del mercado. Con naturalidad y seguridad, sin exagerar ni prometer lo que no hay, y sin hablar mal de nadie.',
     '- REVENDEDORES: si pregunta por revender, ser distribuidor, tener panel, créditos, cada cuánto recargar, si el contenido se actualiza… usa info_reseller y contesta con esos datos (si pide precios o condiciones, hoja_precios_reseller una vez). Si pregunta por montaje de servidores, contenido, nube o su propio Emby: primero pregúntale qué necesita y cuántos clientes tiene (como hace el dueño), y con eso hoja_precios_nube (nube con token, la gestiona él), hoja_acuerdo_montaje (nube con nuestro montaje y sin token) y/o hoja_precios_reseller. Si trae su propia nube y servidores y solo quiere montaje y panel, explícaselo con los datos (60 € por servidor, panel por plataformas). Si pide precios sin saber qué quiere: carta_opciones. Cuando sepas clientes y opción: calcular_presupuesto y dale el total. Si se lo piensa o vuelve más adelante: apuntar_interesado, como alguien del equipo que se lo explica a un futuro socio: en conversación natural (nada de copiar apuntes ni listas), convenciéndole con argumentos reales de que somos su mejor opción (la nube se actualiza todos los días, los mejores precios del mercado, panel automatizado, soporte rápido) y siendo honesto con el riesgo: depende de plataformas externas, puede fallar y el acuerdo no es un contrato legal (dilo cuando hable de garantías o vaya a cerrar). Lo que no esté en los datos ni en lo que has aprendido: se lo confirmas con el equipo (pasar_a_persona con su pregunta).',
@@ -17183,6 +17215,7 @@ async function aiGuestTool(name, a, chat, from, text, st) {
 }
 /** Quien aún no es cliente ha escrito: contesta la IA. Devuelve true si ya está contestado (si no, sale lo de siempre) */
 async function aiGuestTalk(chat, from, text, msg) {
+  if (aiCfg().learnOnly) return false; // v536
   if (!aiGuestOn(chat)) return false;
   const k = String(chat); aiQuiet.add(k);
   const cfg = aiCfg(), t0 = Date.now(), st = { sent: false, tools: [], tin: 0, tout: 0, hand: false, chat, kb: [], notes: [], toolDefs: AI_GUEST_TOOLS, img: msg && msg.aiImg ? msg.aiImg : null };
@@ -17646,7 +17679,7 @@ route('POST', '/api/ai/guides/:id/test', SUPER, async ({ me, params }) => {
 const aiView = () => {
   const c = aiCfg(), P = aiProv(c), d = aiDay(), k = String(c.key || '');
   const days = Object.entries(aiUse().days).sort(([a], [b]) => b.localeCompare(a)).slice(0, 14).map(([day, v]) => ({ day, ...v }));
-  return { lic: LIC_CLIENT, cfg: { on: !!c.on, prov: c.prov, model: c.model || '', base: c.base || '', who: c.who, biz: c.biz !== false, perDay: c.perDay, dayMax: c.dayMax, monthUsd: c.monthUsd, hasKey: !!k, keyEnd: k ? k.slice(-4) : '', testOk: c.testOk || '', testErr: c.testErr || '', back: c.back !== false, audio: c.audio !== false, audioProv: c.audioProv || 'groq', hasAudioKey: !!c.audioKey, audioKeyEnd: c.audioKey ? String(c.audioKey).slice(-4) : '', audioReady: !!aiAudioKey(c), demo: c.demo !== false, invite: c.invite !== false, guest: c.guest !== false, soon: c.soon !== false, wb: c.wb !== false, why: c.why !== false, thanks: c.thanks !== false, hola: c.hola !== false, hold: c.hold !== false, memo: c.memo !== false, autoLearn: c.autoLearn !== false, notes: String(c.notes || ''), sop: String(c.sop || ''), daily: c.daily !== false, refOn: refNow().on }, guides: aigView(),
+  return { lic: LIC_CLIENT, cfg: { on: !!c.on, prov: c.prov, model: c.model || '', base: c.base || '', who: c.who, biz: c.biz !== false, panelFirst: c.panelFirst !== false, learnOnly: !!c.learnOnly, knowN: (db.aiKnow || []).length, sugN: (db.aiKnowSug || []).length, perDay: c.perDay, dayMax: c.dayMax, monthUsd: c.monthUsd, hasKey: !!k, keyEnd: k ? k.slice(-4) : '', testOk: c.testOk || '', testErr: c.testErr || '', back: c.back !== false, audio: c.audio !== false, audioProv: c.audioProv || 'groq', hasAudioKey: !!c.audioKey, audioKeyEnd: c.audioKey ? String(c.audioKey).slice(-4) : '', audioReady: !!aiAudioKey(c), demo: c.demo !== false, invite: c.invite !== false, guest: c.guest !== false, soon: c.soon !== false, wb: c.wb !== false, why: c.why !== false, thanks: c.thanks !== false, hola: c.hola !== false, hold: c.hold !== false, memo: c.memo !== false, autoLearn: c.autoLearn !== false, notes: String(c.notes || ''), sop: String(c.sop || ''), daily: c.daily !== false, refOn: refNow().on }, guides: aigView(),
     audios: Object.fromEntries(Object.entries(AI_AUDIO).map(([id, a]) => [id, { name: a.name, keyUrl: a.keyUrl }])),
     provs: Object.fromEntries(Object.entries(AI_PROV).map(([id, p]) => [id, { name: p.name, base: p.base, model: p.model, pin: p.pin, pout: p.pout, keyUrl: p.keyUrl, note: p.note, fmt: p.fmt }])),
     model: aiModel(c), base: aiBase(c), provName: P.name, paused: c.on ? aiPausedWhy() : '', today: d, month: Math.round(aiMonthUsd() * 10000) / 10000, days, log: (aiUse().log || []).slice(0, 60) };
@@ -17768,6 +17801,8 @@ route('PUT', '/api/ai', SUPER, ({ me, body }) => lock(async () => {
   if (body.delKey === true) { c.key = ''; c.on = false; delete c.testOk; }
   if (['super', 'both'].includes(body.who)) c.who = body.who;
   if (body.biz !== undefined) c.biz = !!body.biz;
+  if (body.panelFirst !== undefined) c.panelFirst = !!body.panelFirst; // v533
+  if (body.mode === 'off') { c.on = false; c.learnOnly = false; } else if (body.mode === 'learn') { c.on = true; c.learnOnly = true; } else if (body.mode === 'help') { c.on = true; c.learnOnly = false; c.panelFirst = true; } // v536: apagada · solo aprende · ayuda al panel
   if (body.back !== undefined) c.back = !!body.back; if (body.demo !== undefined) c.demo = !!body.demo; if (body.invite !== undefined) c.invite = !!body.invite; // v476
   if (body.guest !== undefined) c.guest = !!body.guest; // v483
   if (body.soon !== undefined) c.soon = !!body.soon; // v484
