@@ -11107,8 +11107,8 @@ function bizMsg0(m, jobs, again, held) {
   }
   const force = /^\/?(men[uú]|start|info|ayuda|hola)\b/i.test(text) && text.length < 25;
   if (text && bizRenText(text) && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000) && (!x.renAt || now - x.renAt > 20000)) { // v436
-    x.renAt = now; botStat('bizren'); const c0 = bizClient(m.chat.id); if (tkOn()) bizReact(m.chat.id, m.message_id, '👍'); // v437
-    jobs.push(() => { bizSeq(m.chat.id, () => (c0 ? bizRenGo(m.chat.id, m.from, c0) : bizRenAsk(m.chat.id, m.from))); }); return;
+    x.renAt = now; botStat('bizren'); if (BIZ_MULTI.test(tkNorm(text))) { const n = bizNumAcc(text); x.renMoreAt = now; x.renDone = 0; if (n >= 2) { x.renTot = n; x.renMore = n - 1; } else { x.renTot = 0; x.renMore = Math.max(x.renMore || 0, 1); } } const c0 = bizClient(m.chat.id); // v563: quiere renovar varias cuentas if (tkOn()) bizReact(m.chat.id, m.message_id, '👍'); // v437
+    jobs.push(() => { bizSeq(m.chat.id, () => (c0 && !bizMoreOn(x) ? bizRenGo(m.chat.id, m.from, c0) : bizRenAsk(m.chat.id, m.from))); }); return;
   }
   if (!force) {
     if (x.muteUntil && x.muteUntil > now) return;
@@ -11140,10 +11140,59 @@ function bizFindAcc(text) {
 }
 const bizF = (from) => { const n = hEsc(String((from && from.first_name) || '').split(/\s+/)[0].slice(0, 20)); return n ? ', ' + n : ''; };
 const BIZ_RNKB = () => ({ inline_keyboard: [[{ text: '🤔 No me acuerdo', callback_data: 'bz:rnx' }]] });
+/* v563: un cliente con varias cuentas que quiere renovarlas: de una en una. Primero una (paso a paso y su recibo) y luego le pedimos la siguiente */
+const BIZ_NUMW = { dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, once: 11, doce: 12, trece: 13, catorce: 14, quince: 15, dieciseis: 16, diecisiete: 17, dieciocho: 18, diecinueve: 19, veinte: 20 };
+const BIZ_MULTI = /\b((las |mis |nuestras )?(\d{1,2}|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|quince|veinte) cuentas|las cuentas|las dos|las 2|ambas|varias cuentas|unas cuantas cuentas|todas las cuentas|mis cuentas|nuestras cuentas|las tres|las 3|(tengo|tenemos) (\w+ )?cuentas|cuentas (para|que) renovar|renovar (\w+ )?cuentas)\b/;
+function bizNumAcc(text) { // v564: cuántas cuentas dice (en número o en letra)
+  const n = tkNorm(text), m = n.match(/\b(\d{1,2})\s*(cuentas)?\b/), w = n.match(/\b(dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|dieciseis|diecisiete|dieciocho|diecinueve|veinte)\b/);
+  const short = n.split(' ').filter(Boolean).length <= 4 || /cuentas/.test(n); // «5», «son 5», «tengo 5 cuentas»… (no un usuario con números)
+  const v = !short ? 0 : m && !/[@.]/.test(String(text)) ? Number(m[1]) : w ? BIZ_NUMW[w[1]] : m && /cuentas/.test(n) ? Number(m[1]) : 0;
+  return v >= 1 && v <= 60 ? v : 0;
+}
+const bizAccN = (x) => (x && x.renTot >= 2 ? ` ${(x.renDone || 0) + 1} de ${x.renTot}` : '');
+const bizMoreOn = (x) => !!(x && x.renMore > 0 && x.renMoreAt && Date.now() - x.renMoreAt < 24 * 3600000);
+function bizCredAll(text) { // todas las cuentas (usuario + su contraseña) que vienen en el mensaje, en el orden en que las escribe
+  const toks = String(text || '').replace(/[«»"'`*_]/g, ' ').split(/\s+/).map((t) => t.replace(/^[^\p{L}\p{N}@]+/u, '').replace(/[.,;!?]+$/, '')).filter(Boolean).map((t) => { const k = t.search(/[:=]/); return k >= 0 && k < t.length - 1 && !/@/.test(t.slice(0, k)) ? t.slice(k + 1) : t; });
+  const low = (v) => String(v).toLowerCase().replace(/^@/, ''), out = [];
+  for (const c of db.clients) {
+    if (c.demo || !c.password) continue; const names = [c.embyName, c.email].filter(Boolean).map(low);
+    const i = toks.findIndex((t) => names.includes(low(t))); if (i < 0) continue;
+    if (low(c.password) === low(toks[i]) || !toks.some((t, j) => j !== i && t === String(c.password))) continue; // usuario y contraseña iguales: no adivinamos
+    if (out.some((y) => y.c.id === c.id)) continue; out.push({ c, i, user: toks[i] });
+  }
+  const best = new Map(); for (const h of out) { const k = h.i; const o = best.get(k); if (!o || (o.c.status === 'trash' && h.c.status !== 'trash')) best.set(k, h); } // mismo usuario en dos fichas: la buena
+  return [...best.values()].sort((a, b) => a.i - b.i);
+}
+async function bizRenSetN(chat, from, n) { // v564: ya sabemos cuántas cuentas: empezamos por la primera
+  const x = bizSt()[String(chat)] || (bizSt()[String(chat)] = {});
+  x.renMoreAt = Date.now(); x.renDone = 0;
+  if (n < 2) { x.renTot = 0; x.renMore = 0; saveDb(); return bizRenAsk(chat, from, true); }
+  x.renTot = n; x.renMore = n - 1; saveDb();
+  return bizRenAsk(chat, from, 'n');
+}
+async function bizRenNext(chat) { // ya pagó una: vamos con la siguiente
+  const x = bizSt()[String(chat)] || (bizSt()[String(chat)] = {}); if (!bizMoreOn(x)) return;
+  const tot = x.renTot >= 2 ? x.renTot : 0, done = (x.renDone || 0) + 1;
+  x.renMore--; x.renDone = done; x.renMoreAt = Date.now(); x.wait = { k: 'ren', exp: Date.now() + 45 * 60000, tries: 0, user: '' }; delete x.acc; delete x.accOk; x.menuAt = Date.now(); saveDb();
+  return bizSend(chat, [tot ? `🎉 <b>¡Cuenta ${done} de ${tot} lista!</b> ${tot - done === 1 ? 'Ya solo queda <b>una</b>' : `Quedan <b>${tot - done}</b>`} 💪` : '🎉 <b>¡Una cuenta lista!</b> Ahora vamos con la <b>siguiente</b> 😊', '',
+    tot ? `📝 <b>Cuenta ${done + 1} de ${tot}:</b> escríbeme su <b>usuario</b> y su <b>contraseña</b>, en un mensaje, así:` : 'Escríbeme el <b>usuario</b> y la <b>contraseña</b> de la otra cuenta, en un mensaje, así:', '', '<code>usuario contraseña</code>'].join('\n'), BIZ_RNKB());
+}
+async function bizRenAllDone(chat) { // v564: ya están todas
+  const x = bizSt()[String(chat)] || {}; const tot = x.renTot >= 2 ? x.renTot : 0; x.renTot = 0; x.renDone = 0; x.renMore = 0; saveDb();
+  if (!tot) return;
+  return bizSend(chat, `🥳 <b>¡Listo! Ya están tus ${tot} cuentas renovadas</b> ✅\n\nGracias por seguir con nosotros 💙 ¡Que las disfrutéis! 🍿`, undefined, null, { whole: true });
+}
 async function bizRenAsk(chat, from, again) {
-  const x = bizSt()[String(chat)] || (bizSt()[String(chat)] = {}); x.wait = { k: 'ren', exp: Date.now() + 45 * 60000, tries: 0, user: '' }; x.menuAt = Date.now(); saveDb();
+  const x = bizSt()[String(chat)] || (bizSt()[String(chat)] = {});
+  if (!again && bizMoreOn(x) && !(x.renTot >= 2)) { // v564: tiene varias y no sabemos cuántas: se lo preguntamos
+    x.wait = { k: 'ren', askN: true, exp: Date.now() + 45 * 60000, tries: 0, user: '' }; x.menuAt = Date.now(); saveDb();
+    const nb = (a) => a.map((n) => ({ text: String(n), callback_data: 'bz:rnn:' + n }));
+    return bizSend(chat, [`🔄 <b>¡Claro${bizF(from)}! Te ayudo a renovarlas</b> 😊`, '', '¿<b>Cuántas cuentas</b> quieres renovar? Toca el número 👇', '<i>(si son más de 10, escríbeme el número)</i>'].join('\n'), { inline_keyboard: [nb([2, 3, 4, 5, 6]), nb([7, 8, 9, 10])] });
+  } x.wait = { k: 'ren', exp: Date.now() + 45 * 60000, tries: 0, user: '' }; x.menuAt = Date.now(); saveDb();
   const f = bizF(from);
-  return bizSend(chat, [again ? '🔄 <b>¡Vamos allá!</b>' : tkPick([`🔄 <b>¡Claro${f}! Te ayudo a renovar ahora mismo</b> 😊`, `🔄 <b>¡Hecho${f}! Vamos a renovarla juntos</b> 😊`, `🔄 <b>¡Perfecto${f}! Te lo dejo listo enseguida</b> 😊`]), '',
+  return bizSend(chat, [again === 'n' ? '👍 <b>¡Perfecto!</b>' : again ? '🔄 <b>¡Vamos allá!</b>' : tkPick([`🔄 <b>¡Claro${f}! Te ayudo a renovar ahora mismo</b> 😊`, `🔄 <b>¡Hecho${f}! Vamos a renovarla juntos</b> 😊`, `🔄 <b>¡Perfecto${f}! Te lo dejo listo enseguida</b> 😊`]), '',
+    ...(bizMoreOn(x) && (!again || again === 'n') ? [x.renTot >= 2 ? `😊 <b>Vale, tranquilo.</b> Vamos <b>paso a paso</b>: renovamos tus <b>${x.renTot} cuentas</b> de una en una hasta que estén todas 👍` : '😊 Como tienes <b>varias cuentas</b>, vamos <b>poco a poco</b>: primero una y, cuando terminemos, la siguiente 👍', ''] : []),
+    ...(bizMoreOn(x) && x.renTot >= 2 ? [`📝 <b>Cuenta${bizAccN(x)}</b>`, ''] : []),
     '🔐 Primero necesito saber <b>que eres tú</b>, así nadie más puede tocar tu cuenta.', '',
     'Escríbeme tu <b>usuario</b> y tu <b>contraseña</b> de la app <i>(los que pones para entrar a ver las pelis)</i>, en un mensaje, así:', '', '<code>usuario contraseña</code>'].join('\n'), BIZ_RNKB());
 }
@@ -11231,6 +11280,7 @@ async function bizRenGo(chat, from, c) {
     await bizSend(chat, [`✅ <b>¡Eres tú${bizF(from)}!</b> Tu cuenta <code>${hEsc(c.embyName)}</code> ${st}.`, '', '🙌 Ya se lo he pasado al equipo con todos tus datos: <b>te escribimos enseguida con cómo pagar</b> y la dejamos lista 💙'].join('\n'), undefined, null, { effect: '5046509860389126442' });
     return bizTell(chat, from, '🔄 quiere renovar');
   }
+  x.ren = { cid: c.id, at: Date.now() }; saveDb(); // v563: cuando pague, su recibo llega aquí (y si tiene más cuentas, seguimos con la siguiente)
   await bizSend(chat, `✅ <b>${tkPick(['¡Perfecto, eres tú!', '¡Ya está, eres tú!', '¡Comprobado!'])}</b> Tu cuenta <code>${hEsc(c.embyName)}</code> ${st}.`, undefined, null, { effect: '5046509860389126442', whole: true });
   await bizWait(500);
   return tkBizRun(cn.id, chat, [c], () => tkGuideStart(chat, [c], c)); // el paso a paso de siempre (4 pasos, «No me sale», aviso a los 15 min…)
@@ -11265,6 +11315,20 @@ async function bizRenTry(chat, from, text) {
     if (w.tries >= 4) { delete x.wait; x.tri = w.host ? { t: 'ot', a: '', b: '', extra: `Le falla (cambio de dirección del servidor), pero no consiguió darnos su usuario y contraseña (usuario que probó: ${String(w.user || toks[0] || '?').slice(0, 30)})`, at: new Date().toISOString() } : w.pet ? { t: 'ot', a: '', b: '', extra: `Quiere pedir contenido${w.t ? ` («${w.t}»)` : ''}, pero no consiguió darnos su usuario y contraseña (usuario que probó: ${String(w.user || toks[0] || '?').slice(0, 30)})`, at: new Date().toISOString() } : { t: 'pay', a: 'ren', b: '', extra: `No consiguió darnos su usuario y contraseña (usuario que probó: ${String(w.user || toks[0] || '?').slice(0, 30)})`, at: new Date().toISOString() }; saveDb(); return bizHandoff(chat, from, w.host ? '🔁 no le va (dirección antigua)' : w.pet ? '🙋 quiere pedir una peli o serie' : '🔄 quiere renovar'); }
     return bizSend(chat, msg + `\n\n<i>${4 - w.tries === 1 ? 'Te queda 1 intento y luego te ayuda una persona 🙂' : ''}</i>`.replace(/\n\n<i><\/i>$/, ''), kb);
   };
+  if (w.askN) { // v564: le preguntamos cuántas cuentas
+    const n = bizNumAcc(text);
+    if (n) { delete w.askN; saveDb(); return bizRenSetN(chat, from, n); }
+    if (!bizCredAll(text).length && !/\S+\s+\S+/.test(String(text).trim())) return bizSend(chat, '😊 Dime solo el <b>número</b> de cuentas que quieres renovar, por ejemplo: <code>5</code>');
+    delete w.askN; // nos manda ya una cuenta: seguimos con ella
+  }
+  if (!w.host && !w.pet && !w.fix) { // v563: nos manda varias cuentas a la vez: empezamos por la primera y luego la otra
+    const all = bizCredAll(text);
+    if (all.length >= 2) {
+      x.renMore = Math.max(x.renMore || 0, all.length - 1); x.renMoreAt = Date.now(); if (!(x.renTot >= all.length)) { x.renTot = all.length + (x.renDone || 0); x.renMore = all.length - 1; } saveDb();
+      await bizSend(chat, `😊 Veo que tienes <b>${all.length} cuentas</b>. ¡Perfecto! Vamos <b>poco a poco</b>: primero renovamos <code>${hEsc(all[0].user)}</code> y, cuando terminemos, ${all.length > 2 ? 'las demás' : 'la otra'} 👍`, undefined, null, { whole: true });
+      text = `${all[0].user} ${all[0].c.password}`; toks.length = 0; toks.push(all[0].user, String(all[0].c.password)); words.length = 0;
+    }
+  }
   { // v530: aunque lo mande con etiquetas («usuario: … Password: …»), copiado de nuestro mensaje (Host, Port…) o todo junto, buscamos su usuario y su contraseña
     const nm = (c, v) => [c.embyName, c.email].filter(Boolean).some((y) => String(y).toLowerCase() === String(v).toLowerCase().replace(/^@/, ''));
     const plain = toks.length >= 2 && toks.length <= 3 && db.clients.some((c) => !c.demo && nm(c, toks[0]) && String(c.password || '') === toks.slice(1).join(' ')); // v537: «usuario contraseña» tal cual: manda lo de siempre
@@ -11670,6 +11734,7 @@ async function bizCallback(cq) {
     const name = [cq.from && cq.from.first_name, cq.from && cq.from.last_name].filter(Boolean).join(' ') || 'Alguien', user = cq.from && cq.from.username ? ' (@' + cq.from.username + ')' : '';
     return tg('sendMessage', { chat_id: bizCn(chat).chat, parse_mode: 'HTML', text: `💼 <b>${hEsc(name)}${hEsc(user)}</b> quiere ser <b>revendedor</b>.\n\nHa leído la información y espera que le escribas en tu chat privado.`, ...(cq.from && cq.from.username ? { reply_markup: { inline_keyboard: [[{ text: '💬 Abrir su chat', url: `https://t.me/${cq.from.username}` }]] } } : {}) }).catch(() => {});
   }
+  { const mm = /^bz:rnn:(\d{1,2})$/.exec(data); if (mm) return bizRenSetN(chat, cq.from, Number(mm[1])); } // v564
   if (data === 'bz:rnx') { // v438: le ayudamos a encontrarlo antes de pasártelo
     const x = bizSt()[String(chat)] || (bizSt()[String(chat)] = {}); if (x.wait && x.wait.k === 'ren') x.wait.exp = Date.now() + 45 * 60000; else x.wait = { k: 'ren', exp: Date.now() + 45 * 60000, tries: 0, user: '' }; saveDb();
     return bizSend(chat, ['😊 <b>No pasa nada, es muy normal.</b> Mira aquí:', '', '1️⃣ En el <b>mensaje que te mandamos al contratar</b>: busca en este chat o en WhatsApp la palabra <b>«usuario»</b>.', '2️⃣ En la <b>app de la tele o del móvil</b>: a veces sale tu usuario en la pantalla de entrar.', '3️⃣ Si lo apuntaste en un <b>papel o en notas</b> del móvil 📝', '', 'Cuando lo tengas, escríbemelo así:', '<code>usuario contraseña</code>'].join('\n'), { inline_keyboard: [[{ text: '🙋 No lo encuentro: que me ayuden', callback_data: 'bz:rnh' }]] });
@@ -12932,6 +12997,11 @@ async function cpPaid(o, via) {
   o.screensAfter = c.screens || 1; o.expiresFrom = base;
   if (c.tgChat) { if (o.wasDemo && !c.buyExtraOf && animOn('family') && (o.famAnim = true)) tgAnim(c.tgChat, 'family').catch(() => {}).then(() => receiptTg(c, o)); else receiptTg(c, o); } // v371: animación de bienvenida al nuevo cliente
   if (!wasBuy && !o.wasDemo && !c.buyExtraOf && c.tgChat && aiInviteOk(c)) setTimeout(() => aiInvitePing(c, `Acaba de renovar su cuenta (${Number(o.months) === 1 ? '1 mes' : (Number(o.months) || '') + ' meses'}) y ya le ha llegado el recibo. Dale las gracias por seguir con nosotros, en una frase.`).catch((e) => console.error('IA (invitar):', e.message)), Number(process.env.AI_INV_WAIT_MS) || 90000); // v476
+  for (const [bch, bx] of Object.entries(db.bizChats || {})) { // v563: estaba renovando por tu chat privado: le mandamos ahí el recibo y, si tiene más cuentas, la siguiente
+    if (!bx || !bx.ren || bx.ren.cid !== c.id || Date.now() - bx.ren.at > 24 * 3600000) continue;
+    delete bx.ren; const ch = /^-?\d+$/.test(bch) ? Number(bch) : bch;
+    setTimeout(() => { bizSeq(ch, async () => { await receiptTg(c, o, ch); await bizWait(2500); if (bizMoreOn(bx)) await bizRenNext(ch); else if (bx.renTot >= 2) await bizRenAllDone(ch); }); }, Number(process.env.BIZ_RC_WAIT_MS) || 3000);
+  }
   if (wasBuy && c.tgChat) setTimeout(() => buyWelcome(c, o).catch((e) => console.error('Alta (datos):', e.message)), 2500); // v358: sus datos, después del recibo
   if (c.tgChat && !c.buyExtraOf && (wasBuy || o.wasDemo || !aiInviteOk(c))) setTimeout(() => aiThanks(c, o, wasBuy || o.wasDemo).catch((e) => console.error('IA (gracias):', e.message)), Number(process.env.AI_THX_WAIT_MS) || (wasBuy ? 120000 : 60000)); // v489
   if (c.sdGift && !c.sdGiftRewarded && (Number(o.months) || 0) >= refMin()) sdGiftReward(c, null); // v377: con el mínimo de meses // v303/v346: el amigo al que regaló la prueba se ha hecho cliente → Plan amigo
@@ -12944,7 +13014,7 @@ const rcMoney = (o) => Number(o.amount || 0).toLocaleString('es-ES', { style: 'c
 const rcScr = (o) => o.screensAfter || o.screens || 1;
 const rcPlan = (o) => `${o.months} ${o.months === 1 ? 'mes' : 'meses'} · ${rcScr(o)} ${rcScr(o) === 1 ? 'pantalla' : 'pantallas'}`;
 const rcUrl = (c, o) => { const b = siteBase(); return /^https:\/\//.test(b) && c.payKey ? `${b}/pagar/${c.id}-${c.payKey}/recibo/${o.id}` : ''; };
-function receiptTg(c, o) {
+function receiptTg(c, o, biz) { // v563: biz = tu chat privado donde está renovando
   const s = db.servers.find((x) => x.id === c.serverId) || {}, brand = db.settings.brand.name || 'Panel';
   const auto = !!(o.subId || o.cycle) && c.sub && c.sub.status === 'active' && !c.sub.cancelAt;
   o.chanDone = !!c.chanSeen; c.chanSeen = true; // v377: el canal, solo la primera vez
@@ -12962,6 +13032,7 @@ function receiptTg(c, o) {
   kb.push([{ text: '📲 Cómo instalar', callback_data: 'gd:main' }, ...(url ? [{ text: '🏠 Mi cuenta', url: url.replace(/\/recibo\/.*$/, '') }] : [])]);
   if (!o.chanDone) kb.push(...chanRow()); // v362/v377: solo la primera vez
   const head = c.buyExtraOf && o.newBuy ? `🎉 <b>¡Cuenta nueva para ${hEsc(c.panelName)}!</b> Gracias por confiar otra vez en ${hEsc(brand)} 💙\n\n` : o.wasDemo && !o.famAnim ? `🎉 <b>¡Bienvenido a ${hEsc(brand)}!</b> Ya eres de la familia 💙\n\n` : '', full = head + text, markup = { inline_keyboard: kb };
+  if (biz != null) return bizSend(biz, full, { inline_keyboard: kb.filter((r) => r.every((b) => b.url)) }, null, { whole: true, fast: true });
   const plain = () => tg('sendMessage', { chat_id: c.tgChat, text: full, parse_mode: 'HTML', disable_web_page_preview: true, reply_markup: markup }).catch(() => {});
   let png = null; try { png = payCard(c, o); } catch (e) { console.error('Recibo (imagen):', e.message); }
   if (!png) return plain();
@@ -16831,6 +16902,7 @@ function aiLibro(kind) {
   L.push('', "▸ PRECIOS, PAGOS Y PRUEBA");
   L.push('- PRECIOS: si pregunta precios, usa ver_precios: el panel le manda la TARIFA COMPLETA (todas las pantallas y todos los meses). No la resumas ni des solo 2 precios: después pregúntale qué plan le cuadra (pantallas y meses).');
   L.push('- QUIERE CONTRATAR: si dice que quiere contratar, pagar, darse de alta, «lo quiero», «me apunto» o elige un plan, NO le ofrezcas la prueba: usa contratar (con las pantallas si las ha dicho) y explícale en una frase cómo pagar. La prueba solo para quien duda.');
+  L.push('- VARIAS CUENTAS (lo dijo el dueño): si quiere renovar varias cuentas y no dice cuántas, pregúntale cuántas son (pueden ser 3, 5 o 20). Luego dile «Vale, tranquilo: vamos paso a paso, de cuenta en cuenta, hasta que estén todas». Haz todo el proceso con la primera (su usuario y contraseña, el pago, y el panel le manda el recibo) y después pídele el usuario y la contraseña de la siguiente («cuenta 2 de 5») y repite lo mismo, hasta la última. Nunca mezcles las dos cuentas en el mismo pago ni en la misma respuesta.');
   if (kind === 'cliente') L.push('- RENOVAR EN UN SOLO MENSAJE: si dice que quiere renovar o pagar X meses, contéstale en UN mensaje completo: 1) «Vale, te preparo el pago de X meses» 2) mira su cuenta (ver_cuenta): si caducó, dile cuándo y que por eso le dejó de funcionar, y que al pagar se reactiva al instante con todo como estaba 3) boton_pago con meses y pantallas: el botón sale con el plan ya marcado y le dices el precio 4) si su servidor estrenó dirección nueva (cambio_direccion o lo ves en ver_cuenta), añade la dirección nueva y que no pierde favoritos. Nada de preguntar cosas que ya sabes.');
   L.push('- FORMA DE PAGO (v548 · v550, lo dijo el dueño, para TODOS: clientes, revendedores, nube, token, montaje): lo recomendable es SIEMPRE pagar con cripto (USDC), recuérdalo siempre; con tarjeta (Stripe) tampoco hay ningún problema. En la página de pago salen las 2 opciones y elige él.');
   L.push('- DEVOLUCIONES: nunca se devuelve el dinero. Explícalo con cariño y sin discutir: es un servicio que todos sabemos que algún día puede fallar, y por eso no hay devoluciones; ofrécele ayuda para que le funcione (reparar_cuenta, Moonfin, etc.).');
