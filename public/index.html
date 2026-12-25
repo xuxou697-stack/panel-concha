@@ -6407,6 +6407,7 @@ function vIaBot() {
       return `<div class="gr-card c1 on"><div class="gr-h"><span class="gr-i">🤖</span><div><h3>¿Qué hace tu IA?</h3><p>Elige uno. Lo cambias cuando quieras, con un toque.</p></div></div><div class="gr-b">
         <div style="display:flex;gap:10px;flex-wrap:wrap">${B('off', '⚪', 'Apagada', 'Contesta solo el panel, como siempre. No aprende.')}${B('learn', '🎓', 'Solo aprende', 'Contesta siempre el panel. La IA no habla con nadie: solo lee lo que tú contestas y aprende.')}${B('help', '🟢', 'Ayuda al panel', 'Primero el panel. La IA solo entra cuando el panel no sabe qué contestar.')}</div>
         <p class="small" style="margin-top:12px">📚 Ya sabe <b>${c.knowN || 0}</b> ${c.knowN === 1 ? "cosa" : "cosas"} · 💡 <b>${c.sugN || 0}</b> respuestas tuyas para aprender${c.sugN ? ' (las aprende sola a las 12 horas; míralas abajo en «Para enseñar»)' : ''}</p></div></div>`; })()}
+    ${aiExamCard()}
     ${c.hasKey ? aiAskCard() : ''}
     <form class="gr-card c2 on" onsubmit="return false"><div class="gr-h"><span class="gr-i">🧭</span><div><h3>Cómo ponerla (5 minutos)</h3><p>Solo una vez.</p></div></div>
       <div class="gr-b"><ol class="fd-steps"><li><b>Elige la IA</b><span>Abajo. Al lado sale lo que cuesta cada millón de palabras (entrada / salida). Para empezar gratis: <b>NVIDIA</b>. Para lo barato y bueno: <b>Claude</b> o <b>DeepSeek</b>.</span></li>
@@ -6471,8 +6472,7 @@ function vIaBot() {
         <button type="button" class="btn primary" data-act="ai-save" data-k="lim">Guardar</button></div></form>
     <form class="gr-card c6 on" onsubmit="return false"><div class="gr-h"><span class="gr-i">📊</span><div><h3>Lo que gasta</h3><p>Hoy: <b>${t.n || 0}</b> mensajes · ${aiUsd(t.usd)} · Este mes: <b>${aiUsd(a.month)}</b>${c.monthUsd ? ` de ${aiUsd(c.monthUsd)}` : ''}</p></div></div>
       <div class="gr-b">${days ? `<div class="tw"><table class="tbl"><thead><tr><th>Día</th><th>Mensajes</th><th>A una persona</th><th>Fallos</th><th>Gasto aprox.</th></tr></thead><tbody>${days}</tbody></table></div>` : '<p class="muted">Aún nada.</p>'}<p class="muted small">El gasto es aproximado (con los precios de la lista). El de verdad lo ves en la web de tu IA.</p></div></form>
-    ${aiKnowCard(a, c)}
-    ${aiExamCard()}
+    ${S.aiKnowShow ? aiKnowCard(a, c) : ''}
     ${aiCutCard(a)}
     ${aiResCard(a)}
     ${aiLeadCard(a)}
@@ -9271,9 +9271,11 @@ document.addEventListener('submit', async (e) => {
 /* ---------- Novedades: lo que ha ido cambiando en el panel (lo más nuevo arriba) ---------- */
 let MAIN_PANEL = true; /* v404: false en los paneles alquilados */
 const NEWS = [
+  { v: 566, d: '2026-12-25', items: [], own: ['🧹 Quitada de «Mi IA» la tarjeta «Lo que la IA debe saber». No se ha borrado nada: la IA sigue usando todo lo que le enseñaste (notas, problemas y soluciones y respuestas aprendidas).'] },
+  { v: 565, d: '2026-12-25', items: [], own: ['📝 El «Examen de la IA» ahora está arriba del todo en «Mi IA», justo debajo de «¿Qué hace tu IA?».'] },
   { v: 564, d: '2026-12-25', items: [], own: ['🔢 Clientes con 3, 5, 20 cuentas…: si dice que tiene varias para renovar, el asistente le pregunta cuántas y las renueva de una en una («Cuenta 2 de 5»), con su recibo cada vez, hasta la última. Al final le dice «¡Listo! Ya están tus 5 cuentas renovadas».'] },
   { v: 563, d: '2026-12-25', items: [], own: ['👥 Clientes con varias cuentas: si quiere renovar dos o más, el asistente de tu chat privado va de una en una. Renueva la primera (paso a paso), le manda el recibo y luego le pide el usuario y la contraseña de la siguiente.', '🧾 Cuando un cliente renueva desde tu chat privado, el recibo del panel le llega también ahí.'] },
-  { v: 562, d: '2026-12-25', items: [], own: ['📝 Examen de la IA (en «🤖 IA → Mi IA»): le hace 22 preguntas típicas de mentira, sin mandar nada a nadie, y te dice cuáles contesta mal. Con «🧠 Enseñar» corriges las malas. Puedes cambiar las preguntas.', '📚 Todo lo que le has enseñado está ahora en un solo «libro» ordenado por temas, y se han quitado frases que se contradecían (emojis, apps de cada tele).', '💰 Gasta menos: con Claude, la parte fija de las instrucciones se guarda y se cobra unas 10 veces más barata. El contador de gasto usa el precio real de cada modelo.'] },
+  { v: 562, d: '2026-12-25', items: [], own: ['📝 Examen de la IA (en «🤖 IA → Mi IA», arriba, debajo de «¿Qué hace tu IA?»): le hace 22 preguntas típicas de mentira, sin mandar nada a nadie, y te dice cuáles contesta mal. Con «🧠 Enseñar» corriges las malas. Puedes cambiar las preguntas.', '📚 Todo lo que le has enseñado está ahora en un solo «libro» ordenado por temas, y se han quitado frases que se contradecían (emojis, apps de cada tele).', '💰 Gasta menos: con Claude, la parte fija de las instrucciones se guarda y se cobra unas 10 veces más barata. El contador de gasto usa el precio real de cada modelo.'] },
   { v: 561, d: '2026-12-25', items: [], own: ['💳 Como el bot de tu socio: si la IA atiende un «te pago 3 meses», contesta en un solo mensaje: el estado de su cuenta, el botón de pago con el plan ya marcado y su precio, y la dirección nueva si su servidor cambió'] },
   { v: 560, d: '2026-12-25', items: [], own: ['😊 La IA habla de tú (de usted si el cliente lo usa), con muchos emojis y sin firmar', '🔑 Token: cada plataforma cuenta como un servidor (Emby + Jellyfin en la misma máquina = 2)'] },
   { v: 559, d: '2026-12-24', items: [], own: ['🎬 Mensaje a clientes: ahora también puedes mandar un vídeo (hasta 48 MB) o una foto desde la galería del móvil, con el texto debajo. Ideal para vídeos promocionales'] },
