@@ -2456,7 +2456,7 @@ body{--pc:var(--brand,#3fa9f5)} body.jf{--pc:#a46bff} body.px{--pc:#e5a00d}
 .fu-minis{display:flex;flex-wrap:wrap;gap:4px 14px;padding-top:10px;border-top:1px solid var(--line)}
 .fu-mini{display:inline-flex;align-items:center;gap:5px;border:0;background:none;padding:2px 0;color:var(--muted);font:inherit;font-size:13px;cursor:pointer}.fu-mini:hover{color:var(--text)}.fu-mini.bad{color:color-mix(in srgb,var(--danger,#ef4444) 80%,var(--muted))}.fu-mini .ic{width:15px;height:15px}
 .fu-bottom{display:flex;justify-content:center;margin:16px 0 0}
-.ak-k{display:flex;gap:10px;justify-content:space-between;align-items:flex-start;padding:9px 0;border-top:1px dashed var(--line,#1f2937)}.ak-k>div{min-width:0;overflow-wrap:anywhere}
+.ak-k{display:flex;gap:10px;justify-content:space-between;align-items:flex-start;padding:9px 0;border-top:1px dashed var(--line,#1f2937)}.ak-k>div{min-width:0;overflow-wrap:anywhere}.ex-ko{background:rgba(239,68,68,.07)}
 .ak-fix{margin-top:6px}
 .vpay{border:1px solid rgba(148,163,184,.3);background:rgba(148,163,184,.08);color:inherit;border-radius:99px;padding:4px 10px;font:inherit;font-size:12.5px;cursor:pointer}.vpay.on{border-color:rgba(245,158,11,.55);background:rgba(245,158,11,.12)}
 .ld-r{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid rgba(148,163,184,.15)}.ld-r:first-of-type{border-top:0}.ld-r>div:first-child{display:flex;flex-direction:column;gap:2px;font-size:14px}.ld-r small{color:var(--muted,#94a3b8)}.ld-r.done{opacity:.6}.ld-b{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.ld-b input{max-width:150px}
@@ -6472,6 +6472,7 @@ function vIaBot() {
     <form class="gr-card c6 on" onsubmit="return false"><div class="gr-h"><span class="gr-i">📊</span><div><h3>Lo que gasta</h3><p>Hoy: <b>${t.n || 0}</b> mensajes · ${aiUsd(t.usd)} · Este mes: <b>${aiUsd(a.month)}</b>${c.monthUsd ? ` de ${aiUsd(c.monthUsd)}` : ''}</p></div></div>
       <div class="gr-b">${days ? `<div class="tw"><table class="tbl"><thead><tr><th>Día</th><th>Mensajes</th><th>A una persona</th><th>Fallos</th><th>Gasto aprox.</th></tr></thead><tbody>${days}</tbody></table></div>` : '<p class="muted">Aún nada.</p>'}<p class="muted small">El gasto es aproximado (con los precios de la lista). El de verdad lo ves en la web de tu IA.</p></div></form>
     ${aiKnowCard(a, c)}
+    ${aiExamCard()}
     ${aiCutCard(a)}
     ${aiResCard(a)}
     ${aiLeadCard(a)}
@@ -6544,6 +6545,23 @@ function aiResCard(a) {
 function aiCutCard(a) {
   const L = a.cuts || [];
   return `<section><h2>🩺 Lo que ha aprendido de los cortes</h2><div class="panel pad">${L.length ? `<p class="muted small" style="margin:0 0 10px">Para cada caso (aparato + causa), lo que ha probado con los clientes y cuántas veces funcionó. La IA propone primero lo que mejor funciona.</p>${L.map((x) => { const [dev, why] = x.k.split('|'); return `<div class="cut-r"><b>${esc(dev)} · ${esc(why)}</b>${x.fixes.map((f) => `<span class="cut-f"><i>${f.ok}✅ ${f.ko}❌</i>${esc(f.f)}</span>`).join('')}</div>`; }).join('')}` : '<p class="muted small" style="margin:0">Todavía nada. Cada vez que un cliente se queja de cortes, la IA mira qué pasa, propone un arreglo y apunta si funcionó. Con el tiempo, aquí verás qué arregla cada caso.</p>'}</div></section>`;
+}
+/* v562: examen de la IA */
+function aiExamLoad() { if (S.aiExBusy) return; S.aiExBusy = true; api('GET', '/api/ai/exam').then((r) => { S.aiEx = r; S.aiExBusy = false; if (S.view === 'iabot') { const y = window.scrollY; render(); window.scrollTo(0, y); } if (r.job) setTimeout(aiExamLoad, 3000); }, () => { S.aiExBusy = false; }); }
+function aiExamCard() {
+  const e = S.aiEx; if (!e) { aiExamLoad(); return '<form class="gr-card c6 on" onsubmit="return false"><div class="gr-h"><span class="gr-i">📝</span><div><h3>Examen de la IA</h3><p>Cargando…</p></div></div></form>'; }
+  const L = e.last, job = e.job;
+  const one = (x) => `<div class="ak-k ex-${x.ok ? 'ok' : 'ko'}"><div><b>${x.ok ? '✅' : '❌'} ${x.k === 'cliente' ? '👤' : '🆕'} ${esc(x.q)}</b><br><span class="muted small">Lo que quieres: ${esc(x.w)}</span><br><span class="small">💬 ${esc(x.reply || '(no dijo nada)')}</span>${x.tools && x.tools.length ? `<br><span class="muted small">🔧 ${esc(x.tools.join(' · '))}</span>` : ''}<br><span class="small"><b>${x.ok ? 'Bien' : 'Mal'}:</b> ${esc(x.why)}</span></div>${x.ok ? '' : `<button type="button" class="btn sm ghost" data-act="ai-exfix" data-q="${esc(x.q)}" data-a="${esc(x.w)}">🧠 Enseñar</button>`}</div>`;
+  const res = L ? L.res.filter((x) => !x.ok).map(one).join('') + (L.res.some((x) => x.ok) ? `<details style="margin-top:10px"><summary>✅ Las que hizo bien (${L.res.filter((x) => x.ok).length})</summary>${L.res.filter((x) => x.ok).map(one).join('')}</details>` : '') : '';
+  const fails = L ? L.res.filter((x) => !x.ok) : [], oks = L ? L.res.filter((x) => x.ok) : [];
+  const qtxt = (e.qs || []).map((q) => `${q.k} | ${q.q} | ${q.w}`).join('\n');
+  return `<form class="gr-card c6 on" onsubmit="return false"><div class="gr-h"><span class="gr-i">📝</span><div><h3>Examen de la IA</h3><p>Le hace ${(e.qs || []).length} preguntas típicas <b>de mentira</b> (no se manda nada a nadie) y te dice cuáles contesta mal.</p></div></div>
+    <div class="gr-b">${job ? `<p class="gr-warn">⏳ Examinando… <b>${job.done}</b> de ${job.total}</p>` : `<p><button type="button" class="btn primary" data-act="ai-exrun">▶️ Hacer el examen</button> <span class="muted small">Tarda 1 o 2 minutos y gasta muy poco.</span></p>`}
+    ${L ? `<p class="${fails.length ? 'gr-warn' : 'ok'}" style="font-size:1.1em">Nota: <b>${oks.length} de ${L.total}</b> bien ${fails.length ? '· mira las ❌' : '🎉'}<br><span class="muted small">${esc(whenShort(L.at))} · ${esc(L.model || '')} · gastó ${aiUsd(L.usd)}</span></p>
+      ${fails.length ? `<h4 class="iv-h">❌ Las que hizo mal (${fails.length})</h4>` : ''}${res}` : '<p class="muted">Todavía no ha hecho ningún examen.</p>'}
+    <details style="margin-top:12px"><summary>✏️ Cambiar las preguntas</summary><p class="muted small">Una por línea: <b>cliente</b> o <b>nuevo</b> | la pregunta | lo que debe hacer.</p>
+      <textarea id="aiExQs" rows="10" style="width:100%">${esc(qtxt)}</textarea>
+      <p><button type="button" class="btn primary" data-act="ai-exsave">Guardar preguntas</button> <button type="button" class="btn ghost" data-act="ai-exreset">Volver a las de siempre</button></p></details></div></form>`;
 }
 function aiKnowCard(a, c) {
   const k = a.know || [], src = { tg: '💬 de tu respuesta en el bot', biz: '📱 de tu chat privado', fix: '👎 corrección', panel: '✍️ escrita a mano' };
@@ -9253,6 +9271,9 @@ document.addEventListener('submit', async (e) => {
 /* ---------- Novedades: lo que ha ido cambiando en el panel (lo más nuevo arriba) ---------- */
 let MAIN_PANEL = true; /* v404: false en los paneles alquilados */
 const NEWS = [
+  { v: 562, d: '2026-12-25', items: [], own: ['📝 Examen de la IA (en «🤖 IA → Mi IA»): le hace 22 preguntas típicas de mentira, sin mandar nada a nadie, y te dice cuáles contesta mal. Con «🧠 Enseñar» corriges las malas. Puedes cambiar las preguntas.', '📚 Todo lo que le has enseñado está ahora en un solo «libro» ordenado por temas, y se han quitado frases que se contradecían (emojis, apps de cada tele).', '💰 Gasta menos: con Claude, la parte fija de las instrucciones se guarda y se cobra unas 10 veces más barata. El contador de gasto usa el precio real de cada modelo.'] },
+  { v: 561, d: '2026-12-25', items: [], own: ['💳 Como el bot de tu socio: si la IA atiende un «te pago 3 meses», contesta en un solo mensaje: el estado de su cuenta, el botón de pago con el plan ya marcado y su precio, y la dirección nueva si su servidor cambió'] },
+  { v: 560, d: '2026-12-25', items: [], own: ['😊 La IA habla de tú (de usted si el cliente lo usa), con muchos emojis y sin firmar', '🔑 Token: cada plataforma cuenta como un servidor (Emby + Jellyfin en la misma máquina = 2)'] },
   { v: 559, d: '2026-12-24', items: [], own: ['🎬 Mensaje a clientes: ahora también puedes mandar un vídeo (hasta 48 MB) o una foto desde la galería del móvil, con el texto debajo. Ideal para vídeos promocionales'] },
   { v: 558, d: '2026-12-24', items: [], own: ['🖼️ Mensaje a clientes (Mensajes → A los clientes): ahora puedes poner una foto, que llega con el texto debajo. Por ejemplo, la felicitación de Navidad'] },
   { v: 557, d: '2026-12-24', items: [], own: ['🖥️ A quien coge el token, la IA le ofrece siempre el panel monitor como 2.ª o 3.ª opción: ve en un solo sitio cuántos clientes están viendo en cada servidor'] },
@@ -12482,6 +12503,10 @@ document.addEventListener('click', (e) => {
   if (a === 'aig-del') { if (confirm('¿Borrar esta guía y sus fotos?')) aigPost({ id: el.dataset.id, del: true }); return; }
   if (a === 'aig-test') { el.disabled = true; api('POST', `/api/ai/guides/${el.dataset.id}/test`, {}).then(() => toast('Mira tu Telegram 📸'), (e) => toast(e.message, true)).finally(() => { el.disabled = false; }); return; }
   if (a === 'ai-test') { aiTest(el); return; }
+  if (a === 'ai-exrun') { api('POST', '/api/ai/exam', {}).then(() => { toast('▶️ Examen en marcha'); setTimeout(aiExamLoad, 1500); }, (e) => toast(e.message, true)); return; } // v562
+  if (a === 'ai-exsave') { api('POST', '/api/ai/exam', { qs: $('#aiExQs').value }).then((r) => { toast(`✅ Guardadas ${r.n} preguntas`); aiExamLoad(); }, (e) => toast(e.message, true)); return; }
+  if (a === 'ai-exreset') { api('POST', '/api/ai/exam', { reset: true }).then(() => { toast('✅ Preguntas de siempre'); aiExamLoad(); }, (e) => toast(e.message, true)); return; }
+  if (a === 'ai-exfix') { aiKnowDlg(el.dataset.q); const t = dlgForm.querySelector('textarea[name=a]'); if (t) t.value = el.dataset.a; return; }
   if (a === 'ai-kadd') { aiKnowDlg(''); return; } // v490
   if (a === 'ai-sok' || a === 'ai-sno') { el.disabled = true; api('POST', '/api/ai/sug/' + el.dataset.id, a === 'ai-sno' ? { drop: true } : {}).then(() => { toast(a === 'ai-sno' ? 'Descartada' : '✅ Aprendido: la próxima vez contesta así'); aiLoad(); }, (e) => { toast(e.message, true); el.disabled = false; }); return; } // v491
   if (a === 'ai-sed') { const g = ((S.ai || {}).sug || []).find((x) => x.id === el.dataset.id); if (g) openDlg({ title: '✏️ Retocar y enseñar', submit: 'Enseñar', body: `<label class="f">Cuando un cliente pregunte algo como…<textarea name="q" rows="2" maxlength="300" required>${esc(g.q)}</textarea></label><label class="f">…tiene que contestar esto<textarea name="a" rows="4" maxlength="800" required>${esc(g.a)}</textarea></label>`, onSubmit: async (fd) => { await api('POST', '/api/ai/sug/' + g.id, { q: fd.get('q'), a: fd.get('a') }); aiLoad(); return '✅ Aprendido'; } }); return; }
