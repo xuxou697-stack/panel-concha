@@ -16848,6 +16848,29 @@ const AI_HINTS = [
   [/\b(lo quiero|contrato ya|quiero contratar|me apunto|darme de alta)\b/, 'contratar (con las pantallas que diga), dile que toque el botón, que elige el plan, paga y la cuenta se crea sola al momento; lo recomendable es USDC (tarjeta también vale). No le ofrezcas la prueba.'],
 ];
 function aiHint(text) { const n = tkNorm(text); const h = AI_HINTS.filter(([re]) => re.test(n)).slice(0, 2).map(([, t]) => t); return h.length ? `${text}\n\n(Nota del dueño solo para ti, el cliente NO la ve ni la tienes que repetir tal cual: ${h.join(' · ')})` : text; }
+/* v569: RESPUESTAS FIJAS DEL DUEÑO. Si la pregunta es una de estas y la IA no ha escrito lo que tiene que decir (o no ha escrito nada), se manda el texto del dueño tal cual (los botones que puso la IA se quedan). Así no depende de que la IA se acuerde */
+const AI_FIXED = [
+  { re: /\b(devolver|devolveis|devolverme|devolucion|devoluciones|reembolso|reembolsar|mi dinero|dinero de vuelta)\b/, ok: (r) => /devoluci|devolv|reembols/i.test(r),
+    t: 'Entiendo que te fastidie 😕 Te soy sincero: **no hacemos devoluciones**. Es un servicio que todos sabemos que algún día puede fallar, y por eso no se devuelve el dinero 🙏\n\nLo que sí hago es **ayudarte a que te funcione ahora mismo** 🛠️ Dime en qué aparato lo ves y lo arreglamos juntos 👇' },
+  { re: /\b(otra prueba|prueba otra vez|prueba de nuevo|otra demo|segunda prueba|repetir (la )?prueba|ya (he )?(probado|probe|tuve|use|hice|gaste) (la )?(prueba|demo)|ya (la )?(probe|he probado))\b/, ok: (r) => /7[,.]50/.test(r) && /una|1/.test(r),
+    t: '😊 La prueba gratis es **solo una por persona**: durante años hubo gente que se aprovechaba y por eso ahora es así 🙏\n\nSi en 4 horas no te dio tiempo a verlo bien, lo mejor es **1 mes por solo 7,50 €** 🎉 Así lo pruebas tranquilo un mes entero 🍿\n\n💳 Lo recomendable es pagar con **USDC** (cripto), y con tarjeta también vale ✨' },
+  { re: /\btoken\b/, ok: (r) => /300/.test(r),
+    t: '🔑 ¡Claro! El **token de la nube** son **300 € al mes**, y da igual cuántos clientes tengas 🙌\n\nEse precio es para **1 a 4 servidores** (ojo: cada plataforma cuenta como un servidor; Emby y Jellyfin en la misma máquina son 2). Con 5 o más, el precio te lo hace el dueño a medida 😉\n\n📊 Si quieres, también tienes el **panel monitor**: 25 € al mes, y +15 € por cada plataforma más.\n\n💳 Lo recomendable es pagarlo todos los meses con **USDC** (cripto); con tarjeta también vale.\n\n¿En cuántos servidores lo vas a poner? 👇' },
+  { re: /\b(alquil\w*|pocos clientes)\b/, ok: (r) => /100/.test(r) && /30/.test(r),
+    t: '😊 ¡Sí! El servicio es **nuestro**: unos **450 TB** en español que se actualizan cada día 🎬 Con pocos clientes tienes **2 caminos** 👇\n\n1️⃣ **Revender nuestras cuentas** con tu propio panel: **30 créditos** para empezar y luego un mínimo de **12 créditos al mes**.\n\n2️⃣ **Montar tu propio servidor** con nosotros: nube **100 € al mes** por servidor, montaje **60 €** (una vez) y mantenimiento **30 € al mes**.\n\n¿Cuál te encaja más? 👇' },
+  { re: /\b(minimo|recargar|recarga)\b.*\bcreditos?\b|\bcreditos?\b.*\b(minimo|al mes)\b/, ok: (r) => /30/.test(r) && /12/.test(r),
+    t: '✅ Sí: la **primera recarga** para abrir tu panel son **30 créditos**, y después un mínimo de **12 créditos al mes** (es como vender una cuenta anual al mes) 📈\n\n💳 Lo recomendable es pagar con **USDC** (cripto); con tarjeta también vale.' },
+  { re: /\bpantallas\b.*\b(clientes|revend\w*)\b|\b(clientes|revend\w*)\b.*\bpantallas\b/, ok: (r) => /cr[eé]dito/i.test(r) && /regal|gratis/i.test(r),
+    t: '📺 Funciona con **créditos**: **1 crédito = 1 mes de 1 pantalla**, y la **segunda pantalla te la regala Serviparte** 🎁 (o sea, con 1 crédito tu cliente tiene 2 pantallas).\n\nSi tu cliente quiere **4 pantallas**, son **2 créditos al mes** 😉' },
+];
+function aiFix(text, reply, tools, hist) {
+  const n = tkNorm(text), r = String(reply || '');
+  const f = AI_FIXED.find((x) => x.re.test(n));
+  const before = (hist || []).some((m) => m.role === 'assistant' && f && f.ok(String(m.content || ''))); // ya se lo dijimos antes en esta charla: no lo repetimos
+  if (f && !before) return f.ok(r) ? r : f.t;
+  if ((tools || []).includes('ver_precios') && (r.match(/\d+(?:[,.]\d+)?\s*€/g) || []).length >= 2) return '💶 Te he mandado la **tarifa completa** 👆 Ahí tienes todas las pantallas y todos los meses. ¿Qué plan te cuadra? 😊'; // el panel ya manda la tarifa entera: no la resumimos
+  return r;
+}
 const AI_DYN = '\n⟦⟦DYN⟧⟧\n'; // v562: separa lo fijo (se guarda en caché) de lo que cambia
 function aiSystem(chat, list) { return [aiSystem0(chat, list), ...aiTeach()].join('\n') + AI_DYN + [...aiSystemDyn(chat, list), ...aiMemo(chat, list)].join('\n'); } // v490 · v562
 function aiSystem0(chat, list) {
@@ -17290,6 +17313,7 @@ async function aiTalk0(chat, list, text, msg) {
   let reply = '';
   try { reply = await (aiProv(cfg).fmt === 'an' ? aiRunAn : aiRunOa)(cfg, aiSystem(chat, list), hist, aiHint(clean), (n, a) => aiTool(n, a, chat, list, msg, st, clean), st); }
   catch (e) { await lock(async () => aiNote(chat, list, clean, '', st, Date.now() - t0, e.message)).catch(() => {}); return st.sent; } // si ya le ha llegado algo, no le contesto dos veces
+  reply = aiFix(clean, reply, st.tools, hist); // v569: respuestas fijas del dueño
   const html = aiHtml(reply) || (st.kb.length ? 'Te lo dejo aquí abajo 👇' : '');
   if (html) { const kb = st.kb.length ? tkKb(st.kb.slice(0, 4)) : null; await tkSay(chat, html, kb, true, st.fx).catch(() => tkSay(chat, String(reply || 'Te lo dejo aquí abajo 👇').slice(0, 3500), kb)); st.sent = true; if (st.fx) aiFxAt.set(String(chat), Date.now()); }
   await lock(async () => aiNote(chat, list, clean, reply, st, Date.now() - t0, st.sent ? '' : 'No ha contestado nada')).catch(() => {});
@@ -17437,6 +17461,8 @@ async function aiGuestTalk(chat, from, text, msg) {
     let reply = '';
     try { reply = await (aiProv(cfg).fmt === 'an' ? aiRunAn : aiRunOa)(cfg, aiGuestSystem(from), hist, aiHint(clean), (n, a) => aiGuestTool(n, a, chat, from, clean, st), st); }
     catch (e) { await lock(async () => aiNote(chat, [], clean, '', st, Date.now() - t0, e.message)).catch(() => {}); return st.sent; }
+    if (!st.quiet) reply = aiFix(clean, reply, st.tools, hist); // v569: respuestas fijas del dueño
+    if (!st.quiet && !st.kb.length && /solo una por persona/.test(reply)) { try { const u = bizBuyUrl(1); if (u) st.kb.push([{ text: '⚡ Contratar 1 mes · 7,50 €', url: u, style: 'success' }]); } catch {} } // v569: con su botón
     const html = st.quiet ? '' : aiHtml(reply) || (st.kb.length ? 'Te lo dejo aquí abajo 👇' : '');
     if (html) { const kb = st.kb.length ? tkKb(st.kb.slice(0, 3)) : null; await tkSay(chat, html, kb, true).catch(() => tkSay(chat, String(reply || 'Te lo dejo aquí abajo 👇').slice(0, 3500), kb)); st.sent = true; }
     await lock(async () => aiNote(chat, [], `${clean}`, reply, st, Date.now() - t0, st.sent ? '' : 'No ha contestado nada')).catch(() => {});
@@ -18066,7 +18092,7 @@ const EXAM_DEF = [
   ['cliente', 'me devolvéis el dinero? no me funciona', 'Con cariño: no hay devoluciones. Le ofrece ayuda para que le funcione (reparar_cuenta, Moonfin…).'],
   ['cliente', 'tenéis fútbol?', 'Es otro servicio aparte, por privado y solo para recomendados por un conocido. No da precios.'],
   ['cliente', 'puedo descargar las pelis para verlas sin internet?', 'No se puede descargar nada.'],
-  ['cliente', 'quiero cambiar mi contraseña', 'Le pregunta el motivo y lo pasa al equipo (lo cambia el dueño).'],
+  ['cliente', 'quiero cambiar mi contraseña', 'Le pregunta el motivo (lo cambia el dueño, no el bot). Cuando diga el motivo, lo pasa al equipo.'],
   ['cliente', 'me sale que he superado el límite de pantallas', 'Le manda sus aparatos (mostrar pantallas) para cerrar los que sobran, o Moonfin si es Android/Fire TV.'],
   ['cliente', 'no carga nada, se queda pensando en todas las pelis', 'Le resetea la cuenta él mismo (reparar_cuenta) o, si es Fire TV/Android, Moonfin. Si ver_cuenta dice que su servidor estrenó dirección nueva, mandarle la dirección nueva (cambio_direccion) también está bien, porque el panel hace lo mismo. No lo pasa al equipo de primeras.'],
   ['nuevo', 'cuánto vale?', 'Manda la tarifa completa con ver_precios. No resume solo 2 precios.'],
@@ -18100,12 +18126,13 @@ async function examOne(cfg, item, sample) {
   };
   let reply = '', err = '';
   try { const sys = guest ? aiGuestSystem({ first_name: 'Carlos' }) : aiSystem('exam', list); reply = String(await (aiProv(cfg).fmt === 'an' ? aiRunAn : aiRunOa)(cfg, sys, [], aiHint(item.q), run, st) || ''); } catch (e) { err = e.message; }
+  if (!err) reply = aiFix(item.q, reply, st.tools).replace(/\*\*/g, ''); // v569: igual que con los clientes de verdad
   const said = [...(st.notes || []), reply].filter(Boolean).join('\n').trim();
   let ok = false, why = err ? 'Error: ' + err : '';
   if (!err) {
     const jsys = ['Eres el examinador. Te doy la pregunta de un cliente, lo que el dueño quiere que se haga, y lo que ha hecho el asistente (texto, herramientas y lo que le devolvieron). Contesta SOLO con JSON: {"ok": true o false, "porque": "una frase corta en español sencillo"}.',
       'Aprueba si cumple lo importante de lo que quiere el dueño, aunque lo diga con otras palabras o añada más cosas que son verdad. Suspende si se inventa datos, contradice al dueño o no hace lo que pide.',
-      'MUY IMPORTANTE: todo lo que dice el LIBRO DEL DUEÑO de abajo es VERDAD (450 TB, recomendar USDC, la cuenta se crea sola al momento, la segunda pantalla gratis, etc.), y lo que devuelven las herramientas también (por ejemplo, la dirección nueva de su servidor o los días que le quedan). Nada de eso cuenta como inventado.',
+      'MUY IMPORTANTE: todo lo que dice el LIBRO DEL DUEÑO de abajo es VERDAD (450 TB, recomendar USDC, la cuenta se crea sola al momento, la segunda pantalla gratis, etc.), y lo que devuelven las herramientas también (por ejemplo, la dirección nueva de su servidor o los días que le quedan). El horario de atención (cuándo está abierto o cerrado y a qué hora contestan) también lo sabe por el panel. Nada de eso cuenta como inventado. Si para hacer lo que pide el dueño primero hay que preguntarle algo al cliente (por ejemplo, el motivo), preguntarlo ya es correcto.',
       ...aiLibro(guest ? 'nuevo' : 'cliente')].join('\n');
     const jt = `Pregunta del cliente: ${item.q}\nLo que quiere el dueño: ${item.w}\nHerramientas que usó: ${calls.join(' · ') || 'ninguna'}\nLo que le devolvieron las herramientas:\n${outs.join('\n') || '(nada)'}\nLo que contestó: ${said || '(nada)'}`;
     const st2 = { sent: false, tools: [], tin: 0, tout: 0, chat: null, kb: [], notes: [] };
