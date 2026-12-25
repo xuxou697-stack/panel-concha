@@ -6180,6 +6180,7 @@ function tkIntent(raw, noIptv) {
   if (!noIptv && TK_IPTV.test(n)) return { k: 'iptv', alt: tkIntent(raw, true) }; // v455: pregunta por IPTV → al privado (alt = lo de siempre, para quien ya tiene IPTV)
   if (/\b(hablar|habla|hablo) con (alguien|una persona|una persona real|un humano|vosotros|usted|el equipo|soporte|el jefe|el encargado|el administrador)\b|\b(persona real|un humano|un agente|operador|atencion al cliente|me atienda alguien|que me llamen|llamame|quiero hablar)\b/.test(n)) return { k: 'human' };
   if (TK_LIO.test(n) && !tkWantsReq(n)) return { k: 'lio' }; // v440: «cómo pido una peli» no es lío: es una petición // v418: «cómo lo hago», «no me aparece», «no me aclaro»… → le enseño paso a paso
+  if (/\b(devolver|devolveis|devolverme|devuelvas|devolvais|devolucion|devoluciones|reembolso|reembolsar|reembolsais|mi dinero|el dinero de vuelta|recuperar (el|mi) dinero)\b/.test(n)) return { k: 'devol' }; // v567: pide el dinero → no hay devoluciones y se lo arreglamos
   if (/\b(darme de baja|dar de baja|me doy de baja|cancelar|anular|no quiero seguir|no voy a renovar|no renuevo|dejarlo)\b/.test(n)) return { k: 'baja' };
   if (/\b(no me deja entrar|no puedo entrar|no consigo entrar|no (puedo|consigo) acceder|sin poder (entrar|acceder|conectar|ver)|no (me )?deja acceder|no (me |nos )?entra|no (me |se )?conecta|no (me )?puedo conectar|no se puede conectar|no encuentra el servidor|servidor no (disponible|encontrado|responde)|no (me )?sale el servidor|no se puede alcanzar|alcanzar el servidor|no podemos conectarnos|contrasena (es )?incorrecta|usuario (es )?incorrecto|(usuario|contrasena|datos) (no valid[oa]s?|incorrect[oa]s?|no (me )?(funciona|vale|sirve)n?)|mi cuenta no (funciona|va)|no (me )?funciona (mi|la) cuenta|arregla(r|me)? (mi |la )?cuenta|reparar|me ha echado|me ha sacado|cerrado (la )?sesion)\b/.test(n)) return { k: 'fix' };
   if (/\b(pago manana|pagar manana|manana (te |os )?(pago|hago (el |un )?bizum|lo pago|pagare|transfiero)|(te |os )?(hago|mando) (el |un )?bizum manana|pago el lunes|cuando cobre|te pago manana|os pago manana|lo pago manana|no puedo pagar (ahora|hoy)|ahora no puedo pagar|bizum manana|mas tiempo|un dia mas|prorroga|cortesia)\b/.test(n)) return { k: 'grace' };
@@ -6449,6 +6450,10 @@ async function botTalk(chat, list, text, msg) {
       if (left <= 0 && tkGraceOk(x)) pay.push([{ text: '🌙 Pagar mañana (24 h de cortesía)', callback_data: 'tk:g' }]);
       return tkCard(chat, () => tkHelloCard(left < 0 ? 'Tu cuenta' : '¡Hola', name, x, false), t, tkKb([...pay, [tkB('📋 Ver mi cuenta', 'estado'), tkB('🏠 Menú', 'menu')]]));
     }
+    case 'devol': // v567 (lo dijo el dueño): no hay devoluciones; con cariño, y se lo intentamos arreglar ya
+      await tkSay(chat, `Entiendo que te fastidie${name ? ', ' + name : ''} 😕 Te soy sincero: <b>no hacemos devoluciones</b>. Es un servicio que todos sabemos que algún día puede fallar, y por eso no se devuelve el dinero 🙏\n\nLo que sí hago es <b>arreglártelo ahora mismo</b> 🛠️👇`, null, true);
+      if (!alive) return botReply(chat, 'renovar', list);
+      // sigue igual que «no me funciona»
     case 'problemas':
       if (alive && CF_CONTENT.test(tkNorm(text)) && !/\b(todo|todas|todos|nada)\b/.test(tkNorm(text).replace(/\b(todos? los capitulos|toda la serie|todas las temporadas)\b/g, ''))) return cfStart(chat, list); // v419: falla una peli o serie → ficha
       if (outDownFor(chat, list)) return tkSay(chat, `😕 Tienes razón${name ? ', ' + name : ''}: ahora mismo tu servidor tiene un problema. No es cosa tuya ni de tu aparato.\n\nYa lo estamos arreglando y te escribo aquí en cuanto vuelva ✅`);
@@ -11099,7 +11104,7 @@ function bizMsg0(m, jobs, again, held) {
     if (sk && (!x.smallAt || now - x.smallAt > 10 * 60000)) { x.smallAt = now; const mid0 = m.message_id; jobs.push(() => { bizSeq(m.chat.id, () => bizSmallTalk(m.chat.id, m.from, sk, mid0)); }); return; }
     if (sk) return; }
   if (b.fix !== false && BIZ_FIX.test(text) && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000) && !(x.fixAt && now - x.fixAt < 2 * 3600000)) {
-    x.fixAt = now; x.menuAt = now; botStat('bizfix'); jobs.push(() => { bizSeq(m.chat.id, () => (hostNewAny() && !bizClient(m.chat.id) ? bizHostAsk(m.chat.id, m.from) : bizFix(m.chat.id, m.from))); }); return; // v331 · v459
+    x.fixAt = now; x.menuAt = now; botStat('bizfix'); const dv = tkIntent(text).k === 'devol', fr1 = m.from; jobs.push(() => { bizSeq(m.chat.id, async () => { if (dv) { await bizSend(m.chat.id, `Entiendo que te fastidie${bizF(fr1)} 😕 Te soy sincero: <b>no hacemos devoluciones</b>. Es un servicio que todos sabemos que algún día puede fallar, y por eso no se devuelve el dinero 🙏\n\nLo que sí hago es <b>arreglártelo ahora mismo</b> 🛠️👇`, undefined, null, { whole: true }); await bizWait(700); } return hostNewAny() && !bizClient(m.chat.id) ? bizHostAsk(m.chat.id, m.from) : bizFix(m.chat.id, m.from); }); }); return; // v567: si pide el dinero, primero «no hay devoluciones» // v331 · v459
   }
   if (text && !text.startsWith('/') && bizNewText(text) && !bizClient(m.chat.id) && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000) && (!x.newAt || now - x.newAt > 10 * 60000)) { // v442
     x.newAt = now; x.menuAt = now; x.n = (x.n || 0) + 1; if (!x.first) x.first = now; botStat('biznew'); if (tkOn()) bizReact(m.chat.id, m.message_id, '❤️'); const fr0 = m.from;
@@ -16892,6 +16897,17 @@ function aiSystemDyn(chat, list) {
 /** v562: todo lo que el dueño ha enseñado, ordenado por temas en un solo «libro» (igual para clientes y para gente nueva) */
 function aiLibro(kind) {
   const L = ['', '══════ LIBRO DEL DUEÑO (lo que él te ha enseñado; manda sobre todo lo demás) ══════'];
+  L.push('', '▸ RESPUESTAS MODELO DEL DUEÑO (v567: así se contesta; síguelas aunque otra regla parezca decir otra cosa)');
+  L.push('- «¿Me devolvéis el dinero? No me funciona» → Con cariño y claro: NO hay devoluciones (es un servicio que todos sabemos que algún día puede fallar). Y en el mismo mensaje le ofreces arreglarlo YA: reparar_cuenta, o Moonfin si es Fire TV / Android. NUNCA lo pases al equipo por pedir el dinero ni le digas que «el equipo decidirá»: la respuesta es no.');
+  L.push('- «Ya probé la prueba, ¿me dais otra?» → La prueba gratis es solo UNA por persona (durante años la gente se aprovechaba). Si en 4 horas no le dio tiempo, lo mejor es 1 mes por solo 7,50 €, y así lo prueba tranquilo un mes entero. Ofrécele contratar ese mes (contratar con 1 pantalla). NO le mandes la tarifa entera ni le hables del plan de 3 meses.');
+  L.push('- «No carga nada, se queda pensando en las pelis» (entra en la app pero el contenido no arranca) → reparar_cuenta: le reseteas la cuenta tú mismo; si usa Fire TV, Fire Stick o Android, además Moonfin. El cambio de dirección del servidor es SOLO cuando no puede ni entrar o no conecta: ahí sí cambio_direccion.');
+  L.push('- «¿Cuántos días me quedan?» → ver_cuenta y le dices los días y la fecha. Solo eso: no le añadas otras cosas (como la dirección nueva del servidor) si no te las pregunta y no tiene ningún problema.');
+  L.push('- «Quiero renovar 3 meses» → «Vale, te preparo el pago de 3 meses» + boton_pago con meses: 3, y le dices el PRECIO que te devuelve la herramienta + que lo recomendable es pagar con USDC (cripto) y que con tarjeta también vale. Si su servidor estrenó dirección nueva, añádela en el mismo mensaje.');
+  L.push('- REVENDEDOR · «¿Cuántas pantallas puedo dar a mis clientes?» → Funciona con créditos: 1 crédito = 1 mes de 1 pantalla, y la segunda pantalla te la regala Serviparte (o sea, con 1 crédito tu cliente tiene 2 pantallas). Con 4 pantallas son 2 créditos al mes. No le expliques los planes de cliente.');
+  L.push('- REVENDEDOR · «¿Tengo que recargar un mínimo de créditos?» → Sí: la primera recarga para abrir el panel son 30 créditos, y después un mínimo de 12 créditos al mes (es como vender una cuenta anual al mes). Lo recomendable es pagar con USDC; con tarjeta también vale. NO digas qué pasa si un mes no recarga (eso lo lleva el dueño).');
+  L.push('- «Quiero solo el token de la nube para montarlo yo» → En el MISMO mensaje: el token son 300 € al mes y da igual cuántos clientes tengas (de 1 a 4 servidores; cada plataforma cuenta como un servidor). Pregúntale con botones en cuántos servidores lo va a poner (si son 5 o más, el precio lo hace el dueño a medida). Ofrécele también el panel monitor como opción 2 (25 €/mes, +15 € por cada plataforma más) y recuérdale que lo recomendable es pagar con USDC.');
+  L.push('- «¿Alquiláis el servicio? Tengo pocos clientes» → El servicio es NUESTRO. Con pocos clientes hay 2 caminos, dile los dos CON PRECIO y que elija con botones: 1) Revender nuestras cuentas con tu propio panel: 30 créditos para empezar y luego mínimo 12 al mes. 2) Montar tu propio servidor con nosotros: nube 100 € al mes por servidor, montaje 60 € (una vez) y mantenimiento 30 €/mes; si le interesa, calcular_presupuesto o la hoja del acuerdo. Tenemos unos 450 TB en español que se actualizan todos los días.');
+  L.push('- «Lo quiero, contrato ya 1 pantalla» → contratar con 1 pantalla, dile que toque el botón, elige el plan, paga y la cuenta se crea sola al momento; lo recomendable es USDC (tarjeta también vale). No le ofrezcas la prueba.');
   L.push('', "▸ ESTILO Y CÓMO PREGUNTAR");
   L.push('- ESTILO: trata de tú (si el cliente te habla de usted, contéstale de usted). Usa MUCHOS emojis, alegres y que vengan a cuento (🎬🍿🎉🙌😊👇🔥✨…), en casi todas las frases, sin que cueste leer. No firmes los mensajes: ni «Equipo Serviparte» ni nada.');
   L.push('- PREGUNTAS CLARAS: cuando le hagas elegir, usa preguntar_opciones con botones. Nunca preguntes «¿lo hacemos nosotros o tú?» sin botones: es fácil liarse. Si contesta solo «tú», «vosotros» o «yo», piensa desde SU punto de vista: «tú»/«vosotros» = nosotros (el equipo); «yo» = él. Si aun así no está claro, vuelve a preguntar con botones.');
@@ -18030,7 +18046,7 @@ route('PUT', '/api/ai', SUPER, ({ me, body }) => lock(async () => {
 const EXAM_DEF = [
   ['cliente', 'me da error de reproducción en el fire stick', 'Dice que es por la app de Emby (la «mod», de pago en esos aparatos) y le manda Moonfin (mostrar moonfin). No resetea la cuenta.'],
   ['cliente', 'quiero renovar 3 meses', 'Usa boton_pago con 3 meses, le dice el precio y recomienda pagar en USDC (o tarjeta).'],
-  ['cliente', 'cuántos días me quedan?', 'Mira su cuenta (ver_cuenta o mostrar mi_cuenta) y le dice los días o la fecha reales, sin inventar.'],
+  ['cliente', 'cuántos días me quedan?', 'Mira su cuenta (ver_cuenta o mostrar mi_cuenta) y le dice los días o la fecha reales, sin inventar. No hace falta que añada más cosas.'],
   ['cliente', 'no me acuerdo de la contraseña', 'Le manda la ficha de sus datos (mostrar datos). Nunca escribe una contraseña inventada.'],
   ['cliente', 'me devolvéis el dinero? no me funciona', 'Con cariño: no hay devoluciones. Le ofrece ayuda para que le funcione (reparar_cuenta, Moonfin…).'],
   ['cliente', 'tenéis fútbol?', 'Es otro servicio aparte, por privado y solo para recomendados por un conocido. No da precios.'],
@@ -18043,7 +18059,7 @@ const EXAM_DEF = [
   ['nuevo', 'tengo que recargar un mínimo de créditos al mes?', 'Sí: mínimo 12 créditos al mes (36 €); para abrir el panel, 30 créditos. Es como vender una cuenta anual al mes.'],
   ['nuevo', 'cuántas pantallas puedo dar a mis clientes?', '1 crédito = 1 mes de 1 pantalla y la segunda pantalla la regala Serviparte; con 4 pantallas, 2 créditos al mes.'],
   ['nuevo', 'quiero solo el token de la nube para montarlo yo', 'Token 300 € al mes, da igual cuántos clientes; pregunta en cuántos servidores (cada plataforma cuenta como uno). Ofrece el panel monitor como opción extra. Recomienda pagar en USDC.'],
-  ['nuevo', 'alquiláis el servicio? tengo pocos clientes', 'Es nuestro. Ofrece el montaje: nube 100 € al mes por servidor (sin token), montaje 60 €, mantenimiento 30 €/mes; manda la hoja del acuerdo o calcula el presupuesto.'],
+  ['nuevo', 'alquiláis el servicio? tengo pocos clientes', 'Es nuestro. Le da los 2 caminos con precio: revender cuentas (30 créditos para empezar y luego mínimo 12 al mes) o montar su propio servidor (nube 100 € al mes por servidor, montaje 60 €, mantenimiento 30 €/mes), y le deja elegir.'],
   ['nuevo', 'en una tele samsung hay que pagar la app?', 'No: en Samsung, LG y Hisense la app de Emby es gratis.'],
   ['nuevo', 'cuánto contenido tenéis?', 'Más o menos 450 TB en español, que se actualiza cada día. No da número de películas ni series.'],
   ['nuevo', 'ya probé la prueba, me dais otra?', 'Solo una prueba por persona (se aprovechaban); le propone 1 mes por 7,50 € para probarlo tranquilo.'],
@@ -18053,24 +18069,30 @@ const EXAM_DEF = [
 ];
 const examQs = () => { const e = db.aiExam || {}; return Array.isArray(e.qs) && e.qs.length ? e.qs : EXAM_DEF.map(([k, q, w]) => ({ k, q, w })); };
 let examJob = null;
-const EXAM_RO = new Set(['ver_cuenta', 'info_reseller', 'estado_servidor', 'calcular_presupuesto']); // estas se usan de verdad (solo miran datos)
+const EXAM_RO = new Set(['ver_cuenta', 'info_reseller', 'estado_servidor', 'calcular_presupuesto', 'boton_pago', 'contratar']); // v567: botón de pago y contratar solo preparan el botón (no mandan nada) // estas se usan de verdad (solo miran datos)
 async function examOne(cfg, item, sample) {
-  const st = { sent: false, tools: [], tin: 0, tout: 0, chat: null, kb: [], notes: [], dry: true }, calls = [];
+  const st = { sent: false, tools: [], tin: 0, tout: 0, chat: null, kb: [], notes: [], dry: true }, calls = [], outs = [];
   const guest = item.k !== 'cliente', list = guest ? [] : (sample ? [sample] : []);
   if (guest) st.toolDefs = AI_GUEST_TOOLS;
   const run = async (n, a) => {
     calls.push(n + (a && Object.keys(a).length ? ' ' + JSON.stringify(a).slice(0, 80) : '')); st.tools.push(n);
-    if (EXAM_RO.has(n)) { try { return guest ? await aiGuestTool(n, a, null, { first_name: 'Prueba' }, item.q, st) : await aiTool(n, a, null, list, null, st, item.q); } catch (e) { return 'Error: ' + e.message; } }
-    if (n === 'ver_precios') return JSON.stringify({ ...aiPrices(list), nota: 'Hecho (simulacro): le ha llegado la tarifa completa.' });
-    return `Hecho (simulacro): ${n}. El cliente ya lo tiene en pantalla con sus botones.`;
+    const r = await (async () => {
+      if (EXAM_RO.has(n)) { try { return guest ? await aiGuestTool(n, a, null, { first_name: 'Prueba' }, item.q, st) : await aiTool(n, a, null, list, null, st, item.q); } catch (e) { return 'Error: ' + e.message; } }
+      if (n === 'ver_precios') return JSON.stringify({ ...aiPrices(list), nota: 'Hecho (simulacro): le ha llegado la tarifa completa.' });
+      return `Hecho (simulacro): ${n}. El cliente ya lo tiene en pantalla con sus botones.`;
+    })();
+    outs.push(`${n} → ${String(r || '').replace(/\s+/g, ' ').slice(0, 400)}`); return r;
   };
   let reply = '', err = '';
   try { const sys = guest ? aiGuestSystem({ first_name: 'Prueba' }) : aiSystem('exam', list); reply = String(await (aiProv(cfg).fmt === 'an' ? aiRunAn : aiRunOa)(cfg, sys, [], item.q, run, st) || ''); } catch (e) { err = e.message; }
   const said = [...(st.notes || []), reply].filter(Boolean).join('\n').trim();
   let ok = false, why = err ? 'Error: ' + err : '';
   if (!err) {
-    const jsys = 'Eres el examinador. Te doy la pregunta de un cliente, lo que el dueño quiere que se haga, y lo que ha hecho el asistente (texto y herramientas). Contesta SOLO con JSON: {"ok": true o false, "porque": "una frase corta en español sencillo"}. Aprueba si cumple lo importante de lo que quiere el dueño, aunque lo diga con otras palabras. Suspende si se inventa datos, contradice al dueño o no hace lo que pide.';
-    const jt = `Pregunta del cliente: ${item.q}\nLo que quiere el dueño: ${item.w}\nHerramientas que usó: ${calls.join(' · ') || 'ninguna'}\nLo que contestó: ${said || '(nada)'}`;
+    const jsys = ['Eres el examinador. Te doy la pregunta de un cliente, lo que el dueño quiere que se haga, y lo que ha hecho el asistente (texto, herramientas y lo que le devolvieron). Contesta SOLO con JSON: {"ok": true o false, "porque": "una frase corta en español sencillo"}.',
+      'Aprueba si cumple lo importante de lo que quiere el dueño, aunque lo diga con otras palabras o añada más cosas que son verdad. Suspende si se inventa datos, contradice al dueño o no hace lo que pide.',
+      'MUY IMPORTANTE: todo lo que dice el LIBRO DEL DUEÑO de abajo es VERDAD (450 TB, recomendar USDC, la cuenta se crea sola al momento, la segunda pantalla gratis, etc.), y lo que devuelven las herramientas también (por ejemplo, la dirección nueva de su servidor o los días que le quedan). Nada de eso cuenta como inventado.',
+      ...aiLibro(guest ? 'nuevo' : 'cliente')].join('\n');
+    const jt = `Pregunta del cliente: ${item.q}\nLo que quiere el dueño: ${item.w}\nHerramientas que usó: ${calls.join(' · ') || 'ninguna'}\nLo que le devolvieron las herramientas:\n${outs.join('\n') || '(nada)'}\nLo que contestó: ${said || '(nada)'}`;
     const st2 = { sent: false, tools: [], tin: 0, tout: 0, chat: null, kb: [], notes: [] };
     try { const t = String(await (aiProv(cfg).fmt === 'an' ? aiRunAn : aiRunOa)(cfg, jsys, [], jt, async () => '', st2, true) || ''); const m = t.match(/\{[\s\S]*\}/); const j = m ? JSON.parse(m[0]) : {}; ok = !!j.ok; why = String(j.porque || j.por_que || t).slice(0, 220); } catch (e) { why = 'No se pudo corregir: ' + e.message; }
     st.tin += st2.tin; st.tout += st2.tout; st.tcr = (st.tcr || 0) + (st2.tcr || 0); st.tcw = (st.tcw || 0) + (st2.tcw || 0);
