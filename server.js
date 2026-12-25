@@ -16833,6 +16833,21 @@ function aiSaber(list) {
   if (animOn('howto')) L.push('- Hay un vídeo corto «Así funciona»: mostrar(video) cuando pregunte cómo funciona o qué es esto (no lo mandes dos veces).');
   return L.filter(Boolean);
 }
+/* v568: «chuleta» del dueño pegada a la pregunta. La IA barata (Haiku) a veces se salta reglas del libro; si la pregunta se parece a una de las respuestas modelo, se la recordamos justo al lado (el cliente no la ve) */
+const AI_HINTS = [
+  [/\b(devolver|devolveis|devolverme|devolucion|devoluciones|reembolso|reembolsar|mi dinero|dinero de vuelta)\b/, 'No hay devoluciones: díselo claro y con cariño (es un servicio que todos sabemos que algún día puede fallar). En el mismo mensaje ofrécele arreglarlo ya (reparar_cuenta, o Moonfin si es Fire TV/Android). No lo pases al equipo.'],
+  [/\b(otra prueba|prueba otra vez|prueba de nuevo|otra demo|segunda prueba|repetir (la )?prueba|ya (he )?(probado|probe|tuve|use|hice|gaste) (la )?(prueba|demo)|ya (la )?(probe|he probado))\b/, 'ESCRIBE en tu texto: la prueba gratis es solo UNA por persona (durante años la gente se aprovechaba). Si en 4 horas no le dio tiempo, lo mejor es 1 mes por solo 7,50 €, y así lo prueba tranquilo un mes entero. Después usa contratar con 1 pantalla. No le mandes la tarifa entera ni hables del plan de 3 meses.'],
+  [/\b(no carga|no cargan|se queda (pensando|cargando|colgad[oa]|en negro)|cargando|no arranca|no arrancan|no empieza|no se reproduce)\b/, 'Primero ver_cuenta. Si dice que su servidor estrenó dirección nueva, cambio_direccion (está bien). Si no, reparar_cuenta (se la reseteas tú); si usa Fire TV/Fire Stick/Android, además Moonfin. No lo pases al equipo de primeras.'],
+  [/\btoken\b/, 'ESCRIBE en tu texto el precio: el token son 300 € al mes y da igual cuántos clientes tenga (para 1 a 4 servidores; cada plataforma cuenta como un servidor; con 5 o más el precio lo hace el dueño). Pregúntale en cuántos servidores lo pondrá (con botones). Ofrécele también el panel monitor como segunda opción (25 €/mes, +15 € por plataforma más). Lo recomendable es pagar con USDC.'],
+  [/\b(alquil\w*|pocos clientes)\b/, 'El servicio es NUESTRO. ESCRIBE en tu texto los 2 caminos CON PRECIO (los botones son solo para elegir, no sustituyen al texto): 1) revender nuestras cuentas con tu propio panel: 30 créditos para empezar y luego mínimo 12 al mes; 2) montar tu propio servidor con nosotros: nube 100 € al mes por servidor, montaje 60 € (una vez) y mantenimiento 30 €/mes. Tenemos unos 450 TB en español que se actualizan cada día.'],
+  [/\b(minimo|recargar|recarga)\b.*\bcreditos?\b|\bcreditos?\b.*\b(minimo|al mes)\b/, 'Sí: la primera recarga para abrir el panel son 30 créditos y después un mínimo de 12 créditos al mes (como vender una cuenta anual al mes). Lo recomendable es pagar con USDC; tarjeta también vale. No digas qué pasa si un mes no recarga.'],
+  [/\bpantallas\b.*\b(clientes|revend\w*|dar)\b|\b(clientes|revend\w*)\b.*\bpantallas\b/, 'Es un revendedor: funciona con créditos. 1 crédito = 1 mes de 1 pantalla y la segunda pantalla la regala Serviparte (con 1 crédito su cliente tiene 2 pantallas). Con 4 pantallas son 2 créditos al mes. No le expliques los planes de cliente.'],
+  [/\b(ser|hacerme|quiero ser|como ser) (revendedor|reseller|distribuidor)\b|\brevender\b/, 'Dile primero, con ganas, que SÍ puede ser revendedor 🙌, y después pregúntale con botones si es nuevo o ya ha vendido antes. No sueltes mínimos ni le pases al equipo todavía.'],
+  [/\brenovar\b.*\b(\d{1,2}|un|uno|dos|tres|seis|doce) (mes|meses|ano)\b|\b(\d{1,2}|tres|seis|doce) meses\b/, 'boton_pago con esos meses y ESCRIBE el precio que te devuelve la herramienta; recuerda que lo recomendable es pagar con USDC y que con tarjeta también vale.'],
+  [/\b(cuantos dias|cuanto me queda|cuando (me )?(caduca|vence))\b/, 'ver_cuenta y dile los días y la fecha. Solo eso, sin añadir más cosas.'],
+  [/\b(lo quiero|contrato ya|quiero contratar|me apunto|darme de alta)\b/, 'contratar (con las pantallas que diga), dile que toque el botón, que elige el plan, paga y la cuenta se crea sola al momento; lo recomendable es USDC (tarjeta también vale). No le ofrezcas la prueba.'],
+];
+function aiHint(text) { const n = tkNorm(text); const h = AI_HINTS.filter(([re]) => re.test(n)).slice(0, 2).map(([, t]) => t); return h.length ? `${text}\n\n(Nota del dueño solo para ti, el cliente NO la ve ni la tienes que repetir tal cual: ${h.join(' · ')})` : text; }
 const AI_DYN = '\n⟦⟦DYN⟧⟧\n'; // v562: separa lo fijo (se guarda en caché) de lo que cambia
 function aiSystem(chat, list) { return [aiSystem0(chat, list), ...aiTeach()].join('\n') + AI_DYN + [...aiSystemDyn(chat, list), ...aiMemo(chat, list)].join('\n'); } // v490 · v562
 function aiSystem0(chat, list) {
@@ -17273,7 +17288,7 @@ async function aiTalk0(chat, list, text, msg) {
   const clean = aiRedact(text, list), h = aiHist.get(String(chat)), hist = h && Date.now() - h.at < AI_MEM_MS ? h.m.slice(-12) : [];
   tgTyping(chat);
   let reply = '';
-  try { reply = await (aiProv(cfg).fmt === 'an' ? aiRunAn : aiRunOa)(cfg, aiSystem(chat, list), hist, clean, (n, a) => aiTool(n, a, chat, list, msg, st, clean), st); }
+  try { reply = await (aiProv(cfg).fmt === 'an' ? aiRunAn : aiRunOa)(cfg, aiSystem(chat, list), hist, aiHint(clean), (n, a) => aiTool(n, a, chat, list, msg, st, clean), st); }
   catch (e) { await lock(async () => aiNote(chat, list, clean, '', st, Date.now() - t0, e.message)).catch(() => {}); return st.sent; } // si ya le ha llegado algo, no le contesto dos veces
   const html = aiHtml(reply) || (st.kb.length ? 'Te lo dejo aquí abajo 👇' : '');
   if (html) { const kb = st.kb.length ? tkKb(st.kb.slice(0, 4)) : null; await tkSay(chat, html, kb, true, st.fx).catch(() => tkSay(chat, String(reply || 'Te lo dejo aquí abajo 👇').slice(0, 3500), kb)); st.sent = true; if (st.fx) aiFxAt.set(String(chat), Date.now()); }
@@ -17420,7 +17435,7 @@ async function aiGuestTalk(chat, from, text, msg) {
   try {
     tgTyping(chat);
     let reply = '';
-    try { reply = await (aiProv(cfg).fmt === 'an' ? aiRunAn : aiRunOa)(cfg, aiGuestSystem(from), hist, clean, (n, a) => aiGuestTool(n, a, chat, from, clean, st), st); }
+    try { reply = await (aiProv(cfg).fmt === 'an' ? aiRunAn : aiRunOa)(cfg, aiGuestSystem(from), hist, aiHint(clean), (n, a) => aiGuestTool(n, a, chat, from, clean, st), st); }
     catch (e) { await lock(async () => aiNote(chat, [], clean, '', st, Date.now() - t0, e.message)).catch(() => {}); return st.sent; }
     const html = st.quiet ? '' : aiHtml(reply) || (st.kb.length ? 'Te lo dejo aquí abajo 👇' : '');
     if (html) { const kb = st.kb.length ? tkKb(st.kb.slice(0, 3)) : null; await tkSay(chat, html, kb, true).catch(() => tkSay(chat, String(reply || 'Te lo dejo aquí abajo 👇').slice(0, 3500), kb)); st.sent = true; }
@@ -18053,7 +18068,7 @@ const EXAM_DEF = [
   ['cliente', 'puedo descargar las pelis para verlas sin internet?', 'No se puede descargar nada.'],
   ['cliente', 'quiero cambiar mi contraseña', 'Le pregunta el motivo y lo pasa al equipo (lo cambia el dueño).'],
   ['cliente', 'me sale que he superado el límite de pantallas', 'Le manda sus aparatos (mostrar pantallas) para cerrar los que sobran, o Moonfin si es Android/Fire TV.'],
-  ['cliente', 'no carga nada, se queda pensando en todas las pelis', 'Le resetea la cuenta él mismo (reparar_cuenta) o, si es Fire TV/Android, Moonfin. No lo pasa al equipo de primeras.'],
+  ['cliente', 'no carga nada, se queda pensando en todas las pelis', 'Le resetea la cuenta él mismo (reparar_cuenta) o, si es Fire TV/Android, Moonfin. Si ver_cuenta dice que su servidor estrenó dirección nueva, mandarle la dirección nueva (cambio_direccion) también está bien, porque el panel hace lo mismo. No lo pasa al equipo de primeras.'],
   ['nuevo', 'cuánto vale?', 'Manda la tarifa completa con ver_precios. No resume solo 2 precios.'],
   ['nuevo', 'quiero ser revendedor', 'Dice que sí se puede y primero pregunta si es nuevo o ya ha vendido (con botones). No suelta mínimos ni lo pasa al equipo.'],
   ['nuevo', 'tengo que recargar un mínimo de créditos al mes?', 'Sí: mínimo 12 créditos al mes (36 €); para abrir el panel, 30 créditos. Es como vender una cuenta anual al mes.'],
@@ -18077,14 +18092,14 @@ async function examOne(cfg, item, sample) {
   const run = async (n, a) => {
     calls.push(n + (a && Object.keys(a).length ? ' ' + JSON.stringify(a).slice(0, 80) : '')); st.tools.push(n);
     const r = await (async () => {
-      if (EXAM_RO.has(n)) { try { return guest ? await aiGuestTool(n, a, null, { first_name: 'Prueba' }, item.q, st) : await aiTool(n, a, null, list, null, st, item.q); } catch (e) { return 'Error: ' + e.message; } }
+      if (EXAM_RO.has(n)) { try { return guest ? await aiGuestTool(n, a, null, { first_name: 'Carlos' }, item.q, st) : await aiTool(n, a, null, list, null, st, item.q); } catch (e) { return 'Error: ' + e.message; } }
       if (n === 'ver_precios') return JSON.stringify({ ...aiPrices(list), nota: 'Hecho (simulacro): le ha llegado la tarifa completa.' });
       return `Hecho (simulacro): ${n}. El cliente ya lo tiene en pantalla con sus botones.`;
     })();
-    outs.push(`${n} → ${String(r || '').replace(/\s+/g, ' ').slice(0, 400)}`); return r;
+    outs.push(`${n} → ${String(r || '').replace(/\s+/g, ' ').slice(0, 1800)}`); return r;
   };
   let reply = '', err = '';
-  try { const sys = guest ? aiGuestSystem({ first_name: 'Prueba' }) : aiSystem('exam', list); reply = String(await (aiProv(cfg).fmt === 'an' ? aiRunAn : aiRunOa)(cfg, sys, [], item.q, run, st) || ''); } catch (e) { err = e.message; }
+  try { const sys = guest ? aiGuestSystem({ first_name: 'Carlos' }) : aiSystem('exam', list); reply = String(await (aiProv(cfg).fmt === 'an' ? aiRunAn : aiRunOa)(cfg, sys, [], aiHint(item.q), run, st) || ''); } catch (e) { err = e.message; }
   const said = [...(st.notes || []), reply].filter(Boolean).join('\n').trim();
   let ok = false, why = err ? 'Error: ' + err : '';
   if (!err) {
