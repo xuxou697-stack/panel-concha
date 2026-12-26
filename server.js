@@ -2981,7 +2981,7 @@ function publicData(me) {
     ledger: db.ledger.filter((l) => (adm && !P.reports ? l.userId === me.id : !vis || vis.has(l.userId))).slice(0, 500),
     lastRun: db.lastRun,
     // v264: para el Resumen: quién quiere volver y quién está descontento (lo de «Crecer»)
-    growBadge: !seeClients ? null : { want: db.clients.filter((c) => c.wantsBack && c.status !== 'active' && (!vis || vis.has(c.ownerId))).length, low: db.clients.filter((c) => c.survey && c.survey.n <= 2 && Date.now() - Date.parse(c.survey.at) < 30 * 86400000 && (!vis || vis.has(c.ownerId))).length },
+    growBadge: !seeClients ? null : { want: db.clients.filter((c) => c.wantsBack && c.status !== 'active' && (!vis || vis.has(c.ownerId))).length, wantList: db.clients.filter((c) => c.wantsBack && c.status !== 'active' && (!vis || vis.has(c.ownerId))).sort((a, b) => String(b.wantsBack).localeCompare(String(a.wantsBack))).slice(0, 30).map((c) => ({ id: c.id, name: c.panelName, user: c.embyName, at: c.wantsBack, exp: c.expires, tg: c.tgChat != null })), /* v585: quiénes */ low: db.clients.filter((c) => c.survey && c.survey.n <= 2 && Date.now() - Date.parse(c.survey.at) < 30 * 86400000 && (!vis || vis.has(c.ownerId))).length },
     alertsUnread: !seeClients ? 0 : db.alerts.reduce((n, a) => n + (!a.read && (!vis || vis.has(a.ownerId)) ? 1 : 0), 0),
     followPending: !seeClients ? 0 : db.followups.filter((f) => f.status === 'pending' && (!vis || vis.has(f.ownerId))).length,
     sharedCount: !seeClients ? 0 : sharedCount(vis),
@@ -18455,6 +18455,7 @@ async function examRun(me) {
   await lock(async () => { db.aiExam = { ...(db.aiExam || {}), last: { at: new Date().toISOString(), ok, total: out.length, usd, model: aiModel(cfg), res: out } }; addLog('ajustes', null, `Examen de la IA: ${ok} de ${out.length} bien`, me); saveDb(); });
   examJob = null;
 }
+route('POST', '/api/wantsback/:id', SUPER, ({ me, params }) => lock(async () => { const c = db.clients.find((x) => x.id === Number(params.id)); if (!c) throw new HttpError(404, 'No existe.'); delete c.wantsBack; addLog('aviso', c, '🙋 Ya atendido (quería volver)', me); saveDb(); return { ok: true }; })); // v585
 route('GET', '/api/ai/exam', SUPER, () => ({ qs: examQs(), last: (db.aiExam || {}).last || null, job: examJob ? { done: examJob.done, total: examJob.total } : null }));
 route('POST', '/api/ai/exam', SUPER, ({ me, body }) => {
   if (body && typeof body.qs === 'string') { // editar las preguntas: «cliente | pregunta | lo que debe hacer», una por línea

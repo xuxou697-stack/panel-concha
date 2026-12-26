@@ -4547,7 +4547,7 @@ function fzTilesHtml(d, cnt) {
   const row = (cls, emo, txt, btn, attrs) => `<button type="button" class="fzt-r ${cls}" ${attrs}><span class="fzt-e">${emo}</span><span class="fzt-x">${txt}</span><span class="fzt-b">${btn}</span></button>`;
   if (hoy) rows.push(row('red', '⚠️', `<b>${hoy}</b> ${hoy === 1 ? 'cuenta caduca' : 'cuentas caducan'} <b>hoy</b>`, 'Renovar', 'data-act="goto" data-filter="soon"'));
   if (ayer) rows.push(row('ora', '⛔', `<b>${ayer}</b> ${ayer === 1 ? 'caducó ayer y no ha renovado' : 'caducaron ayer y no han renovado'}`, 'Escribir', 'data-act="goto" data-filter="expired"'));
-  if (isSuper() && gb.want) rows.push(row('pink', '🙋', `<b>${gb.want}</b> ${gb.want === 1 ? 'cliente quiere volver' : 'clientes quieren volver'}`, 'Ver', 'data-view="botauto"'));
+  if (isSuper() && gb.want) rows.push(row('pink', '🙋', `<b>${gb.want}</b> ${gb.want === 1 ? 'cliente quiere volver' : 'clientes quieren volver'}`, 'Ver quién', 'data-act="want-list"')); // v585
   if (isSuper() && gb.low) rows.push(row('pink', '😟', `<b>${gb.low}</b> ${gb.low === 1 ? 'cliente no está contento' : 'clientes no están contentos'}`, 'Ver', 'data-view="botauto"'));
   if (!rows.length) return '<div class="fzt ok"><span>✅</span> Todo al día: hoy no hay nada urgente</div>';
   return `<div class="fzt"><div class="fzt-h">Para hoy</div>${rows.join('')}</div>`;
@@ -9321,6 +9321,7 @@ document.addEventListener('submit', async (e) => {
 /* ---------- Novedades: lo que ha ido cambiando en el panel (lo más nuevo arriba) ---------- */
 let MAIN_PANEL = true; /* v404: false en los paneles alquilados */
 const NEWS = [
+  { v: 585, d: '2026-12-26', items: [], own: ['🙋 «Clientes que quieren volver»: en el Resumen, el botón «Ver quién» te enseña quiénes son (su cuenta caducó, el bot les escribió para recuperarlos y pulsaron que quieren volver), con botones para ver su ficha, renovar o marcar «Ya hablé con él».'] },
   { v: 584, d: '2026-12-26', items: [], own: ['☁️ Clientes de la nube: añadido Kenbo (@Kenbo3108), nube de 2 servidores, 250 € al mes, día 8.'] },
   { v: 583, d: '2026-12-26', items: [], own: ['☁️ Clientes de la nube: añadidos Esplay (Adrián, token, 350 €, día 13) y j82caballero (nube + mantenimiento, 130 €, día 15, con su «Acuerdo amistoso»). Ahora también pueden pagar con tarjeta (Stripe), además de USDC. Cada uno puede tener sus propias condiciones. El segundo aviso sale al día siguiente del día de pago. Si a alguno le falta el ID de Telegram, el panel lo aprende solo en cuanto te escriba.'] },
   { v: 582, d: '2026-12-26', items: [], own: ['☁️ Nuevo: Dinero › Clientes de la nube. Los que te alquilan la nube, el token o el panel (ya están Zapin, 355 €, y Méndez, 400 €). El día 1 les llega por Telegram su aviso con lo que pagan y su enlace; pagan en USDC la cantidad exacta, se marca pagado solo, les llega el recibo y a ti el aviso. Si a los 2 días no han pagado, segundo aviso y te avisa a ti (no se corta nada solo). También puedes mandar el aviso cuando quieras, marcar pagado a mano, copiar su enlace y editar las condiciones (la IA contesta con ellas).'] },
@@ -12584,6 +12585,12 @@ document.addEventListener('click', (e) => {
     if (a === 'nb-del') { if (!confirm('¿Borrar este cliente de la nube? No se borra ningún pago.')) return; return post({ action: 'del', id }, 'Borrado'); }
     return post({ action: a.slice(3), id }, a === 'nb-paid' ? '✅ Marcado como pagado' : null);
   }
+  if (a === 'want-list') { // v585: quiénes quieren volver
+    const L = ((S.d || {}).growBadge || {}).wantList || [];
+    openDlg({ title: '🙋 Quieren volver', submit: null, body: `<p class="muted small">Su cuenta caducó, el bot les mandó un mensaje para recuperarlos y pulsaron que <b>quieren volver</b>. Escríbeles o renuévales.</p>${L.length ? L.map((x) => `<div class="ak-k" style="align-items:center"><div><b>${esc(x.name)}</b> <span class="muted small">@${esc(x.user)}</span><br><span class="small">Lo pidió el ${esc(fmt(String(x.at).slice(0, 10)))} · caducó el ${esc(fmt(x.exp))}${x.tg ? ' · 💬 tiene el bot' : ''}</span></div><div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn sm ghost" data-act="ficha" data-id="${x.id}">📋 Ficha</button><button type="button" class="btn sm primary" data-act="renew" data-id="${x.id}">🔄 Renovar</button><button type="button" class="btn sm ghost" data-act="want-done" data-id="${x.id}">✔️ Ya hablé con él</button></div></div>`).join('') : '<p class="muted">Ahora no hay nadie.</p>'}`, wide: true });
+    return;
+  }
+  if (a === 'want-done') { api('POST', '/api/wantsback/' + el.dataset.id, {}).then(() => { const g = (S.d || {}).growBadge; if (g) { g.wantList = (g.wantList || []).filter((x) => String(x.id) !== String(el.dataset.id)); g.want = g.wantList.length; } const r = el.closest('.ak-k'); if (r) r.remove(); toast('✔️ Apuntado'); }, (e) => toast(e.message, true)); return; }
   if (a === 'ai-exrun') { api('POST', '/api/ai/exam', {}).then(() => { toast('▶️ Examen en marcha'); setTimeout(aiExamLoad, 1500); }, (e) => toast(e.message, true)); return; } // v562
   if (a === 'ai-exsave') { api('POST', '/api/ai/exam', { qs: $('#aiExQs').value }).then((r) => { toast(`✅ Guardadas ${r.n} preguntas`); aiExamLoad(); }, (e) => toast(e.message, true)); return; }
   if (a === 'ai-exreset') { api('POST', '/api/ai/exam', { reset: true }).then(() => { toast('✅ Preguntas de siempre'); aiExamLoad(); }, (e) => toast(e.message, true)); return; }
