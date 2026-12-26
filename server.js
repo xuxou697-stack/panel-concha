@@ -3653,6 +3653,7 @@ async function telegramPoll() {
     await lock(async () => {
       for (const u of ups) {
         cfg.offset = u.update_id + 1;
+        { const fx = (u.message || u.business_message || u.callback_query || {}).from; if (fx) nubeSeen(fx); } // v583
         if (u.callback_query === null) continue; // v521: opción caducada
         if (u.callback_query) { const cq = u.callback_query;
           const g = sgOn(), mc = cq.message && cq.message.chat;
@@ -3774,7 +3775,7 @@ Si te has equivocado, escríbelo otra vez (tienes una hora).` }).catch(() => {})
         }
         if (!mine.length && !/^\//.test(text) && aiGuestOn(chat)) { // v483: aún no es cliente y escribe: contesta la IA (si falla, lo de siempre)
           if (aiCfg().hold === false && botTooFast(chat)) continue; const fr = msg.from || {}, m0 = msg; // v490: con la espera, los seguidos se juntan en vez de perderse
-          const gGo = async (text) => { if (aiPanelFirst()) { /* v533: lo de siempre del panel primero */ if (animOn('howto') && /c[oó]mo\s+funciona|qu[eé]\s+es\s+(?:emby|esto|serviparte)/i.test(text)) return howtoSend(chat); if (/precio|tarifa|cu[aá]nto\s+(?:vale|cuesta|es)/i.test(text) && !/revend|reseller|nube|alquil|panel|cr[eé]dito/i.test(text)) return sdPrices(chat); if (sdCfg().on && /prueba|probar|demo|gratis/i.test(text) && !/revend|reseller/i.test(text)) return sdOffer(chat); } if (await aiGuestTalk(chat, fr, text, m0)) return; if (animOn('howto') && /c[oó]mo\s+funciona|qu[eé]\s+es\s+(?:emby|esto|serviparte)/i.test(text)) return howtoSend(chat); if (sdCfg().on) return sdOffer(chat); return tg('sendMessage', { chat_id: chat, text: '👋 ¡Hola! Para activar tus avisos abre el enlace personal que te ha enviado tu proveedor y pulsa «Iniciar».' }).catch(() => {}); };
+          const gGo = async (text) => { if (aiPanelFirst()) { /* v533: lo de siempre del panel primero */ if (animOn('howto') && /c[oó]mo\s+funciona|qu[eé]\s+es\s+(?:emby|esto|serviparte)/i.test(text)) { aiHistPanel(chat, text, 'howto'); return howtoSend(chat); } if (/precio|tarifa|cu[aá]nto\s+(?:vale|cuesta|es)/i.test(text) && !/revend|reseller|nube|alquil|panel|cr[eé]dito/i.test(text)) { aiHistPanel(chat, text, 'precio'); return sdPrices(chat); } if (sdCfg().on && /prueba|probar|demo|gratis/i.test(text) && !/revend|reseller/i.test(text)) { aiHistPanel(chat, text, 'prueba'); return sdOffer(chat); } } /* v581: lo apuntamos */ if (await aiGuestTalk(chat, fr, text, m0)) return; if (animOn('howto') && /c[oó]mo\s+funciona|qu[eé]\s+es\s+(?:emby|esto|serviparte)/i.test(text)) return howtoSend(chat); if (sdCfg().on) return sdOffer(chat); return tg('sendMessage', { chat_id: chat, text: '👋 ¡Hola! Para activar tus avisos abre el enlace personal que te ha enviado tu proveedor y pulsa «Iniciar».' }).catch(() => {}); };
           if (aiCfg().hold !== false) aiHold(chat, text, gGo); else jobs.push(() => gGo(text)); // v490
           continue;
         }
@@ -5082,7 +5083,7 @@ function botMenuKb(list) {
   const pay = c && !c.demo && cpEligible(c) && cpScreens(c, cpCtx(c)).length && siteBase() ? { text: '💳 Renovar', url: cpLink(c), style: 'primary' } : { text: '💳 Renovar', callback_data: 'bm:renovar', style: 'primary' }; // v366: en color (Telegram nuevo)
   const b = (t, k) => ({ text: t, callback_data: 'bm:' + k });
   return { inline_keyboard: [[b('📋 Mi cuenta', 'estado'), pay], [list.every(cliTv) ? b('📺 Mi lista de canales (M3U)', 'datos') : b('🔎 Buscar películas y series', 'buscar')], [b('🟢 Estado del servicio', 'servidor')], // v352: nombres más claros
-    [b('📲 Instalar la app', 'guia'), b('🔑 Mis datos', 'datos')], [b('📺 Mis dispositivos', 'aparatos'), b('💶 Planes y precios', 'precios')], [...(list.some(refCanInvite) ? [(() => { const rc = refNow(); return rc.on && rc.promo && rc.promo.name ? { text: `🔥 ${rc.promo.name.toUpperCase()} · Invita a un amigo`, callback_data: 'bm:invitar', style: 'success' } : b('🎁 Invita a un amigo', 'invitar'); })()] : []), { text: '➕ Otra cuenta', callback_data: 'bx:go' }] /* v395: solo si ya ha pagado alguna vez */, [{ text: '🔗 Añadir una cuenta que ya tengo', callback_data: 'lk:add' }] /* v575 */, // v378: la oferta se ve en el menú ...(list.filter((x) => x.status !== 'trash').length > 1 ? [[{ text: `👥 Mis cuentas (${list.filter((x) => x.status !== 'trash').length})`, callback_data: 'mc:list' }]] : []), // v376 // v373: otra cuenta para un familiar
+    [b('📲 Instalar la app', 'guia'), b('🔑 Mis datos', 'datos')], [b('📺 Mis dispositivos', 'aparatos'), b('💶 Planes y precios', 'precios')], [...(list.some(refCanInvite) ? [(() => { const rc = refNow(); return rc.on && rc.promo && rc.promo.name ? { text: `🔥 ${rc.promo.name.toUpperCase()} · Invita a un amigo`, callback_data: 'bm:invitar', style: 'success' } : b('🎁 Invita a un amigo', 'invitar'); })()] : []), { text: '➕ Otra cuenta', callback_data: 'bx:go' }] /* v395: solo si ya ha pagado alguna vez */, [{ text: '🔗 Añadir una cuenta que ya tengo', callback_data: 'lk:add' }] /* v575 */, ...(list.filter((x) => x.status !== 'trash').length > 1 ? [[{ text: `👥 Mis cuentas (${list.filter((x) => x.status !== 'trash').length}) · pasar una a otro Telegram`, callback_data: 'mc:list' }]] : []) /* v580 */, // v378: la oferta se ve en el menú ...(list.filter((x) => x.status !== 'trash').length > 1 ? [[{ text: `👥 Mis cuentas (${list.filter((x) => x.status !== 'trash').length})`, callback_data: 'mc:list' }]] : []), // v376 // v373: otra cuenta para un familiar
     // v353: «Soporte técnico» va dentro de «Ayuda y soporte»
     ...(list.some((x) => sdGiftOk(x)) ? [[b(sdGiftRew() ? `🎟️ Regala una prueba · gana ${sdGiftRew() === 1 ? '1 mes' : sdGiftRew() + ' meses'}` : '🎟️ Regala una prueba gratis', 'regalo')]] : []), // v303: el cliente regala demos a sus amigos
     ...(() => { // v285: «Novedades» siempre a mano (si su servidor tiene pelis y series); avisarme y el canal van dentro
@@ -6377,6 +6378,7 @@ async function botTalk(chat, list, text, msg) {
     if (tkOn() && ['pedirsrv', 'pedir'].includes(tkIntent(text).k)) { const off = tkAllReqOff(list); if (off) return tkPickReqSrv(chat, list, off.id); } // v440: pide algo y su servidor no admite peticiones → se lo explico
     return;
   }
+  if (aiFor(list, chat) && aiPanelFirst() && !['ok', 'risa'].includes(tkIntent(text).k) && tkIntent(tkSplitHello(text) || text).k) aiHistPanel(chat, text, tkIntent(tkSplitHello(text) || text).k); // v581: lo apuntamos
   if (aiFor(list, chat) && !['ok', 'risa'].includes(tkIntent(text).k) && !(aiPanelFirst() && tkIntent(tkSplitHello(text) || text).k) && await aiTalk(chat, list, text, msg)) return; // v471 · v533: si el panel entiende lo que pide, lo hace el panel: con la IA encendida contesta ella (si falla, sigue el bot de siempre)
   const alive = botAlive(list), rest = tkSplitHello(text); let it = tkIntent(rest || text);
   if (it.k === 'iptv' && list.some((x) => x.status !== 'trash' && cliTv(x))) it = it.alt; // v455: quien ya tiene IPTV con nosotros sigue con la ayuda de siempre
@@ -11925,9 +11927,16 @@ async function linkTry(chat, text, mid) {
     return tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: '🤔 No encuentro esa cuenta. Revisa el <b>usuario</b> y la <b>contraseña</b> (las mayúsculas cuentan) y escríbelos otra vez, así:\n\n<code>usuario contraseña</code>', reply_markup: { inline_keyboard: [[{ text: '⬅️ Cancelar', callback_data: 'lk:no' }]] } });
   }
   linkWait.delete(chat);
+  const taken = fresh.filter((x) => x.tgChat != null && String(x.tgChat) !== String(chat)); // v580 (lo dijo el dueño): si está en otro Telegram, lo verifica él
+  if (taken.length) {
+    const mine0 = db.clients.filter((y) => tkIsMine(y, chat));
+    await tkToStaff(chat, mine0, `🔐 Quiere añadir a su bot ${taken.length === 1 ? 'una cuenta que ya está' : taken.length + ' cuentas que ya están'} en OTRO Telegram: ${taken.map((x) => `${x.panelName} (@${x.embyName})`).join(', ')}. Ha puesto bien el usuario y la contraseña. Compruébalo y, si es él de verdad, pásasela (en la ficha de la cuenta). Puede ser que haya cambiado de móvil o perdido su Telegram.`, {}).catch(() => {});
+    await tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: `🔐 ${taken.length === 1 ? `La cuenta <b>${hEsc(taken[0].panelName)}</b> ya está` : 'Esas cuentas ya están'} en otro Telegram.\n\nPor seguridad, <b>se lo he pasado al equipo</b> para que lo compruebe. En cuanto lo vean, te la ponemos aquí 🙌` }).catch(() => {});
+    const rest = fresh.filter((x) => !taken.includes(x)); if (!rest.length) return; fresh.length = 0; fresh.push(...rest);
+  }
   await lock(async () => {
     for (const x of fresh) {
-      if (x.tgChat && String(x.tgChat) !== String(chat)) { const was = x.tgChat, nm = x.panelName; jobs.push(() => tg('sendMessage', { chat_id: was, text: `ℹ️ La cuenta «${nm}» se ha añadido a otro Telegram (con su usuario y contraseña). Desde ahora sus avisos llegan allí.` }).catch(() => {})); }
+      if (x.tgChat && String(x.tgChat) !== String(chat)) { const was = x.tgChat, nm = x.panelName; setTimeout(() => tg('sendMessage', { chat_id: was, text: `ℹ️ La cuenta «${nm}» se ha añadido a otro Telegram (con su usuario y contraseña). Desde ahora sus avisos llegan allí.` }).catch(() => {}), 50); }
       x.tgChat = chat; x.tgAt = new Date().toISOString(); delete x.tgOffAt; delete x.tgOffWhy;
       addLog('aviso', x, '🔗 El cliente la ha añadido a su bot (con su usuario y contraseña)', null);
     }
@@ -12795,7 +12804,7 @@ async function payWebhook(req, res, pathname) {
     if (ev.type === 'checkout.session.completed' || ev.type === 'checkout.session.async_payment_succeeded') {
       const o = db.orders.find((x) => x.method === 'stripe' && x.extId === (ss && ss.id) && (um ? x.vendorId === vu.id : !x.vendorId));
       if (o && ss.payment_status === 'paid' && ss.amount_total === Math.round(o.amount * 100) && String(ss.currency).toUpperCase() === o.currency) await lock(async () => { if (ss.subscription) o.subId = String(ss.subscription); if (ss.payment_intent) o.pi = String(ss.payment_intent); // v359: para encontrarlo si hay contracargo
- if (o.kind === 'client' ? await cpPaid(o, 'aviso de Stripe') : markPaid(o, 'aviso de Stripe')) saveDb(); });
+ if (o.kind === 'client' ? await cpPaid(o, 'aviso de Stripe') : o.kind === 'nube' ? await nubePaid(o, 'tarjeta (Stripe)') : markPaid(o, 'aviso de Stripe')) saveDb(); });
     }
     if (ev.type === 'invoice.paid' || ev.type === 'invoice.payment_succeeded') await subInvoice(ss, um ? vu.id : null, 'aviso de Stripe');
     if (ev.type === 'customer.subscription.deleted') { const c = db.clients.find((x) => x.sub && x.sub.id === (ss && ss.id)); if (c && c.sub.status === 'active') await lock(async () => { c.sub.status = 'canceled'; addLog('cobro', c, 'Renovación automática terminada en Stripe', null); saveDb(); }); }
@@ -13321,12 +13330,153 @@ async function usdcGot(lg) {
   await lock(async () => {
     const v = BigInt(val);
     const o = db.orders.find((x) => x.usdc && x.status === 'pending' && Date.now() - Date.parse(x.created) < 48 * 3600000 && v >= BigInt(x.usdc.micro) && v - BigInt(x.usdc.micro) < 1000n);
-    if (o) { o.usdc.tx = tx; o.usdc.got = val; o.usdc.token = tok; if (o.kind === 'client' ? await cpPaid(o, `pago en USDC por Polygon (${tx.slice(0, 10)}…)`) : markPaid(o, 'USDC por Polygon')) saveDb(); return; }
+    if (o) { o.usdc.tx = tx; o.usdc.got = val; o.usdc.token = tok; if (o.kind === 'client' ? await cpPaid(o, `pago en USDC por Polygon (${tx.slice(0, 10)}…)`) : o.kind === 'nube' ? await nubePaid(o, `USDC por Polygon (${tx.slice(0, 10)}…)`) : markPaid(o, 'USDC por Polygon')) saveDb(); return; }
     if (v < 500000n) return; // menos de 0,50: ni se avisa
     db.usdcStray = [{ tx, amount: val, token: tok, at: new Date().toISOString() }, ...(db.usdcStray || [])].slice(0, 50); saveDb();
     notifyStaff('payments', `🪙 Han llegado ${usdcFmt(val)} ${tok} a tu cartera, pero no coinciden con ningún pago abierto (quizá el exchange del cliente le quitó la comisión).\n\nMira en Dinero › Cobro a clientes › «Pagos por confirmar» y confírmalo a mano si sabes de quién es.\n\nhttps://polygonscan.com/tx/${tx}`);
   });
 }
+/* ---------- v582: ☁️ CLIENTES DE LA NUBE. Gente que te alquila la nube, el token o el panel y paga una cuota fija al mes en USDC.
+   El día de pago le llega su aviso con la cantidad exacta y su enlace; cuando llegan los USDC se marca pagado solo, le llega el recibo
+   y a ti el aviso. Si a los 2 días no ha pagado, segundo aviso y te avisa a ti (el panel no corta nada solo). ---------- */
+const NUBE_COND_DEF = ['📌 CONDICIONES DEL SERVICIO Y USO DEL PANEL', '', 'Para mantener la estabilidad, seguridad y continuidad del servicio, el uso del panel y de la nube queda sujeto a estas normas:', '', '📅 Pago obligatorio el día 1 de cada mes para evitar cortes o suspensiones.', '', '🚫 Uso exclusivo y restricciones', '• Uso personal e intransferible.', '• Totalmente prohibido compartir el acceso con terceros, revenderlo o usar el token de la nube con fines no autorizados.', '', '🛡️ Seguridad y control', '• Monitorización continua de tráfico, velocidad y uso.', '• Cualquier actividad sospechosa o fuera de lo normal implicará la suspensión inmediata por seguridad.', '', '🔄 Actualizaciones', '• Contenido renovado a diario.', '', '⚠️ Riesgos, borrado y política de no reembolso', '• Si el proveedor externo (como Dropbox) elimina o bloquea la nube, no tiene retorno ni recuperación posible.', '• No nos hacemos cargo ni responsables de cierres externos ni de los días restantes del mes en curso.', '• Nunca se devuelve el dinero bajo ningún concepto; el usuario asume este riesgo desde el primer día.'].join('\n');
+function nubeDb() {
+  if (!db.nube || typeof db.nube !== 'object' || !Array.isArray(db.nube.list)) {
+    const k = () => crypto.randomBytes(9).toString('hex');
+    db.nube = { cond: NUBE_COND_DEF, list: [ // lo que dijo el dueño el 26/12/2026
+      { id: 'n1', name: 'Zapin', tgUser: 'belzebuthtv', tgId: 7903729174, items: [['Nube', 300], ['Panel', 25], ['Mantenimiento', 30]], day: 1, on: true, key: k(), pays: {}, created: new Date().toISOString() },
+      { id: 'n2', name: 'Méndez', tgUser: 'TotalPlayerTV', tgId: 6548156854, items: [['Token (varios servidores)', 400]], day: 1, on: true, key: k(), pays: {}, created: new Date().toISOString() },
+    ] };
+    saveDb();
+  }
+  const nbm = db.nube, kk = () => crypto.randomBytes(9).toString('hex'); // v583: dos más (lo dijo el dueño el 26/12/2026)
+  if (!nbm.seed583) {
+    nbm.seed583 = true;
+    if (!nbm.list.some((x) => /esplayspain/i.test(x.tgUser || ''))) nbm.list.push({ id: 'n3', name: 'Esplay (Adrián)', tgUser: 'EsplaySpain', tgId: 8058187057, items: [['Token', 350]], day: 13, on: true, key: kk(), pays: {}, created: new Date().toISOString() });
+    if (!nbm.list.some((x) => /j82caballero/i.test(x.tgUser || ''))) nbm.list.push({ id: 'n4', name: 'j82caballero', tgUser: 'j82caballero', tgId: null, items: [['Nube (1 servidor)', 100], ['Mantenimiento', 30]], day: 15, on: true, key: kk(), pays: {}, created: new Date().toISOString(), cond: 'Acuerdo Amistoso de Servicio 🤝☁️\n\n¡Hola! Para que todo quede claro y transparente entre nosotros desde el primer momento, aquí tienes los puntos de nuestro acuerdo para el servicio de la nube:\n\n1. Pagos y Fechas (Muy importante) 📅\nDía de pago: El pago se realizará el día 15 de cada mes.\nCorte de servicio: Si llegado el día 16 no se ha realizado el pago y no hay un motivo razonable y justificado previamente, los servicios se cortarán ese mismo día.\n\n2. Coste del Primer Mes (Montaje e Inicio) 🛠️\nLa Nube: 100 €.\nMontaje: 60 € (pago único por configuración inicial).\nPrecio del servidor: Se cobrará según la tarifa y precio exacto que tenga el servidor el mismo día del cobro.\n\n3. Cuotas de los Siguientes Meses (A partir del 2º mes) 🔄\nDel primer mes en adelante, la tarifa mensual fija será de 130 €, distribuidos de la siguiente forma:\nLa Nube: 100 €\nMantenimiento: 30 €\n\n4. Ampliación de Servidores (Escalabilidad) 📈\nLa tarifa de 100 € al mes por la nube cubre el servidor inicial.\nSi en el futuro decides añadir más servidores a la red, el precio de la nube subirá 100 € al mes por cada servidor adicional que se conecte.\n\n5. Nuestro Compromiso con el Servicio 🚀\nNos comprometemos formalmente a mantener la nube completamente actualizada para que todo funcione de manera óptima y con las últimas mejoras.\n\n6. Condición Especial sobre el Almacenamiento (Dropbox) ⚠️\nEl servicio depende de plataformas externas. En caso de que Dropbox elimine la nube por causas ajenas a nosotros (por ejemplo, temas relacionados con piratería o políticas de la plataforma), el servicio se verá interrumpido de forma definitiva sin que dicha caída sea responsabilidad nuestra.' });
+    saveDb();
+  }
+  if (!nbm.seed584) { nbm.seed584 = true; if (!nbm.list.some((x) => /kenbo3108/i.test(x.tgUser || ''))) nbm.list.push({ id: 'n5', name: 'Kenbo', tgUser: 'Kenbo3108', tgId: null, items: [['Nube (2 servidores)', 250]], day: 8, on: true, key: kk(), pays: {}, created: new Date().toISOString() }); saveDb(); } // v584
+  return db.nube;
+}
+/** v583: si alguien de la nube no tiene puesto su ID de Telegram, lo aprendemos la primera vez que escribe (por su @usuario) */
+function nubeSeen(from) {
+  try { if (!from || !from.username || !db.nube || !Array.isArray(db.nube.list)) return; const n = db.nube.list.find((x) => !x.tgId && x.tgUser && x.tgUser.toLowerCase() === String(from.username).toLowerCase()); if (n) { n.tgId = from.id; addLog('ajustes', null, `☁️ Ya sé el Telegram de ${n.name} (@${n.tgUser}): le podrán llegar sus avisos`, null); saveDb(); } } catch { /* nada */ }
+}
+/** Primer mes que se le avisa: si este mes ya ha pasado su día de pago (o es de antes del panel), empieza el mes que viene */
+const nubeNext = (day) => { const d = new Date(); if (d.getDate() <= Math.min(Number(day) || 1, 28)) return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; const n = new Date(d.getFullYear(), d.getMonth() + 1, 1); return `${n.getFullYear()}-${pad(n.getMonth() + 1)}`; };
+const nubeCur = (n) => [nubeMonth(), n.start || nubeNext(n.day)].sort().pop(); // la cuota que toca ahora (o la próxima)
+const nubeTot = (n) => Math.round((n.items || []).reduce((s, x) => s + (Number(x[1]) || 0), 0) * 100) / 100;
+const nubeMonth = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+const NUBE_MES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const nubeMesTxt = (mk) => { const [y, m] = String(mk).split('-').map(Number); return `${NUBE_MES[m - 1] || mk} de ${y}`; };
+const nubeLink = (n) => (siteBase() ? `${siteBase()}/nube/${n.id}-${n.key}` : '');
+const nubeEur = (v) => `${Number(v).toFixed(2).replace('.', ',').replace(',00', '')} €`;
+const nubeLines = (n) => (n.items || []).map((x) => `▫️ ${hEsc(x[0])}: <b>${nubeEur(x[1])}</b>`).join('\n');
+/** Le escribe por el bot; si no ha abierto el bot, por tu chat privado; y si tampoco se puede, te lo pasa a ti para que se lo mandes */
+async function nubeSend(n, html, kb) {
+  if (n.tgId) { try { const r = await tg('sendMessage', { chat_id: n.tgId, text: html, parse_mode: 'HTML', disable_web_page_preview: true, ...(kb ? { reply_markup: kb } : {}) }); if (r) return 'bot'; } catch { /* no ha abierto el bot */ } }
+  if (n.tgId && bizCn(n.tgId)) { try { await bizSend(n.tgId, html, kb, null, { whole: true }); return 'privado'; } catch { /* hace más de 24 h que no te escribe */ } }
+  return '';
+}
+async function nubeRemind(n, mk, second) {
+  const tot = nubeTot(n), url = nubeLink(n), mes = nubeMesTxt(mk);
+  const html = second
+    ? `⏰ <b>Hola ${hEsc(n.name)}, te recuerdo la cuota de ${mes}</b>\n\n${nubeLines(n)}\n💶 Total: <b>${nubeEur(tot)}</b>\n\nTodavía no nos ha llegado. Recuerda que el pago es el día ${n.day} para evitar cortes o suspensiones 🙏\n\n🪙 Paga en <b>USDC</b> (red Polygon) la cantidad <b>exacta</b> que sale en tu página 👇`
+    : nubeMonth() < mk ? `☁️ <b>Hola ${hEsc(n.name)} 👋 Te dejo ya la cuota de ${mes}</b> (se paga el día ${n.day})\n\n${nubeLines(n)}\n💶 Total: <b>${nubeEur(tot)}</b>\n\n🪙 Paga en <b>USDC</b> (red Polygon) la cantidad <b>exacta</b> que sale en tu página 👇 Se confirma sola en unos minutos y te llega el recibo.\n\n¡Gracias por seguir con nosotros! 💙`
+    : `☁️ <b>Hola ${hEsc(n.name)} 👋 Hoy toca la cuota de ${mes}</b>\n\n${nubeLines(n)}\n💶 Total: <b>${nubeEur(tot)}</b>\n\n🪙 Paga en <b>USDC</b> (red Polygon) la cantidad <b>exacta</b> que sale en tu página 👇 Se confirma sola en unos minutos y te llega el recibo.\n\n¡Gracias por seguir con nosotros! 💙`;
+  const kb = url ? { inline_keyboard: [[{ text: `🪙 Pagar ${nubeEur(tot)} en USDC`, url, style: 'success' }], ...(cpStripeOk() ? [[{ text: '💳 Pagar con tarjeta', url: url + '?stripe=1' }]] : [])] } : null;
+  const via = await nubeSend(n, html, kb);
+  if (!via) notifyStaff('payments', `☁️ No he podido mandarle a ${n.name}${n.tgUser ? ' (@' + n.tgUser + ')' : ''} el ${second ? 'segundo aviso' : 'aviso'} de la cuota de ${mes} (${nubeEur(tot)}): no ha abierto tu bot y hace más de 24 h que no te escribe por tu chat privado.\n\nMándale tú este enlace para que pague:\n${url || '(pon la dirección de tu panel en Ajustes)'}`);
+  return via;
+}
+async function nubeTick() {
+  if (LIC_CLIENT || SUPERSEDED) return;
+  const nb = nubeDb(), now = new Date(), mk = nubeMonth(now), d = now.getDate(), h = now.getHours();
+  if (h < 10 || h >= 22) return; // de día
+  for (const n of nb.list) {
+    if (!n.on) continue;
+    if (!n.start) { n.start = nubeNext(n.day); saveDb(); } // v582: lo de antes del panel no se reclama
+    if (mk < n.start) continue;
+    const p = n.pays[mk] || (n.pays[mk] = {}); if (p.status === 'paid') continue;
+    const due = Math.min(Number(n.day) || 1, 28);
+    if (d >= due && !p.r1) { p.r1 = now.toISOString(); saveDb(); p.via1 = await nubeRemind(n, mk, false); saveDb(); continue; }
+    if (d >= due + 1 && !p.r2 && Date.now() - Date.parse(p.r1) > 20 * 3600000) { /* v583: al día siguiente */ p.r2 = now.toISOString(); saveDb(); p.via2 = await nubeRemind(n, mk, true); notifyStaff('payments', `☁️ ${n.name}${n.tgUser ? ' (@' + n.tgUser + ')' : ''} todavía no ha pagado la cuota de ${nubeMesTxt(mk)} (${nubeEur(nubeTot(n))}). Le he mandado un segundo aviso.\n\nEl panel no corta nada: decide tú si suspendes.`); saveDb(); }
+  }
+}
+async function nubePaid(o, via) {
+  if (o.status === 'paid') return false;
+  const nb = nubeDb(), n = nb.list.find((x) => x.id === o.nubeId);
+  o.status = 'paid'; o.paidAt = new Date().toISOString();
+  if (!n) return true;
+  const p = n.pays[o.month] || (n.pays[o.month] = {}); Object.assign(p, { status: 'paid', paidAt: o.paidAt, orderId: o.id, via });
+  addLog('ajustes', null, `☁️ ${n.name} ha pagado la cuota de ${nubeMesTxt(o.month)}: ${nubeEur(o.amount)} (${via})`, null);
+  setTimeout(async () => { // fuera del candado
+    await nubeSend(n, `✅ <b>¡Pago recibido, ${hEsc(n.name)}!</b>\n\nCuota de <b>${nubeMesTxt(o.month)}</b> pagada:\n${nubeLines(n)}\n💶 Total: <b>${nubeEur(o.amount)}</b>\n\nGracias por seguir con nosotros 💙`, null).catch(() => {});
+    notifyStaff('payments', `☁️✅ ${n.name}${n.tgUser ? ' (@' + n.tgUser + ')' : ''} ha pagado la cuota de ${nubeMesTxt(o.month)}: ${nubeEur(o.amount)} (${via}).`);
+  }, 50);
+  return true;
+}
+/** Su página de pago: /nube/<id>-<clave>. Prepara el pago del mes en USDC (cantidad única) y se actualiza sola hasta que llega */
+async function nubePage(res, pathname) {
+  const m = /^\/nube\/(n[0-9a-z]+)-([a-f0-9]{18})$/.exec(pathname), nb = nubeDb();
+  const n = m && nb.list.find((x) => x.id === m[1] && x.key && x.key.length === m[2].length && crypto.timingSafeEqual(Buffer.from(x.key), Buffer.from(m[2])));
+  if (!n) return cpPage(res, 404, 'No encontrado', '<h1>Este enlace no existe</h1><p class="sub">Pídele uno nuevo al equipo.</p>');
+  const H = hEsc, mk = [nubeMonth(), n.start || ''].sort().pop(), tot = nubeTot(n), p = n.pays[mk] || {}; // v582: si aún no le toca, la próxima cuota
+  const plan = `<div class="acc">${(n.items || []).map((x) => `<div class="acc-h"><span>${H(x[0])}</span><b>${H(nubeEur(x[1]))}</b></div>`).join('')}<div class="acc-h"><span><b>Total ${H(nubeMesTxt(mk))}</b></span><b>${H(nubeEur(tot))}</b></div></div>`;
+  if (p.status === 'paid') return cpPage(res, 200, 'Pagado', `<div class="big">✅</div><h1 class="ok">¡Cuota pagada!</h1><p class="sub">Gracias, ${H(n.name)}. La cuota de ${H(nubeMesTxt(mk))} ya está pagada.</p>${plan}`);
+  const q0 = new URL('http://x' + (res.nubeQ || '/')).searchParams;
+  if (q0.get('ok') && q0.get('o')) { const so = db.orders.find((x) => x.id === q0.get('o') && x.kind === 'nube' && x.nubeId === n.id && x.method === 'stripe'); if (so && so.status === 'pending' && so.extId) { try { const ss = await stripeCall('GET', `/v1/checkout/sessions/${encodeURIComponent(so.extId)}`); if (ss.payment_status === 'paid' && ss.amount_total === Math.round(so.amount * 100)) await lock(async () => { if (await nubePaid(so, 'tarjeta (Stripe)')) saveDb(); }); } catch { /* lo confirmará el aviso de Stripe */ } } if (so && so.status === 'paid') return cpPage(res, 200, 'Pagado', `<div class="big">✅</div><h1 class="ok">¡Cuota pagada!</h1><p class="sub">Gracias, ${H(n.name)}. Te llega el recibo por Telegram.</p>${plan}`); }
+  if (q0.get('stripe') && cpStripeOk()) { // v583: también con tarjeta
+    try {
+      const so = { id: 'N' + Date.now().toString(36).toUpperCase() + crypto.randomBytes(2).toString('hex').toUpperCase(), kind: 'nube', nubeId: n.id, user: n.name, month: mk, amount: tot, currency: 'EUR', method: 'stripe', status: 'pending', created: new Date().toISOString() };
+      const back = `${siteBase() || ''}/nube/${n.id}-${n.key}`;
+      const ss = await stripeCall('POST', '/v1/checkout/sessions', { mode: 'payment', 'line_items[0][quantity]': '1', 'line_items[0][price_data][currency]': 'eur', 'line_items[0][price_data][unit_amount]': String(Math.round(tot * 100)), 'line_items[0][price_data][product_data][name]': `Cuota de ${nubeMesTxt(mk)} · ${n.name}`, client_reference_id: so.id, 'metadata[order]': so.id, success_url: `${back}?ok=1&o=${so.id}`, cancel_url: back });
+      so.extId = ss.id; so.url = ss.url; await lock(async () => { db.orders.unshift(so); saveDb(); });
+      res.writeHead(303, { Location: ss.url }); return res.end();
+    } catch (e) { return cpPage(res, 503, 'No disponible', `<h1>Ahora mismo no se puede pagar con tarjeta</h1><p class="sub">${H(e.message)} Prueba con USDC o en unos minutos.</p>`); }
+  }
+  const card = cpStripeOk() ? `<a class="btn2" href="/nube/${n.id}-${n.key}?stripe=1" style="display:block;text-align:center;margin:14px 0 4px">💳 Prefiero pagar con tarjeta</a>` : '';
+  const ok = usdcOk(); if (!ok) return cpPage(res, 200, 'Pagar', `<h1>☁️ Cuota de ${H(nubeMesTxt(mk))}</h1><p class="sub">Hola, ${H(n.name)} 👋</p>${plan}${card || '<p class="sub">Escríbenos y te decimos cómo pagar.</p>'}`);
+  let o = db.orders.find((x) => x.kind === 'nube' && x.nubeId === n.id && x.month === mk && x.status === 'pending' && x.usdc && Date.now() - Date.parse(x.created) < 47 * 3600000);
+  if (!o) {
+    let q; try { q = await usdcQuote(tot, 'EUR'); } catch (e) { return cpPage(res, 503, 'No disponible', `<h1>Ahora mismo no se puede pagar con USDC</h1><p class="sub">${H(e.message)} Prueba en unos minutos.</p>`); }
+    o = await lock(async () => { const oo = { id: 'N' + Date.now().toString(36).toUpperCase() + crypto.randomBytes(2).toString('hex').toUpperCase(), kind: 'nube', nubeId: n.id, user: n.name, month: mk, amount: tot, currency: 'EUR', method: 'usdc', status: 'pending', created: new Date().toISOString(), usdc: { micro: usdcUnique(q.micro), addr: ok.addr, rate: q.rate, exp: new Date(Date.now() + 48 * 3600000).toISOString() } }; db.orders.unshift(oo); saveDb(); return oo; });
+  }
+  const amt = usdcFmt(o.usdc.micro);
+  return cpPage(res, 200, 'Paga con USDC', `<h1>☁️ Cuota de ${H(nubeMesTxt(mk))}</h1><p class="sub">Hola, ${H(n.name)} 👋</p>${plan}
+    <p class="sub">1️⃣ En tu cartera o exchange elige <b>USDC</b> y la red <b style="color:#c4b5fd">Polygon</b> (en algunos sitios sale como «MATIC» o «POL»).</p>
+    <p class="sub">2️⃣ Envía <b>exactamente</b> esta cantidad (con todos sus decimales):</p><p style="text-align:center;margin:6px 0 4px"><b class="code" style="font-size:30px">${H(amt)} USDC</b></p>
+    <p class="sub" style="font-size:13px;opacity:.8;text-align:center">Si tu exchange cobra comisión, que a la dirección <b>le llegue</b> esta cantidad exacta, ni más ni menos.</p>
+    <p class="sub">3️⃣ A esta dirección (cópiala o escanea el código):</p><div style="background:#fff;border-radius:14px;padding:10px;width:200px;margin:8px auto">${qrSvg(o.usdc.addr)}</div>
+    <p style="text-align:center;margin:6px 0 14px"><b class="code" style="font-size:14px;word-break:break-all">${H(o.usdc.addr)}</b></p>
+    <p class="sub">⚠️ Solo <b>USDC</b> y solo por la red <b>Polygon</b>. Otra moneda, otra red u otra cantidad no llega y se pierde (habría que pagar otra vez).</p>
+    <p class="sub">4️⃣ Listo: esta página se actualiza sola. En 1-2 minutos se confirma y te llega el recibo por Telegram ✅</p>${card}<meta http-equiv="refresh" content="30">`);
+}
+const nubeView = () => { const nb = nubeDb(), mk = nubeMonth(); return { cond: nb.cond || '', month: mk, monthTxt: nubeMesTxt(mk), usdc: !!usdcOk(), stripe: cpStripeOk(), list: nb.list.map((n) => ({ cond: n.cond || '', start: n.start || nubeNext(n.day), startTxt: nubeMesTxt(n.start || nubeNext(n.day)), cur: nubeCur(n), curTxt: nubeMesTxt(nubeCur(n)), id: n.id, name: n.name, tgUser: n.tgUser || '', tgId: n.tgId || '', items: n.items || [], total: nubeTot(n), day: n.day || 1, on: n.on !== false, link: nubeLink(n), now: n.pays[nubeCur(n)] || {}, hist: Object.entries(n.pays || {}).filter(([, v]) => v.status === 'paid').map(([k, v]) => ({ m: k, t: nubeMesTxt(k), at: v.paidAt, via: v.via })).sort((a, b) => b.m.localeCompare(a.m)).slice(0, 12) })) }; };
+route('GET', '/api/nube', SUPER, () => nubeView());
+route('POST', '/api/nube', SUPER, ({ me, body }) => lock(async () => {
+  const nb = nubeDb(), b = body || {}, a = String(b.action || '');
+  if (a === 'cond') { nb.cond = String(b.cond || '').slice(0, 6000); saveDb(); return nubeView(); }
+  if (a === 'save') {
+    const items = String(b.items || '').split('\n').map((l) => { const mm = /^(.*?)[\s:=-]+(\d+(?:[.,]\d+)?)\s*€?\s*$/.exec(l.trim()); return mm ? [mm[1].trim().slice(0, 60), Number(mm[2].replace(',', '.'))] : null; }).filter((x) => x && x[0] && x[1] > 0).slice(0, 10);
+    if (!items.length) throw new HttpError(400, 'Pon al menos una línea así: Nube 300');
+    const name = String(b.name || '').trim().slice(0, 40); if (!name) throw new HttpError(400, 'Pon el nombre.');
+    let n = nb.list.find((x) => x.id === b.id);
+    if (!n) { n = { id: 'n' + crypto.randomBytes(3).toString('hex'), key: crypto.randomBytes(9).toString('hex'), pays: {}, on: true, created: new Date().toISOString(), start: nubeNext(b.day) }; nb.list.push(n); }
+    if (b.cond !== undefined) n.cond = String(b.cond || '').trim().slice(0, 6000) || undefined; // v583: condiciones propias
+    Object.assign(n, { name, tgUser: String(b.tgUser || '').replace(/^@/, '').trim().slice(0, 40), tgId: Number(String(b.tgId || '').replace(/\D/g, '')) || null, items, day: Math.min(28, Math.max(1, Number(b.day) || 1)) });
+    addLog('ajustes', null, `☁️ Cliente de la nube guardado: ${name} (${nubeEur(nubeTot(n))}/mes)`, me); saveDb(); return nubeView();
+  }
+  const n = nb.list.find((x) => x.id === b.id); if (!n) throw new HttpError(404, 'No existe.');
+  const mk = nubeCur(n);
+  if (a === 'onoff') { n.on = !n.on; saveDb(); return nubeView(); }
+  if (a === 'del') { nb.list = nb.list.filter((x) => x !== n); addLog('ajustes', null, `☁️ Cliente de la nube borrado: ${n.name}`, me); saveDb(); return nubeView(); }
+  if (a === 'paid') { const p = n.pays[mk] || (n.pays[mk] = {}); Object.assign(p, { status: 'paid', paidAt: new Date().toISOString(), via: 'marcado a mano por ' + me.username }); addLog('ajustes', null, `☁️ ${n.name}: cuota de ${nubeMesTxt(mk)} marcada como pagada a mano`, me); saveDb(); return nubeView(); }
+  if (a === 'unpaid') { delete n.pays[mk]; saveDb(); return nubeView(); }
+  if (a === 'remind') { const p = n.pays[mk] || (n.pays[mk] = {}); const via = await nubeRemind(n, mk, !!p.r1); if (!p.r1 && nubeMonth() >= mk) p.r1 = new Date().toISOString(); if (nubeMonth() < mk) p.early = new Date().toISOString(); /* si se lo mandas antes de tiempo, el del día 1 sale igual */ saveDb(); return { ...nubeView(), sent: via }; }
+  throw new HttpError(400, 'Acción no válida');
+}));
 /** v315: página para pagar créditos con USDC (la de los revendedores); se actualiza sola hasta que llega */
 function usdcCreditPage(res, pathname) {
   const m = /^\/cripto\/([A-Z0-9]+)-([a-f0-9]{18})$/.exec(pathname), o = m && db.orders.find((x) => x.id === m[1] && x.usdc && x.payKey && x.payKey.length === m[2].length && crypto.timingSafeEqual(Buffer.from(x.payKey), Buffer.from(m[2])));
@@ -16884,7 +17034,12 @@ const aiDay = (d = today()) => { const u = aiUse(); return u.days[d] || (u.days[
 const aiMonthUsd = () => { const m = today().slice(0, 7); return Object.entries(aiUse().days).filter(([d]) => d.startsWith(m)).reduce((a, [, v]) => a + (v.usd || 0), 0); };
 const aiChatN = new Map(); // chat → { d, n }: mensajes de hoy con la IA (tope por cliente)
 const aiFails = []; // horas de los últimos fallos (si falla mucho seguido, se pausa sola un rato)
-const AI_MEM_MS = 48 * 3600000; // v490: recuerda lo hablado 2 días
+const AI_MEM_MS = 30 * 86400000; // v490: recuerda lo hablado · v581: 30 días (antes 2)
+/* v581: cuando contesta el panel (no la IA), también lo apuntamos en la conversación, para que la IA sepa lo que ya se habló */
+const AI_PANEL_LBL = { renovar: 'le mandé cómo renovar (su página de pago)', precio: 'le mandé la tarifa', precios: 'le mandé la tarifa', problemas: 'le ayudé con «no me funciona» (comprobé y reparé su cuenta)', datos: 'le mandé sus datos', hola: 'le saludé y le enseñé su cuenta', instalar: 'le mandé cómo instalar la app', pantallas: 'le enseñé sus pantallas', pedir: 'le ayudé a pedir una peli o serie', pedirsrv: 'le ayudé a pedir una peli o serie', baja: 'hablamos de darse de baja', devol: 'le dije que no hay devoluciones y le ayudé a arreglarlo', ayuda: 'le mandé la ayuda', humano: 'lo pasé al equipo', howto: 'le mandé el vídeo de cómo funciona', prueba: 'le ofrecí la prueba gratis' };
+function aiHistPanel(chat, text, k) {
+  try { const key = String(chat), h = aiHist.get(key), old = h && Date.now() - h.at < AI_MEM_MS ? h.m : []; aiHist.set(key, { at: Date.now(), m: [...old, { role: 'user', content: String(text || '').slice(0, 600) }, { role: 'assistant', content: `(Esto lo contestó el panel: ${AI_PANEL_LBL[k] || 'le contesté con el menú del panel (' + k + ')'})` }] }); } catch { /* nada */ }
+}
 const aiHist = { // v490: chat → { at, m }: lo último que se han dicho; se guarda en la base (no se olvida al actualizar)
   s() { if (!db.aiMem || typeof db.aiMem !== 'object') db.aiMem = {}; return db.aiMem; },
   get(k) { return this.s()[k]; },
@@ -17070,6 +17225,15 @@ function aiLibro(kind) {
   L.push('- VARIAS CUENTAS DE GOLPE (v576): si un cliente tiene varias cuentas, puede pagarlas TODAS JUNTAS con un solo pago: en su página de pago sale «👥 Renovar mis N cuentas juntas» (marca las que quiere, elige el tiempo y paga una vez; cada cuenta mantiene sus pantallas y le llega el recibo de cada una). Si prefiere, también puede ir de una en una.');
   L.push('- Para pagar varias juntas usa boton_pago con todas: true (sale el botón «Renovar las N juntas»).');
   L.push('- AÑADIR UNA CUENTA AL BOT (v575): si tiene otra cuenta que no le sale en su bot, dile que toque «🔗 Añadir una cuenta que ya tengo» en el menú del bot y escriba su usuario y contraseña (el bot borra ese mensaje). Después de pagar una cuenta, el bot ya le pregunta solo si quiere renovar las otras.');
+  L.push('', '▸ RESPUESTAS DEL DUEÑO (v580)');
+  L.push('- VARIAS CUENTAS: no hay descuento por renovar varias juntas; cada cuenta paga su precio normal.');
+  L.push('- Cada cliente renueva SOLO las cuentas que él quiere. Si renueva una, perfecto: NUNCA le insistas ni le obligues a renovar las demás. Si no renueva, no pasa nada: dale las gracias y ya.');
+  L.push('- PASAR UNA CUENTA A OTRA PERSONA (un hijo, un amigo): se puede. En su bot: «👥 Mis cuentas» → toca la cuenta → «📤 Pasársela». Le sale un enlace para que esa persona lo abra en su Telegram y desde entonces la maneja ella.');
+  L.push('- USDC POR LA RED EQUIVOCADA O CANTIDAD DISTINTA: lo revisa el dueño (pasar_a_persona con todos los datos). Pero dilo claro y con educación: tiene que llegar la cantidad EXACTA (ni más ni menos) y por la red Polygon; si lo mandó por otra red o con otra cantidad, ese dinero no llega y tendría que pagar otra vez. No se devuelve.');
+  L.push('- PAGÓ Y NO SE LE HA RENOVADO: pasar_a_persona con TODA la información (qué cuenta, cuánto pagó, cómo pagó, a qué hora, el concepto o pedido si lo dice, y lo que le pasa), para que el dueño al entrar sepa qué ha pasado. Al cliente: «Se lo he pasado al equipo con todos los datos; lo arreglan en cuanto puedan y te avisamos por aquí».');
+  L.push('- CAMBIO DE CONTRASEÑA: se hace lo más rápido posible, en unas horas; si es de noche, al día siguiente. Díselo así cuando te diga el motivo.');
+  L.push('- HA CAMBIADO DE MÓVIL O HA PERDIDO SU TELEGRAM: pasar_a_persona con sus datos; el dueño comprueba que es él de verdad y le vuelve a dar la cuenta. No se lo resuelvas tú.');
+  L.push('- SERVIDOR CAÍDO: por unas horas o un día no se regala nada. Solo si estuvo caído mucho tiempo (como una semana) se le añaden los días que estuvo sin servicio (eso lo hace el dueño). No prometas días por una caída corta.');
   L.push('- «Lo quiero, contrato ya 1 pantalla» → contratar con 1 pantalla, dile que toque el botón, elige el plan, paga y la cuenta se crea sola al momento; lo recomendable es USDC (tarjeta también vale). No le ofrezcas la prueba.');
   L.push('', "▸ ESTILO Y CÓMO PREGUNTAR");
   L.push('- ESTILO: trata de tú (si el cliente te habla de usted, contéstale de usted). Usa MUCHOS emojis, alegres y que vengan a cuento (🎬🍿🎉🙌😊👇🔥✨…), en casi todas las frases, sin que cueste leer. No firmes los mensajes: ni «Equipo Serviparte» ni nada.');
@@ -17410,6 +17574,7 @@ function aiMemo(chat, list) {
   if (h && gap > 3600000 && gap < AI_MEM_MS && (h.m || []).length) L.push('', `CONVERSACIÓN ANTERIOR: lo que hablasteis fue ${aiAgo(gap)} (está más arriba). Si ahora dice «sigue igual», «ya lo he probado» o «lo de antes», se refiere a eso. Si habla de otra cosa, no lo mezcles.`);
   const memo = (list || []).flatMap((c) => (c.aiMemo || []).map((x) => ({ ...x, n: c.embyName }))).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 8);
   if (memo.length) L.push('', 'LO QUE RECUERDAS DE ÉL (de otras conversaciones; úsalo con naturalidad, sin recitarlo):', ...memo.map((x) => `- ${aiFecha(x.at)}: ${x.t}`)); // v491
+  if (memo.length || (h && (h.m || []).length)) L.push('', 'YA OS CONOCÉIS (v581): háblale como a un conocido de confianza. No te presentes otra vez ni le expliques lo que ya sabe. Salúdale por su nombre con cercanía («¡Hola otra vez, Juan! 😊») y, si viene a cuento, pregúntale por lo último que hablasteis (por ejemplo, si al final le funcionó la tele). Sin recitarle lo que recuerdas: úsalo con naturalidad.');
   const ids = new Set((list || []).map((c) => c.id)), from = Date.now() - 30 * 86400000;
   const ev = (db.log || []).filter((x) => ids.has(x.clientId) && Date.parse(x.ts) >= from && !/^🤖|La IA (le )?ha|le preguntamos|aviso de caducidad|Aviso:/i.test(x.text || '')).slice(0, 8);
   if (ev.length) L.push('', 'LO ÚLTIMO CON ESTE CLIENTE (último mes; es para que conozcas su historia, no se lo recites):', ...ev.map((x) => `- ${aiFecha(x.ts)}: ${String(x.text || '').replace(/\s+/g, ' ').slice(0, 160)}`));
@@ -17510,7 +17675,14 @@ function aiGuestSystem0(from) {
 }
 function aiGuestDyn(from) { // v562
   const name = String((from && from.first_name) || '').split(/\s+/)[0].slice(0, 20), d = new Date(), DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
-  return ['══════ AHORA MISMO ══════', `Te escribe ${name || 'alguien'}. Hoy es ${DIAS[d.getDay()]} ${d.getDate()}/${d.getMonth() + 1}.`, name ? `- Se llama ${name}: úsalo de vez en cuando, no siempre.` : ''].filter(Boolean);
+  const nbc = from && from.id != null ? (nubeDb().list || []).find((x) => x.tgId && String(x.tgId) === String(from.id)) : null; // v582: es cliente de la nube
+  const nubeL = nbc ? (() => { const mk = [nubeMonth(), nbc.start || ''].sort().pop(), p = nbc.pays[mk] || {}; return ['', `ES CLIENTE DE LA NUBE (v582): ${nbc.name}. Paga una cuota fija de ${nubeEur(nubeTot(nbc))} al mes (${(nbc.items || []).map((x) => x[0] + ' ' + nubeEur(x[1])).join(' + ')}), el día ${nbc.day} de cada mes, en USDC por Polygon (cantidad exacta). Cuota de ${nubeMesTxt(mk)}: ${p.status === 'paid' ? 'YA PAGADA ✅' : 'todavía sin pagar'}. Su enlace de pago: ${nubeLink(nbc) || '(sin enlace)'}. Trátale como socio de confianza (no le vendas cuentas Emby ni la prueba). Si pregunta por su cuota, dale el total y su enlace. Si algo de su nube falla o pide cambios, pasar_a_persona con todos los datos.`, 'SUS CONDICIONES (las del dueño; si pregunta, contesta con ellas):', String(nbc.cond || nubeDb().cond || '').slice(0, 3000)]; })() : [];
+  const chat = from && from.id != null ? String(from.id) : '', gm = chat ? ((db.aiGuestMemo || {})[chat] || []).slice(0, 6) : [], h = chat ? aiHist.get(chat) : null, gap = h ? Date.now() - h.at : 0; // v581: lo que recordamos de él
+  return ['══════ AHORA MISMO ══════', `Te escribe ${name || 'alguien'}. Hoy es ${DIAS[d.getDay()]} ${d.getDate()}/${d.getMonth() + 1}.`, name ? `- Se llama ${name}: úsalo de vez en cuando, no siempre.` : '',
+    ...(gm.length ? ['', 'LO QUE RECUERDAS DE ÉL (de otras veces que te escribió; úsalo con naturalidad, sin recitarlo):', ...gm.map((x) => `- ${aiFecha(x.at)}: ${x.t}`)] : []),
+    ...(h && gap > 3600000 && gap < AI_MEM_MS && (h.m || []).length ? ['', `CONVERSACIÓN ANTERIOR: ya hablasteis ${aiAgo(gap)} (está más arriba). Si dice «lo de antes» o «lo que te dije», se refiere a eso.`] : []),
+    ...nubeL,
+    ...(gm.length || (h && (h.m || []).length) ? ['', 'YA OS CONOCÉIS: háblale como a un conocido. No te presentes otra vez ni le repitas lo que ya le explicaste; sigue desde donde lo dejasteis («¡Hola otra vez! ¿Al final te animas con…?»).'] : [])].filter(Boolean);
 }
 async function aiGuestStaff(chat, from, txt) {
   const f = from || {}, who = [f.first_name, f.last_name].filter(Boolean).join(' ') || 'Alguien', u = f.username ? ' (@' + f.username + ')' : '';
@@ -17871,20 +18043,23 @@ async function aiSumTick() {
     if (!msgs.some((x) => x.role === 'user') || msgs.length < 2) continue;
     const list = db.clients.filter((c) => c.tgChat != null && String(c.tgChat) === chat && !c.demo);
     const bx = (db.bizChats || {})[chat]; if (!list.length && bx && bx.acc && bx.accOk) { const c = db.clients.find((y) => y.id === bx.acc); if (c) list.push(c); }
-    const c = list.length ? bestAcc(list) : null; if (!c || !aiFor([c], null)) continue;
+    const c = list.length ? bestAcc(list) : null;
+    const guest = !c; if (guest && !aiCfg().on) continue; if (c && !aiFor([c], null)) continue; // v581: también de los que aún no son clientes
     n++;
     const cfg = aiCfg(), st = { sent: false, tools: [], tin: 0, tout: 0, chat: null, kb: [], notes: [] }, t0 = Date.now();
     const sys = ['Llevas las notas del equipo de atención al cliente. Te paso una conversación con un cliente.',
       'Escribe en UNA o DOS frases cortas lo que conviene recordar de él para la próxima vez: su aparato o app, el problema y cómo se resolvió (o si quedó pendiente), lo que pidió, gustos o datos útiles que haya contado.',
       'Nada de saludos, ni usuarios, contraseñas, enlaces o datos de pago. Sin inventar. Si no hay nada útil que recordar, responde exactamente: NADA'].join('\n');
-    const prev = (c.aiMemo || []).slice(0, 5).map((x) => '- ' + x.t).join('\n');
+    const gm = (db.aiGuestMemo || {})[chat] || [];
+    const prev = (guest ? gm : (c.aiMemo || [])).slice(0, 5).map((x) => '- ' + x.t).join('\n');
     const tr = (prev ? `LO QUE YA TIENES APUNTADO DE ÉL (no lo repitas; apunta solo lo nuevo, y si no hay nada nuevo responde NADA):\n${prev}\n\nCONVERSACIÓN:\n` : '') + msgs.slice(-12).map((x) => `${x.role === 'user' ? 'Cliente' : 'Equipo'}: ${x.content.slice(0, 400)}`).join('\n');
     let t = '', err = '';
     try { t = String(await (aiProv(cfg).fmt === 'an' ? aiRunAn : aiRunOa)(cfg, sys, [], tr, async () => '', st, true) || '').trim(); } catch (e) { err = e.message; }
-    try { aiNote(null, [c], '[Memoria del cliente]', t || '', st, Date.now() - t0, err); } catch { /* nada */ }
+    try { aiNote(null, c ? [c] : [], '[Memoria del cliente]', t || '', st, Date.now() - t0, err); } catch { /* nada */ }
     if (!t || /^NADA\.?$/i.test(t) || t.length < 8) continue;
     t = t.replace(/\s+/g, ' ').slice(0, 300);
-    await lock(async () => { const cc = db.clients.find((y) => y.id === c.id); if (cc) { cc.aiMemo = [{ at: new Date().toISOString(), t }, ...(cc.aiMemo || [])].slice(0, 10); saveDb(); } });
+    if (guest) { await lock(async () => { if (!db.aiGuestMemo || typeof db.aiGuestMemo !== 'object') db.aiGuestMemo = {}; const gmm = db.aiGuestMemo; gmm[chat] = [{ at: new Date().toISOString(), t }, ...(gmm[chat] || [])].slice(0, 10); const ks = Object.keys(gmm); if (ks.length > 3000) delete gmm[ks[0]]; saveDb(); }); continue; } // v581
+    await lock(async () => { const cc = db.clients.find((y) => y.id === c.id); if (cc) { cc.aiMemo = [{ at: new Date().toISOString(), t }, ...(cc.aiMemo || [])].slice(0, 10); addLog('aviso', cc, '🧠 La IA recuerda: ' + t, null); saveDb(); } }); // v581: se ve en su historial
   }
 }
 /* v517: la IA aprende sola. Lo que contestas tú a los clientes (y no has enseñado ni descartado en 12 h) lo convierte ella
@@ -18804,6 +18979,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname.startsWith('/pagar/') && (req.method === 'GET' || req.method === 'POST')) return await cpRoute(req, res, pathname);
     if (pathname.startsWith('/velocidad/') && (req.method === 'GET' || req.method === 'POST')) return await spPage(req, res, pathname); // v501
     if (pathname.startsWith('/cripto/') && req.method === 'GET') return usdcCreditPage(res, pathname); // v315
+    if (pathname.startsWith('/nube/') && req.method === 'GET') { const qs = String(req.url || '').split('?')[1]; res.nubeQ = '/' + (qs ? '?' + qs : ''); return nubePage(res, pathname); } // v582 · v583
     if (req.method === 'POST' && pathname.startsWith('/api/ai-guide-upload/')) return await aigUpload(req, res, decodeURIComponent(pathname.slice('/api/ai-guide-upload/'.length))); // v481
     if (req.method === 'GET' && /^\/api\/ai-guide-img\/[\w]+\/\d+$/.test(pathname)) { const [, , , gid, gn] = pathname.split('/'); return aigImg(req, res, gid, gn); } // v481
     if (req.method === 'POST' && pathname === '/api/bc-upload') return await bcUpload(req, res); // v559
@@ -19084,6 +19260,7 @@ server.listen(PORT, HOST, () => {
   setTimeout(watchLoop, 5000);
   setInterval(() => live() && telegramPoll(), Number(process.env.TG_POLL_MS) || 5000);
   setInterval(() => { if (live()) usdcWatch().catch(() => {}); }, Number(process.env.USDC_MS) || 30000); // v311
+  setInterval(() => { if (live()) nubeTick().catch((e) => console.error('Nube:', e.message)); }, Number(process.env.NUBE_MS) || 10 * 60000); // v582
   setInterval(() => { if (live()) weeklySend(false).catch((e) => console.error('Resumen semanal:', e.message)); }, Number(process.env.WEEKLY_MS) || 10 * 60000);
   setInterval(() => { if (live()) feedTick().catch((e) => console.error('Canal de contenidos:', e.message)); }, Number(process.env.FEED_MS) || 10 * 60000);
   setInterval(() => { if (live()) leadTick().catch((e) => console.error('Interesados:', e.message)); }, Number(process.env.LEAD_TICK_MS) || 30 * 60000); // v511

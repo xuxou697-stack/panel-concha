@@ -3071,6 +3071,7 @@ const IC = {
   sun: 'M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 2.5V5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8',
   moon: 'M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z', logout: 'M9 4H5v16h4M14 8l4 4-4 4M18 12H9', download: 'M12 4v11M7 11l5 5 5-5M5 20h14', filter: 'M4 5h16l-6 8v6l-4-2v-4z',
   menu: 'M4 6h16M4 12h16M4 18h16', chart: 'M4 20V4M4 20h16M8 16v-5M12 16V8M16 16v-8', box: 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9',
+  cloud: 'M7 18h10a4 4 0 0 0 .5-7.97A6 6 0 0 0 6.1 9.2 4.5 4.5 0 0 0 7 18z', // v582
   wallet: 'M4 7h14a2 2 0 0 1 2 2v9H4zM4 7V5h12v2M16 13h.01', check: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8 12l3 3 5-6', bell: 'M6 17v-6a6 6 0 1 1 12 0v6l1.5 2h-15zM10 21h4',
   eye: 'M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12zM12 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z', timer: 'M9 3h6M12 3v3M12 21a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15zM12 10v4l2.5 1.5',
   copy: 'M9 9h11v11H9zM5 15H4V4h11v1', note: 'M5 4h14v16H5zM9 9h6M9 13h6M9 17h3', lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
@@ -3237,6 +3238,7 @@ function navGroups() {
     ...(staff() && canDo('reports') ? [{ v: 'ingresos', t: 'Ingresos', i: 'chart' }] : []),
     ...(isSuper() ? [{ v: 'gastos', t: 'Gastos', i: 'calendar', n: S.d.expDue || 0, hot: true }] : []),
     ...(isSuper() ? [{ v: 'socios', t: 'Socios', i: 'users' }] : []),
+    ...(isSuper() ? [{ v: 'nube', t: 'Clientes de la nube', i: 'cloud' }] : []), // v582
     ...(isSuper() || (me().role === 'admin' && canDo('credits')) || me().role === 'reseller' ? [{ v: 'cobrosven', t: 'Deudas del equipo', i: 'users', n: S.d.users.filter((x) => x.debt > 0).length, hot: true }] : []),
     { v: 'creditos', t: 'Créditos', i: 'coins' }];
   // v281: lo que se configura una vez, abajo
@@ -3720,7 +3722,7 @@ function render() {
   if (d.mainPanel !== undefined) MAIN_PANEL = !!d.mainPanel; /* v404 */
   { const ss = $('#sideSales'); if (ss) ss.innerHTML = ''; } // v288: fuera del menú; está en Mi cuenta › Perfil (y en la pantalla de entrada)
   clearInterval(S.liveTimer);
-  const fn = { hoy: vHoy, resumen: vResumen, crecer: () => vCrecer('crecer'), botauto: () => vCrecer('bot'), iapriv: () => vCrecer('biz'), ianims: vIaAnims, iafix: vIaFix, invita: vInvita, autodemo: vAutoDemo, botstats: vBotStats, canales: vCanales, misnov: vMisNov, bot: vBot, botcfg: vBotCfg, cuentas: vCuentas, calendario: vCalendario, papelera: vPapelera, directo: vDirecto, equipo: vEquipo, creditos: vCreditos, movimientos: vMovimientos, ajustes: vAjustes, nuevo: vNuevo, cobros: vCobros, avisos: vAvisos, auditoria: vAuditoria, servidores: vServidores,
+  const fn = { hoy: vHoy, resumen: vResumen, crecer: () => vCrecer('crecer'), botauto: () => vCrecer('bot'), iapriv: () => vCrecer('biz'), ianims: vIaAnims, iafix: vIaFix, nube: vNube, invita: vInvita, autodemo: vAutoDemo, botstats: vBotStats, canales: vCanales, misnov: vMisNov, bot: vBot, botcfg: vBotCfg, cuentas: vCuentas, calendario: vCalendario, papelera: vPapelera, directo: vDirecto, equipo: vEquipo, creditos: vCreditos, movimientos: vMovimientos, ajustes: vAjustes, nuevo: vNuevo, cobros: vCobros, avisos: vAvisos, auditoria: vAuditoria, servidores: vServidores,
     demonueva: () => vNuevo(true), demosvencidas: () => vPapelera(true), movdemos: () => vMovimientos(true), equipooff: () => vEquipo(true), equipodel: vEquipoDel, stats: vStats, venajustes: vVenAjustes, plantillas: vPlantillas, apibot: vApiBot, iabot: vIaBot, vendedor: vVendedor, admins: vAdmins, perfil: vPerfil, tiempos: vTiempos, retencion: vRetencion, apariencia: vApariencia, notifs: vNotifs, importar: vImportar, logs: vLogs, guia: vGuia, monitor: vMonitor, pagos: vPagos, seguridad: vSeguridad, copias: vCopias, inactivos: vInactivos, uso: vUso, calidad: vCalidad, accesos: vAccesos, compartidas: vCompartidas, atencion: vAtencion, mensajeeq: vMensajeEq, cobrosven: vCobrosVen, seguimiento: vSeguimiento, mensajecli: vMensajeCli, ingresos: vIngresos, gastos: vGastos, socios: vSocios, migplex: vMigPlex, licencias: vLicencias, fechas: vFechas, estado: vEstado, avisotv: vAvisoTv, srvficha: vSrvFicha, cficha: vCFicha, appcli: vAppCli, appinst: vAppInst, cobrocli: vCobroCli, peticiones: vPeticiones, altrans: () => vAlertas('altrans'), alses: () => vAlertas('alses'), alhist: () => vAlertas('alhist') }[S.view];
   $('#main').dataset.v = S.view; // para dar a cada pantalla su toque de color
   document.body.classList.toggle('tech1', techOnly());
@@ -6595,6 +6597,43 @@ function aiKnowCard(a, c) {
       ${rows || '<div class="empty">Todavía no le has enseñado ninguna respuesta.</div>'}
       <button type="button" class="btn ghost" data-act="ai-kadd" style="margin-top:8px">➕ Enseñarle una respuesta</button></div></form>`;
 }
+/* v582: ☁️ Clientes de la nube (cuota fija al mes en USDC) */
+function nubeLoad() { if (S.nubeBusy) return; S.nubeBusy = true; api('GET', '/api/nube').then((r) => { S.nube = r; S.nubeBusy = false; if (S.view === 'nube') { const y = window.scrollY; render(); window.scrollTo(0, y); } }, (e) => { S.nubeBusy = false; toast(e.message, true); }); }
+function nubeEur(v) { return Number(v).toFixed(2).replace('.', ',').replace(',00', '') + ' €'; }
+function vNube() {
+  const T = '☁️ Clientes de la nube', sub = 'Los que te alquilan la nube, el token o el panel y pagan una cuota fija al mes en USDC. El día de pago les llega su aviso con la cantidad exacta; cuando pagan se marca solo y te avisa. Si al día siguiente no han pagado, segundo aviso y te avisa a ti (no se corta nada solo). Pagan en USDC (recomendado) o con tarjeta.';
+  const d = S.nube; if (!d) { nubeLoad(); return head(T, sub) + '<div class="panel"><div class="empty loading">Cargando…</div></div>'; }
+  const st = (n) => { const p = n.now || {}; if (p.status === 'paid') return `<span class="ok">✅ Pagado el ${esc(fmt(String(p.paidAt).slice(0, 10)))}</span>`; if (p.r2) return '<span class="gr-warn">⏰ Avisado 2 veces · sin pagar</span>'; if (p.early && !p.r1) return `<span class="muted">📩 Ya se lo mandaste el ${esc(fmt(String(p.early).slice(0, 10)))} · el día ${n.day} se le vuelve a avisar</span>`; if (p.r1) return `<span class="gr-warn">📩 Avisado el ${esc(fmt(String(p.r1).slice(0, 10)))} · esperando el pago</span>`; return n.cur > d.month ? `<span class="muted">Se le avisa el día ${n.day} de ${esc(n.curTxt)}</span>` : `<span class="muted">Aún no toca (se avisa el día ${n.day})</span>`; };
+  const card = (n) => `<div class="panel pad" style="margin-bottom:14px;${n.on ? '' : 'opacity:.55'}">
+    <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:flex-start"><div><h3 style="margin:0">${esc(n.name)} ${n.on ? '' : '<span class="muted small">(pausado)</span>'}</h3><p class="muted small" style="margin:2px 0 0">${n.tgUser ? '@' + esc(n.tgUser) : 'sin Telegram'} · paga el día ${n.day} de cada mes${n.cond ? ' · 📄 con sus propias condiciones' : ''}</p>${n.tgId ? '' : '<p class="gr-warn small" style="margin:6px 0 0">⚠️ Falta su ID de Telegram: en cuanto te escriba, el panel lo aprende solo. Mientras, sus avisos te llegan a ti para que se los mandes.</p>'}</div>
+      <div style="text-align:right"><div style="font-size:1.5em;font-weight:700">${nubeEur(n.total)}<span class="muted small">/mes</span></div></div></div>
+    <p class="small" style="margin:10px 0">${n.items.map((x) => `▫️ ${esc(x[0])}: <b>${nubeEur(x[1])}</b>`).join('<br>')}</p>
+    <p style="margin:8px 0"><b>Cuota de ${esc(n.curTxt)}:</b> ${st(n)}</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn sm primary" data-act="nb-remind" data-id="${n.id}">📩 Mandar aviso ahora</button>
+      ${(n.now || {}).status === 'paid' ? `<button class="btn sm ghost" data-act="nb-unpaid" data-id="${n.id}">↩️ Desmarcar pagado</button>` : `<button class="btn sm ghost" data-act="nb-paid" data-id="${n.id}">✅ Marcar pagado</button>`}
+      ${n.link ? `<button class="btn sm ghost" data-act="nb-copy" data-link="${esc(n.link)}">🔗 Copiar su enlace de pago</button>` : ''}
+      <button class="btn sm ghost" data-act="nb-edit" data-id="${n.id}">✏️ Editar</button>
+      <button class="btn sm ghost" data-act="nb-onoff" data-id="${n.id}">${n.on ? '⏸️ Pausar avisos' : '▶️ Activar avisos'}</button>
+      <button class="btn sm ghost" data-act="nb-del" data-id="${n.id}">🗑️</button></div>
+    ${n.hist.length ? `<details style="margin-top:10px"><summary class="small">📒 Pagos anteriores (${n.hist.length})</summary><p class="small">${n.hist.map((h) => `✅ ${esc(h.t)} · ${esc(fmt(String(h.at).slice(0, 10)))}${h.via ? ' · ' + esc(h.via) : ''}`).join('<br>')}</p></details>` : ''}</div>`;
+  const total = d.list.filter((n) => n.on).reduce((s, n) => s + n.total, 0);
+  return head(T, sub) + (d.usdc ? '' : '<p class="gr-warn">⚠️ El cobro en USDC no está activado: actívalo en <b>Dinero › Cobro a clientes</b> (tu dirección de Polygon) para que puedan pagar.</p>')
+    + `<p><b>${d.list.filter((n) => n.on).length} clientes</b> · <b>${nubeEur(total)}</b> al mes · <button class="btn sm primary" data-act="nb-edit">➕ Añadir cliente de la nube</button></p>`
+    + d.list.map(card).join('')
+    + `<details class="panel pad" style="margin-top:6px"><summary><b>📌 Condiciones del servicio</b> <span class="muted small">(la IA contesta con ellas si te preguntan)</span></summary><textarea id="nbCond" rows="14" style="width:100%;margin-top:10px">${esc(d.cond)}</textarea><p><button class="btn primary sm" data-act="nb-cond">Guardar condiciones</button></p></details>`;
+}
+function nubeEdit(id) {
+  const n = id ? S.nube.list.find((x) => x.id === id) : null;
+  openDlg({ title: n ? `✏️ ${n.name}` : '➕ Cliente de la nube', submit: 'Guardar',
+    body: `<label class="f">Nombre<input name="name" required maxlength="40" value="${esc(n ? n.name : '')}"></label>
+      <label class="f">Su Telegram (@usuario)<input name="tgUser" maxlength="40" value="${esc(n ? n.tgUser : '')}" placeholder="@usuario"></label>
+      <label class="f">Su ID de Telegram <span class="muted small">(sale en su perfil, «ID de usuario»; hace falta para mandarle el aviso)</span><input name="tgId" inputmode="numeric" value="${esc(n ? String(n.tgId || '') : '')}"></label>
+      <label class="f">Lo que paga, una cosa por línea <span class="muted small">(ej.: Nube 300)</span><textarea name="items" rows="4" required>${esc(n ? n.items.map((x) => `${x[0]} ${x[1]}`).join('\n') : 'Nube 300\nPanel 25\nMantenimiento 30')}</textarea></label>
+      <label class="f">Día de pago de cada mes<input name="day" type="number" min="1" max="28" value="${n ? n.day : 1}"></label>
+      <label class="f">Sus condiciones <span class="muted small">(solo si son distintas de las generales; la IA contesta con ellas)</span><textarea name="cond" rows="6">${esc(n ? n.cond || '' : '')}</textarea></label>`,
+    onSubmit: async (fd) => { S.nube = await api('POST', '/api/nube', { action: 'save', id: n ? n.id : '', name: fd.get('name'), tgUser: fd.get('tgUser'), tgId: fd.get('tgId'), items: fd.get('items'), day: fd.get('day'), cond: fd.get('cond') }); render(); return '✅ Guardado'; } });
+}
 function aiKnowDlg(q, wrong) {
   openDlg({ title: wrong ? '👎 Corregir la respuesta' : '🧠 Enseñarle una respuesta', submit: 'Guardar',
     body: `${wrong ? `<p class="muted small">La IA contestó:</p><blockquote>${esc(wrong)}</blockquote>` : ''}<label class="f">Cuando un cliente pregunte algo como…<textarea name="q" rows="2" maxlength="300" required>${esc(q || '')}</textarea></label>
@@ -6965,7 +7004,7 @@ const QS_KEYS = {
   movimientos: 'historial registro cambios', papelera: 'borrados eliminados baja desactivados', demosvencidas: 'papelera demos terminadas caducadas vencidas', movdemos: 'historial demos',
   servidores: 'servidor emby api key bibliotecas paquetes basico 4k conectar',
   canales: 'canal contenidos telegram novedades peliculas series nuevas publicar',
-  bot: 'bot telegram clientes enlazados avisos novedades', iabot: 'ia inteligencia artificial examen haiku sonnet asistente', iapriv: 'chat privado telegram business asistente', ianims: 'animaciones videos gif bienvenida moonfin', iafix: 'respuestas fijas ia', botcfg: 'bot telegram token botfather bienvenida conectar', plantillas: 'mensajes plantillas textos whatsapp', apibot: 'api clave bot inteligencia artificial ia programador whatsapp desarrollador token', iabot: 'ia inteligencia artificial bot chatgpt claude deepseek gemini nvidia groq openrouter hablar natural', calendario: 'fechas calendario vencimientos',
+  bot: 'bot telegram clientes enlazados avisos novedades', nube: 'nube token alquiler cuota mensual usdc zapin mendez', iabot: 'ia inteligencia artificial examen haiku sonnet asistente', iapriv: 'chat privado telegram business asistente', ianims: 'animaciones videos gif bienvenida moonfin', iafix: 'respuestas fijas ia', botcfg: 'bot telegram token botfather bienvenida conectar', plantillas: 'mensajes plantillas textos whatsapp', apibot: 'api clave bot inteligencia artificial ia programador whatsapp desarrollador token', iabot: 'ia inteligencia artificial bot chatgpt claude deepseek gemini nvidia groq openrouter hablar natural', calendario: 'fechas calendario vencimientos',
   directo: 'en directo viendo ahora reproduciendo', monitor: 'monitor sesiones reproducciones viendo transcode detener caratulas mensaje pantalla', inactivos: 'inactivos no ven sin conexion ultima conexion',
   uso: 'estadisticas lo mas visto horas punta peliculas series', altrans: 'transcode alertas conversion', alses: 'sesiones excedidas pantallas compartir cuenta limite', alhist: 'historial alertas',
   equipo: 'vendedores resellers subresellers revendedores', equipooff: 'vendedores desactivados bloqueados', equipodel: 'eliminados papelera vendedores borrados restaurar administradores', stats: 'estadisticas ventas vendedores ranking', venajustes: 'ajustes vendedores',
@@ -9282,6 +9321,11 @@ document.addEventListener('submit', async (e) => {
 /* ---------- Novedades: lo que ha ido cambiando en el panel (lo más nuevo arriba) ---------- */
 let MAIN_PANEL = true; /* v404: false en los paneles alquilados */
 const NEWS = [
+  { v: 584, d: '2026-12-26', items: [], own: ['☁️ Clientes de la nube: añadido Kenbo (@Kenbo3108), nube de 2 servidores, 250 € al mes, día 8.'] },
+  { v: 583, d: '2026-12-26', items: [], own: ['☁️ Clientes de la nube: añadidos Esplay (Adrián, token, 350 €, día 13) y j82caballero (nube + mantenimiento, 130 €, día 15, con su «Acuerdo amistoso»). Ahora también pueden pagar con tarjeta (Stripe), además de USDC. Cada uno puede tener sus propias condiciones. El segundo aviso sale al día siguiente del día de pago. Si a alguno le falta el ID de Telegram, el panel lo aprende solo en cuanto te escriba.'] },
+  { v: 582, d: '2026-12-26', items: [], own: ['☁️ Nuevo: Dinero › Clientes de la nube. Los que te alquilan la nube, el token o el panel (ya están Zapin, 355 €, y Méndez, 400 €). El día 1 les llega por Telegram su aviso con lo que pagan y su enlace; pagan en USDC la cantidad exacta, se marca pagado solo, les llega el recibo y a ti el aviso. Si a los 2 días no han pagado, segundo aviso y te avisa a ti (no se corta nada solo). También puedes mandar el aviso cuando quieras, marcar pagado a mano, copiar su enlace y editar las condiciones (la IA contesta con ellas).'] },
+  { v: 581, d: '2026-12-26', items: [], own: ['🧠 Memoria de conocidos: la IA recuerda la conversación de cada persona 30 días (antes 2) y, aunque conteste el panel, queda apuntado lo que se habló. También recuerda a la gente que aún no es cliente (lo que preguntó, su tele…). Cuando vuelven, les habla como a un conocido: «¡Hola otra vez, Juan! ¿Al final te funcionó la tele?».', '📒 Lo que la IA apunta de cada cliente sale en su historial («🧠 La IA recuerda: …»).'] },
+  { v: 580, d: '2026-12-26', items: [], own: ['🎓 La IA ha aprendido tus 8 respuestas: sin descuento por varias cuentas; nunca insistir en renovar las demás (solo dar las gracias); pasar una cuenta a otra persona; USDC por otra red o cantidad distinta; pagó y no se renovó (te pasa todos los datos); cambio de contraseña en unas horas; cambió de móvil (lo verificas tú); días solo si el servidor cayó mucho tiempo.', '👥 Vuelve al menú del bot «Mis cuentas» cuando tiene más de una: desde ahí puede pasarle una cuenta a otra persona («📤 Pasársela»).', '🔐 Si alguien intenta añadir a su bot una cuenta que ya está en OTRO Telegram, ya no se mueve sola: te llega el aviso para que lo compruebes tú.'] },
   { v: 579, d: '2026-12-26', items: [], own: ['🗂️ Nuevo apartado en el menú: «IA y asistentes», con 4 partes: 🧠 Mi IA (modo, examen, Haiku/Sonnet, topes), 💬 Tu chat privado (el asistente de tu Telegram personal), 🎬 Animaciones (salen en el bot y en tu chat privado) y 🔒 Respuestas fijas (las que nunca fallan). «Bot» se queda solo con lo del bot. No se ha borrado nada: solo se ha cambiado de sitio.'] },
   { v: 578, d: '2026-12-26', items: [], own: ['🔒 Más seguridad en «Añadir una cuenta que ya tengo»: como mucho 5 contraseñas mal al día por cada Telegram (antes se podía volver a empezar pulsando otra vez el botón).'] },
   { v: 577, d: '2026-12-26', items: [], own: ['👥 «Pagar todas juntas» también en tu chat privado de Telegram: si el cliente tiene varias cuentas (por ejemplo, te manda las 3 a la vez), le sale el botón «Pagar las 3 juntas · un solo pago» y, al pagar, le llegan ahí la animación, los recibos y «¡Ya están tus 3 cuentas renovadas!». Si prefiere, sigue de una en una.', '🤖 La IA ya sabe todo lo de hoy: varias cuentas de una en una o todas juntas (puede poner ella el botón «Renovar las N juntas»), añadir una cuenta al bot y las animaciones.'] },
@@ -12531,6 +12575,15 @@ document.addEventListener('click', (e) => {
   if (a === 'aig-del') { if (confirm('¿Borrar esta guía y sus fotos?')) aigPost({ id: el.dataset.id, del: true }); return; }
   if (a === 'aig-test') { el.disabled = true; api('POST', `/api/ai/guides/${el.dataset.id}/test`, {}).then(() => toast('Mira tu Telegram 📸'), (e) => toast(e.message, true)).finally(() => { el.disabled = false; }); return; }
   if (a === 'ai-test') { aiTest(el); return; }
+  if (a && a.startsWith('nb-')) { // v582: clientes de la nube
+    const id = el.dataset.id, post = (b, msg) => api('POST', '/api/nube', b).then((r) => { S.nube = r; render(); if (msg) toast(typeof msg === 'function' ? msg(r) : msg); }, (e) => toast(e.message, true));
+    if (a === 'nb-edit') return nubeEdit(id);
+    if (a === 'nb-copy') return copyText(el.dataset.link, el, true).then(() => toast('🔗 Enlace copiado'));
+    if (a === 'nb-cond') return post({ action: 'cond', cond: $('#nbCond').value }, '✅ Condiciones guardadas');
+    if (a === 'nb-remind') return post({ action: 'remind', id }, (r) => (r.sent === 'bot' ? '📩 Aviso mandado por el bot' : r.sent === 'privado' ? '📩 Aviso mandado por tu chat privado' : '⚠️ No se le ha podido mandar: te ha llegado el enlace para que se lo mandes tú'));
+    if (a === 'nb-del') { if (!confirm('¿Borrar este cliente de la nube? No se borra ningún pago.')) return; return post({ action: 'del', id }, 'Borrado'); }
+    return post({ action: a.slice(3), id }, a === 'nb-paid' ? '✅ Marcado como pagado' : null);
+  }
   if (a === 'ai-exrun') { api('POST', '/api/ai/exam', {}).then(() => { toast('▶️ Examen en marcha'); setTimeout(aiExamLoad, 1500); }, (e) => toast(e.message, true)); return; } // v562
   if (a === 'ai-exsave') { api('POST', '/api/ai/exam', { qs: $('#aiExQs').value }).then((r) => { toast(`✅ Guardadas ${r.n} preguntas`); aiExamLoad(); }, (e) => toast(e.message, true)); return; }
   if (a === 'ai-exreset') { api('POST', '/api/ai/exam', { reset: true }).then(() => { toast('✅ Preguntas de siempre'); aiExamLoad(); }, (e) => toast(e.message, true)); return; }
