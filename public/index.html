@@ -320,7 +320,7 @@ table.prices input{width:92px;background:var(--bg);border:1px solid var(--line);
 .nav .g-cli{--gc:#5aa9f0}.nav .g-demo{--gc:#f0b545}.nav .g-emby{--gc:#a9a6ff}.nav .g-mon{--gc:#3fd0b5}
 .nav .g-al{--gc:#f0725f}.nav .g-ven{--gc:#ec86b4}.nav .g-pan{--gc:#8fd36a}.nav .g-aj{--gc:#9fb4bf}
 .nav .g-msg{--gc:#c58cf2}.nav .g-din{--gc:#8fd36a}.nav .g-cta{--gc:#7cc4e8}.nav .g-sys{--gc:#9fb4bf}
-.nav .g-bot{--gc:#38b6f0}:root[data-theme="light"] .nav .g-bot{--gc:#1677b0}
+.nav .g-bot{--gc:#38b6f0}.nav .g-ia{--gc:#f472b6}:root[data-theme="light"] .nav .g-ia{--gc:#be185d}:root[data-theme="light"] .nav .g-bot{--gc:#1677b0}
 :root[data-theme="light"] .nav .g-cli{--gc:#1f6fc0}:root[data-theme="light"] .nav .g-demo{--gc:#a8650a}:root[data-theme="light"] .nav .g-emby{--gc:#5b54c9}:root[data-theme="light"] .nav .g-mon{--gc:#0f7f6a}
 :root[data-theme="light"] .nav .g-al{--gc:#c23d29}:root[data-theme="light"] .nav .g-ven{--gc:#b23a72}:root[data-theme="light"] .nav .g-pan{--gc:#3f7d1d}:root[data-theme="light"] .nav .g-aj{--gc:#58717d}
 :root[data-theme="light"] .nav .g-msg{--gc:#8a3fc0}:root[data-theme="light"] .nav .g-din{--gc:#3f7d1d}:root[data-theme="light"] .nav .g-cta{--gc:#1d6f99}:root[data-theme="light"] .nav .g-sys{--gc:#58717d}
@@ -3213,7 +3213,7 @@ function navGroups() {
     { v: 'seguimiento', t: 'Seguimiento demos', i: 'timer', n: S.d.followPending || 0, hot: true },
     ...(canDo('servers') ? [{ v: 'canales', t: 'Canal de novedades', i: 'tv' }] : []),
     ...(['reseller', 'sub'].includes(me().role) && S.d.settings.feedVend !== false ? [{ v: 'misnov', sec: 'Para ti', t: 'Mis novedades', i: 'tv' }] : []),
-    ...(isSuper() ? [{ v: 'botstats', sec: 'Para ti', t: 'Uso del bot', i: 'chart' }] : []), ...(isSuper() && !me().lite ? [{ v: 'iabot', sec: '🤖 IA', t: 'Mi IA', i: 'msg' }] : []), /* v471 · v536: su propio apartado */ ...(apiOkUi() ? [{ v: 'apibot', sec: 'Para programadores', t: 'API para tu bot', i: 'sliders' }] : []), /* v470 */ ...(sys ? [{ v: 'botcfg', sec: 'Ajustes', t: 'Conexión del bot', i: 'sliders' }] : [])];
+    ...(isSuper() ? [{ v: 'botstats', sec: 'Para ti', t: 'Uso del bot', i: 'chart' }] : []), /* v579: «Mi IA» se ha ido a su apartado «IA y asistentes» */ ...(apiOkUi() ? [{ v: 'apibot', sec: 'Para programadores', t: 'API para tu bot', i: 'sliders' }] : []), /* v470 */ ...(sys ? [{ v: 'botcfg', sec: 'Ajustes', t: 'Conexión del bot', i: 'sliders' }] : [])];
   let g = [
     { k: 'ini', items: [{ v: 'resumen', t: 'Resumen', i: 'grid' }, ...(isSuper() ? [{ v: 'crecer', t: 'Crecer', i: 'chart' }] : [])] },
     { k: 'cli', t: 'Clientes', i: 'users', items: cli },
@@ -3227,6 +3227,7 @@ function navGroups() {
       ...(staff() && canDo('reports') ? [{ v: 'uso', t: 'Uso y consumo', i: 'chart' }] : [])] },
     { k: 'msg', t: 'Mensajes', i: 'msg', items: msg },
     { k: 'bot', t: 'Bot', i: 'send', items: bot },
+    ...(isSuper() && !me().lite ? [{ k: 'ia', t: 'IA y asistentes', i: 'msg', items: [{ v: 'iabot', t: 'Mi IA', i: 'msg' }, { v: 'iapriv', t: 'Tu chat privado', i: 'send' }, { v: 'ianims', t: 'Animaciones', i: 'film' }, { v: 'iafix', t: 'Respuestas fijas', i: 'lock' }] }] : []), // v579
   ];
   // Un administrador sin permiso de clientes se queda con su resumen, sus servidores y las plantillas
   if (noCli()) { g = g.filter((x) => x.k === 'ini'); if (sys) srv.push({ v: 'plantillas', t: 'Plantillas de mensajes', i: 'msg' }); }
@@ -3274,7 +3275,7 @@ function navGroups() {
   if (sy.length) g.push({ k: 'sys', t: 'Sistema', i: 'sliders', items: sy });
   if (sys) g.push({ k: 'guia', items: [{ v: 'guia', t: 'Guía de inicio rápido', i: 'note' }] });
   // v294: lo que más se usa, arriba: Clientes, Demos, Dinero, Equipo y Bot; después lo demás
-  const ORDER = ['cli', 'demo', 'din', 'ven', 'bot', 'mon', 'msg', 'emby', 'cta', 'sys', 'guia'];
+  const ORDER = ['cli', 'demo', 'din', 'ven', 'bot', 'ia', 'mon', 'msg', 'emby', 'cta', 'sys', 'guia']; // v579: «IA y asistentes» justo después de «Bot»
   const pos = (k) => { const i = ORDER.indexOf(k); return i < 0 ? -1 : i; };
   const first = g.filter((x) => pos(x.k) < 0), rest = g.filter((x) => pos(x.k) >= 0).sort((a, b) => pos(a.k) - pos(b.k));
   const out = [...first, ...rest];
@@ -3287,7 +3288,7 @@ function navGroups() {
   // v380: panel alquilado: solo lo que su proveedor le ha dado
   const LF = S.d.licFeatures;
   if (Array.isArray(LF)) {
-    const NAV_FEAT = { bot: { g: ['bot'], v: ['peticiones'] }, demoauto: { v: ['autodemo'] }, pay: { v: ['cobrocli'] }, grow: { v: ['crecer', 'botauto', 'invita', 'canales', 'misnov'] },
+    const NAV_FEAT = { bot: { g: ['bot', 'ia'], v: ['peticiones'] }, demoauto: { v: ['autodemo'] }, pay: { v: ['cobrocli'] }, grow: { v: ['crecer', 'botauto', 'iapriv', 'invita', 'canales', 'misnov'] },
       team: { g: ['ven'], v: ['cobrosven', 'pagos', 'creditos'] }, money: { v: ['ingresos', 'gastos', 'socios'] }, monitor: { g: ['mon'] }, msg: { g: ['msg'] }, app: { v: ['appcli'] }, notifs: { v: ['notifs'] } };
     const offG = new Set(), offV = new Set();
     for (const [k, m] of Object.entries(NAV_FEAT)) if (!LF.includes(k)) { (m.g || []).forEach((x) => offG.add(x)); (m.v || []).forEach((x) => offV.add(x)); }
@@ -3719,7 +3720,7 @@ function render() {
   if (d.mainPanel !== undefined) MAIN_PANEL = !!d.mainPanel; /* v404 */
   { const ss = $('#sideSales'); if (ss) ss.innerHTML = ''; } // v288: fuera del menú; está en Mi cuenta › Perfil (y en la pantalla de entrada)
   clearInterval(S.liveTimer);
-  const fn = { hoy: vHoy, resumen: vResumen, crecer: () => vCrecer('crecer'), botauto: () => vCrecer('bot'), invita: vInvita, autodemo: vAutoDemo, botstats: vBotStats, canales: vCanales, misnov: vMisNov, bot: vBot, botcfg: vBotCfg, cuentas: vCuentas, calendario: vCalendario, papelera: vPapelera, directo: vDirecto, equipo: vEquipo, creditos: vCreditos, movimientos: vMovimientos, ajustes: vAjustes, nuevo: vNuevo, cobros: vCobros, avisos: vAvisos, auditoria: vAuditoria, servidores: vServidores,
+  const fn = { hoy: vHoy, resumen: vResumen, crecer: () => vCrecer('crecer'), botauto: () => vCrecer('bot'), iapriv: () => vCrecer('biz'), ianims: vIaAnims, iafix: vIaFix, invita: vInvita, autodemo: vAutoDemo, botstats: vBotStats, canales: vCanales, misnov: vMisNov, bot: vBot, botcfg: vBotCfg, cuentas: vCuentas, calendario: vCalendario, papelera: vPapelera, directo: vDirecto, equipo: vEquipo, creditos: vCreditos, movimientos: vMovimientos, ajustes: vAjustes, nuevo: vNuevo, cobros: vCobros, avisos: vAvisos, auditoria: vAuditoria, servidores: vServidores,
     demonueva: () => vNuevo(true), demosvencidas: () => vPapelera(true), movdemos: () => vMovimientos(true), equipooff: () => vEquipo(true), equipodel: vEquipoDel, stats: vStats, venajustes: vVenAjustes, plantillas: vPlantillas, apibot: vApiBot, iabot: vIaBot, vendedor: vVendedor, admins: vAdmins, perfil: vPerfil, tiempos: vTiempos, retencion: vRetencion, apariencia: vApariencia, notifs: vNotifs, importar: vImportar, logs: vLogs, guia: vGuia, monitor: vMonitor, pagos: vPagos, seguridad: vSeguridad, copias: vCopias, inactivos: vInactivos, uso: vUso, calidad: vCalidad, accesos: vAccesos, compartidas: vCompartidas, atencion: vAtencion, mensajeeq: vMensajeEq, cobrosven: vCobrosVen, seguimiento: vSeguimiento, mensajecli: vMensajeCli, ingresos: vIngresos, gastos: vGastos, socios: vSocios, migplex: vMigPlex, licencias: vLicencias, fechas: vFechas, estado: vEstado, avisotv: vAvisoTv, srvficha: vSrvFicha, cficha: vCFicha, appcli: vAppCli, appinst: vAppInst, cobrocli: vCobroCli, peticiones: vPeticiones, altrans: () => vAlertas('altrans'), alses: () => vAlertas('alses'), alhist: () => vAlertas('alhist') }[S.view];
   $('#main').dataset.v = S.view; // para dar a cada pantalla su toque de color
   document.body.classList.toggle('tech1', techOnly());
@@ -5914,12 +5915,12 @@ document.addEventListener('change', async (ev) => { const inp = ev.target; if (!
   if (f.size > (inp.dataset.anim === 'howto' ? 48e6 : 8e6)) return toast(inp.dataset.anim === 'howto' ? 'Pesa demasiado (máximo 48 MB).' : 'Pesa demasiado (máximo 8 MB).', true);
   toast('Subiendo…'); try { const r = await fetch('/api/anim-upload/' + inp.dataset.anim, { method: 'POST', headers: { 'x-anim-upload': '1', 'Content-Type': 'video/mp4' }, body: f, credentials: 'same-origin' }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'No se pudo subir'); toast('Animación subida ✅ Pulsa «Probar» para verla'); S.anims = null; render(); } catch (e) { toast(e.message, true); } });
 function loadAnims() { if (S.animsBusy) return; S.animsBusy = true; api('GET', '/api/anims').then((r) => { S.anims = r; S.animsBusy = false; render(); }, (e) => { S.animsBusy = false; S.anims = { list: [] }; toast(e.message, true); }); } // v371
-function loadGrow() { S.grow = { busy: true }; api('GET', '/api/grow').then((r) => { S.grow = { ...r, at: Date.now() }; if (S.view === 'crecer' || S.view === 'botauto') render(); }, (e) => { S.grow = { error: e.message }; if (S.view === 'crecer' || S.view === 'botauto') render(); }); }
+function loadGrow() { S.grow = { busy: true }; api('GET', '/api/grow').then((r) => { S.grow = { ...r, at: Date.now() }; if (S.view === 'crecer' || S.view === 'botauto' || S.view === 'iapriv') render(); }, (e) => { S.grow = { error: e.message }; if (S.view === 'crecer' || S.view === 'botauto' || S.view === 'iapriv') render(); }); }
 function vCrecer(mode = 'crecer') {
   // v278: «Crecer» (para ti: resumen semanal, plazas, quién no ve) y «Mensajes automáticos» del Bot (para tus clientes)
-  const isBot = mode === 'bot', TT = isBot ? 'Mensajes automáticos' : 'Crecer';
-  const sub = isBot ? 'Mensajes que el bot manda solo a tus clientes para no perderlos. Enciende los que quieras.' : 'Lo que te ayuda a ver cómo va el negocio y a tener sitio para clientes nuevos.';
-  const show = (k) => (isBot ? ['biz', 'talk', 'winback', 'demoFollow', 'bye', 'epAlert', 'wrap', 'survey', 'outage', 'autoReq', 'sleepy', 'reviews', 'upsell', 'anniv', 'foro'] : ['weekly']).includes(k);
+  const isBiz = mode === 'biz', isBot = mode === 'bot', TT = isBiz ? 'Tu chat privado' : isBot ? 'Mensajes automáticos' : 'Crecer'; // v579
+  const sub = isBiz ? 'El asistente que contesta cuando alguien te escribe a tu Telegram personal (renovar, varias cuentas, no me funciona…). La IA también contesta aquí si la tienes encendida.' : isBot ? 'Mensajes que el bot manda solo a tus clientes para no perderlos. Enciende los que quieras. (El asistente de tu chat privado está ahora en «IA y asistentes».)' : 'Lo que te ayuda a ver cómo va el negocio y a tener sitio para clientes nuevos.';
+  const show = (k) => (isBiz ? ['biz'] : isBot ? ['talk', 'winback', 'demoFollow', 'bye', 'epAlert', 'wrap', 'survey', 'outage', 'autoReq', 'sleepy', 'reviews', 'upsell', 'anniv', 'foro'] : ['weekly']).includes(k);
   const g = S.grow;
   if (!g || (g.at && Date.now() - g.at > 20000)) { loadGrow(); return head(TT, sub) + '<div class="panel"><div class="empty loading">Cargando…</div></div>'; }
   if (g.busy) return head(TT, sub) + '<div class="panel"><div class="empty loading">Cargando…</div></div>';
@@ -6117,7 +6118,15 @@ function convCard(cv) {
       ${K === 'all' && cv.since ? `<p class="muted small" style="margin:8px 0 0">Desde el ${esc(new Date(cv.since).toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' }))} (lo que guarda tu historial).</p>` : ''}</div></div>`;
 }
 /* v277: 🤖 Inicio del bot: el estado del bot y todo lo que hace, en una sola pantalla */
-function vBotCfg() { return head('Conexión del bot', 'El token del bot, cuándo avisa a tus clientes, su imagen y su nombre.') + `<p class="bt-aud"><span class="aud y">🙋 Solo para ti</span> Aquí se conecta el bot y se elige cuándo avisa. Lo que reciben tus clientes lo ves en <b>Avisos de caducidad</b> y <b>Mensajes automáticos</b>.</p>` + ajSections().notices; }
+function vBotCfg() { return head('Conexión del bot', 'El token del bot, cuándo avisa a tus clientes, su imagen y su nombre.') + `<p class="bt-aud"><span class="aud y">🙋 Solo para ti</span> Aquí se conecta el bot y se elige cuándo avisa. Lo que reciben tus clientes lo ves en <b>Avisos de caducidad</b> y <b>Mensajes automáticos</b>. Las animaciones están ahora en <b>IA y asistentes › Animaciones</b>.</p>` + animCut(ajSections().notices).rest; }
+/* v579: «IA y asistentes»: las animaciones (salen en el bot y en tu chat privado) y las respuestas fijas */
+function animCut(html) { const i = html.indexOf('<section><h2>🎬 Animaciones del bot</h2>'); if (i < 0) return { anims: '', rest: html }; const j = html.indexOf('</section>', i); return { anims: html.slice(i, j + 10), rest: html.slice(0, i) + html.slice(j + 10) }; }
+function vIaAnims() { const a = animCut(ajSections().notices).anims.replace('<h2>🎬 Animaciones del bot</h2>', ''); return head('Animaciones', 'Vídeos cortos que salen en el bot y en tu chat privado de Telegram: bienvenida, nuevo cliente, renovado, cuenta reparada, saludo y Moonfin.') + (a || '<p class="muted">No disponible.</p>'); }
+function vIaFix() {
+  if (!S.aiFixed) { if (!S.aiFixBusy) { S.aiFixBusy = true; api('GET', '/api/ai/fixed').then((r) => { S.aiFixed = r; S.aiFixBusy = false; if (S.view === 'iafix') render(); }, (e) => { S.aiFixBusy = false; S.aiFixed = { list: [] }; toast(e.message, true); }); } return head('Respuestas fijas', '') + '<div class="panel"><div class="empty loading">Cargando…</div></div>'; }
+  const md = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\n/g, '<br>');
+  return head('Respuestas fijas', 'Cuando un cliente pregunta una de estas cosas y la IA no dice lo importante (o no escribe nada), sale esta respuesta tal cual. Así nunca falla.') + `<div class="panel pad" style="max-width:720px">${S.aiFixed.list.map((x) => `<details class="ak-k" style="display:block"><summary><b>${esc(x.name)}</b></summary><div class="small" style="margin-top:8px;line-height:1.5">${md(x.text)}</div></details>`).join('')}<p class="muted small" style="margin-top:12px">¿Falla alguna otra? Mándame la captura del examen y la pongo aquí.</p></div>`;
+}
 function vBot() {
   const d = S.d, nt = d.settings.notices.telegram, on = !!(nt && nt.bot), x = tgStats(d, d.today, addDays(d.today, -1));
   const sup = isSuper(), sys = canDo('system'), ven = ['reseller', 'sub'].includes(me().role), staffy = staff();
@@ -6388,7 +6397,7 @@ function aiLoad() {
 }
 const aiUsd = (v) => (Number(v) || 0) < 0.01 && Number(v) > 0 ? '< 0,01 $' : (Number(v) || 0).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' $';
 function vIaBot() {
-  const T = 'IA del bot', sub = 'Tus clientes hablan con el bot con sus palabras y les contesta como una persona. Usa lo que ya hace el bot (renovar, reparar, pantallas, peticiones, fallos…). Si la apagas o falla, contesta el bot de siempre.';
+  const T = 'Mi IA', sub = 'Tus clientes hablan con el bot (y en tu chat privado) con sus palabras y les contesta como una persona. Usa lo que ya hace el bot (renovar, reparar, pantallas, peticiones, fallos…). Si la apagas o falla, contesta el bot de siempre.';
   const a = S.ai;
   if (!a || (!a.busy && Date.now() - (a.at || 0) > 60000)) { aiLoad(); if (!a || !a.cfg) return head(T, sub) + '<div class="panel"><div class="empty loading">Cargando…</div></div>'; } // v486: con datos, se queda lo que ves mientras se actualiza
   if (a.busy && !a.cfg) return head(T, sub) + '<div class="panel"><div class="empty loading">Cargando…</div></div>';
@@ -6956,7 +6965,7 @@ const QS_KEYS = {
   movimientos: 'historial registro cambios', papelera: 'borrados eliminados baja desactivados', demosvencidas: 'papelera demos terminadas caducadas vencidas', movdemos: 'historial demos',
   servidores: 'servidor emby api key bibliotecas paquetes basico 4k conectar',
   canales: 'canal contenidos telegram novedades peliculas series nuevas publicar',
-  bot: 'bot telegram clientes enlazados avisos novedades', botcfg: 'bot telegram token botfather bienvenida conectar', plantillas: 'mensajes plantillas textos whatsapp', apibot: 'api clave bot inteligencia artificial ia programador whatsapp desarrollador token', iabot: 'ia inteligencia artificial bot chatgpt claude deepseek gemini nvidia groq openrouter hablar natural', calendario: 'fechas calendario vencimientos',
+  bot: 'bot telegram clientes enlazados avisos novedades', iabot: 'ia inteligencia artificial examen haiku sonnet asistente', iapriv: 'chat privado telegram business asistente', ianims: 'animaciones videos gif bienvenida moonfin', iafix: 'respuestas fijas ia', botcfg: 'bot telegram token botfather bienvenida conectar', plantillas: 'mensajes plantillas textos whatsapp', apibot: 'api clave bot inteligencia artificial ia programador whatsapp desarrollador token', iabot: 'ia inteligencia artificial bot chatgpt claude deepseek gemini nvidia groq openrouter hablar natural', calendario: 'fechas calendario vencimientos',
   directo: 'en directo viendo ahora reproduciendo', monitor: 'monitor sesiones reproducciones viendo transcode detener caratulas mensaje pantalla', inactivos: 'inactivos no ven sin conexion ultima conexion',
   uso: 'estadisticas lo mas visto horas punta peliculas series', altrans: 'transcode alertas conversion', alses: 'sesiones excedidas pantallas compartir cuenta limite', alhist: 'historial alertas',
   equipo: 'vendedores resellers subresellers revendedores', equipooff: 'vendedores desactivados bloqueados', equipodel: 'eliminados papelera vendedores borrados restaurar administradores', stats: 'estadisticas ventas vendedores ranking', venajustes: 'ajustes vendedores',
@@ -8174,7 +8183,7 @@ function ajSections() {
       <p class="muted small" style="margin-top:10px">La foto de perfil del bot y la imagen o animación que se ve <b>antes</b> de pulsar «Iniciar» solo se cambian en Telegram: abre @BotFather y usa /setuserpic (foto de perfil) y /setdescriptionpic (imagen o GIF de bienvenida). El texto de bienvenida de esa pantalla lo pone el panel solo.</p>
     </form></div></section>
   <section><h2>🎬 Animaciones del bot</h2>
-    <div class="panel pad" style="max-width:640px"><p class="muted small" style="margin:0 0 12px">Vídeos cortos sin sonido (como un GIF) que el bot manda en momentos clave. Si no hay ninguno, se usa la imagen fija de siempre. Sube un <b>MP4</b> (máximo 8 MB; el vídeo «¿Cómo funciona?», hasta 48 MB y con sonido).</p>
+    <div class="panel pad" style="max-width:640px"><p class="muted small" style="margin:0 0 12px">Vídeos cortos sin sonido (como un GIF) que el bot manda en momentos clave. Si no hay ninguno, se usa la imagen fija de siempre. Sube un <b>MP4</b> (máximo 8 MB; los vídeos «¿Cómo funciona?» y «Moonfin», hasta 48 MB y con sonido).</p>
     ${!S.anims ? (loadAnims(), '<div class="empty loading">Cargando…</div>') : S.anims.list.map((a) => `<div class="ap-h" style="align-items:center;gap:10px;flex-wrap:wrap"><div style="flex:1;min-width:200px"><b>${({ welcome: '🎬', howto: '🎥', family: '🎉', renew: '💙', fixed: '🛠️', hello: '👋', moon: '📲' })[a.k] || '🎬'} ${esc(a.t)}</b><br><small class="muted">${a.has ? `${a.on ? '✅ Encendida' : '⏸️ Apagada'} · ${(a.size / 1048576).toFixed(1)} MB` : 'Sin animación (se usa la imagen fija)'}${a.k === 'welcome' ? ' · sale al pulsar «Iniciar»' : a.k === 'howto' ? ' · botón «🎥 ¿Cómo funciona?» en la bienvenida, en los precios y en Ayuda; y si escriben «cómo funciona»' : a.k === 'renew' ? ' · sale antes del recibo cuando un cliente renueva (en el bot y en tu chat privado)' : a.k === 'fixed' ? ' · sale cuando el bot le arregla la cuenta' : a.k === 'hello' ? ' · sale cuando un cliente escribe «hola» (como mucho 1 vez al día)' : a.k === 'moon' ? ' · sale antes de la guía de Moonfin (Fire TV y Android)' : ' · sale antes del recibo de un cliente nuevo'}</small></div>
       <div style="display:flex;gap:6px;flex-wrap:wrap"><label class="btn sm" style="display:inline-block">${a.has ? 'Cambiar' : 'Subir MP4'}<input type="file" accept="video/mp4" hidden data-anim="${a.k}"></label>${a.has ? `<button type="button" class="btn sm ghost" data-act="anim-test" data-k="${a.k}">🧪 Probar</button><button type="button" class="btn sm ghost" data-act="anim-on" data-k="${a.k}" data-on="${a.on ? 0 : 1}">${a.on ? 'Apagar' : 'Encender'}</button><button type="button" class="btn sm ghost" data-act="anim-del" data-k="${a.k}" title="Borrar">🗑️</button>` : ''}</div></div>`).join('')}
     <p class="muted small" style="margin-top:10px">💡 La de bienvenida dice «4 HORAS GRATIS»: si cambias las horas de la demo, sube una nueva.</p></div></section>`,
@@ -9273,6 +9282,11 @@ document.addEventListener('submit', async (e) => {
 /* ---------- Novedades: lo que ha ido cambiando en el panel (lo más nuevo arriba) ---------- */
 let MAIN_PANEL = true; /* v404: false en los paneles alquilados */
 const NEWS = [
+  { v: 579, d: '2026-12-26', items: [], own: ['🗂️ Nuevo apartado en el menú: «IA y asistentes», con 4 partes: 🧠 Mi IA (modo, examen, Haiku/Sonnet, topes), 💬 Tu chat privado (el asistente de tu Telegram personal), 🎬 Animaciones (salen en el bot y en tu chat privado) y 🔒 Respuestas fijas (las que nunca fallan). «Bot» se queda solo con lo del bot. No se ha borrado nada: solo se ha cambiado de sitio.'] },
+  { v: 578, d: '2026-12-26', items: [], own: ['🔒 Más seguridad en «Añadir una cuenta que ya tengo»: como mucho 5 contraseñas mal al día por cada Telegram (antes se podía volver a empezar pulsando otra vez el botón).'] },
+  { v: 577, d: '2026-12-26', items: [], own: ['👥 «Pagar todas juntas» también en tu chat privado de Telegram: si el cliente tiene varias cuentas (por ejemplo, te manda las 3 a la vez), le sale el botón «Pagar las 3 juntas · un solo pago» y, al pagar, le llegan ahí la animación, los recibos y «¡Ya están tus 3 cuentas renovadas!». Si prefiere, sigue de una en una.', '🤖 La IA ya sabe todo lo de hoy: varias cuentas de una en una o todas juntas (puede poner ella el botón «Renovar las N juntas»), añadir una cuenta al bot y las animaciones.'] },
+  { v: 576, d: '2026-12-26', items: [], own: ['👥 Renovar todas las cuentas con un solo pago: en la página de pago del cliente sale «Renovar mis N cuentas juntas». Marca las que quiere, elige el tiempo y ve el total (cada cuenta con sus pantallas y su precio de siempre). Paga una vez (USDC, tarjeta, Bizum…) y se renuevan todas, con el recibo de cada una y un mensaje final «¡Ya están tus N cuentas renovadas!».', '🤖 En el bot sale el botón «👥 Renovar las N juntas» al elegir qué cuenta renovar y después de pagar una. La IA también lo sabe.', '📊 En las estadísticas cada cuenta cuenta una vez (el pago conjunto no se suma dos veces).'] },
+  { v: 575, d: '2026-12-26', items: [], own: ['🔗 En el bot, botón «Añadir una cuenta que ya tengo»: el cliente escribe usuario y contraseña de su otra cuenta y queda en su mismo bot (el bot borra el mensaje con la contraseña). También sale «Me falta una cuenta» al elegir qué cuenta renovar.', '💡 En el bot, después de pagar una cuenta, si tiene otras que caducan pronto (10 días o menos), le pregunta «¿Renovamos ahora la otra?» con un botón por cada una.'] },
   { v: 574, d: '2026-12-25', items: [], own: ['🧠 Sonnet para lo importante: lo normal lo contesta Haiku (barato) y, cuando hablan de revendedor, token, nube, alquiler, montaje o créditos, esa charla la lleva Sonnet durante 2 horas. Misma clave y mismo saldo. Se apaga y enciende en «Mi IA → A quién y cuánto».'] },
   { v: 573, d: '2026-12-25', items: [], own: ['🎬 Las animaciones también salen en tu chat privado de Telegram: saludo a un cliente, «¡Renovado!» antes del recibo, «¡Cuenta reparada!» y el vídeo de Moonfin. Igual que en el bot.'] },
   { v: 572, d: '2026-12-25', items: [], own: ['🤖 La IA también usa las animaciones nuevas: si manda la guía de Moonfin, antes sale el vídeo de los 5 pasos; y si arregla una cuenta, sale «¡Cuenta reparada!». Y sabe que existen para no repetirlo con texto.'] },

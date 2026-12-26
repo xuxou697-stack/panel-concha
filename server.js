@@ -3726,6 +3726,9 @@ Si te has equivocado, escríbelo otra vez (tienes una hora).` }).catch(() => {})
         // v376: nombre nuevo para una de sus cuentas
         const mn = mcName.get(chat);
         if (mine.length && mn && !cmd && Date.now() - mn.at < 15 * 60000) { if (botTooFast(chat)) continue; jobs.push(() => mcRename(chat, text)); continue; }
+        // v575: nos manda el usuario y la contraseña de otra cuenta suya para añadirla a su bot
+        const lkw = linkWait.get(chat);
+        if (mine.length && lkw && !cmd && Date.now() - lkw.at < 15 * 60000) { if (botTooFast(chat)) continue; const mid0 = msg.message_id; jobs.push(() => linkTry(chat, text, mid0)); continue; }
         // v373: nos dice para quién es la otra cuenta
         const xw = extraWait.get(chat);
         if (mine.length && xw && !cmd && Date.now() - xw < 15 * 60000) { if (botTooFast(chat)) continue; const fr = msg.from || {}; jobs.push(() => buyExtra(chat, fr, text)); continue; }
@@ -4381,7 +4384,7 @@ async function weeklyText() {
   const logs = db.log.filter((l) => inWeek(l.ts));
   const cnt = (type, f) => logs.filter((l) => l.type === type && (!f || f(l))).length;
   const live = db.clients.filter((c) => !c.demo && c.status === 'active');
-  const money = db.orders.filter((o) => o.status === 'paid' && o.paidAt && inWeek(o.paidAt)).reduce((n, o) => n + (Number(o.amount) || 0), 0);
+  const money = db.orders.filter((o) => o.status === 'paid' && !o.isGroup && o.paidAt && inWeek(o.paidAt)).reduce((n, o) => n + (Number(o.amount) || 0), 0);
   const cur = db.settings.currency || 'EUR';
   const credits = db.ledger.filter((l) => inWeek(l.ts) && l.kind === 'credito' && l.delta > 0).reduce((n, l) => n + l.delta, 0);
   const soon = live.filter((c) => { const d = diffDays(c.expires, t); return d >= 0 && d <= 7; }).length;
@@ -5079,7 +5082,7 @@ function botMenuKb(list) {
   const pay = c && !c.demo && cpEligible(c) && cpScreens(c, cpCtx(c)).length && siteBase() ? { text: '💳 Renovar', url: cpLink(c), style: 'primary' } : { text: '💳 Renovar', callback_data: 'bm:renovar', style: 'primary' }; // v366: en color (Telegram nuevo)
   const b = (t, k) => ({ text: t, callback_data: 'bm:' + k });
   return { inline_keyboard: [[b('📋 Mi cuenta', 'estado'), pay], [list.every(cliTv) ? b('📺 Mi lista de canales (M3U)', 'datos') : b('🔎 Buscar películas y series', 'buscar')], [b('🟢 Estado del servicio', 'servidor')], // v352: nombres más claros
-    [b('📲 Instalar la app', 'guia'), b('🔑 Mis datos', 'datos')], [b('📺 Mis dispositivos', 'aparatos'), b('💶 Planes y precios', 'precios')], [...(list.some(refCanInvite) ? [(() => { const rc = refNow(); return rc.on && rc.promo && rc.promo.name ? { text: `🔥 ${rc.promo.name.toUpperCase()} · Invita a un amigo`, callback_data: 'bm:invitar', style: 'success' } : b('🎁 Invita a un amigo', 'invitar'); })()] : []), { text: '➕ Otra cuenta', callback_data: 'bx:go' }] /* v395: solo si ya ha pagado alguna vez */, // v378: la oferta se ve en el menú ...(list.filter((x) => x.status !== 'trash').length > 1 ? [[{ text: `👥 Mis cuentas (${list.filter((x) => x.status !== 'trash').length})`, callback_data: 'mc:list' }]] : []), // v376 // v373: otra cuenta para un familiar
+    [b('📲 Instalar la app', 'guia'), b('🔑 Mis datos', 'datos')], [b('📺 Mis dispositivos', 'aparatos'), b('💶 Planes y precios', 'precios')], [...(list.some(refCanInvite) ? [(() => { const rc = refNow(); return rc.on && rc.promo && rc.promo.name ? { text: `🔥 ${rc.promo.name.toUpperCase()} · Invita a un amigo`, callback_data: 'bm:invitar', style: 'success' } : b('🎁 Invita a un amigo', 'invitar'); })()] : []), { text: '➕ Otra cuenta', callback_data: 'bx:go' }] /* v395: solo si ya ha pagado alguna vez */, [{ text: '🔗 Añadir una cuenta que ya tengo', callback_data: 'lk:add' }] /* v575 */, // v378: la oferta se ve en el menú ...(list.filter((x) => x.status !== 'trash').length > 1 ? [[{ text: `👥 Mis cuentas (${list.filter((x) => x.status !== 'trash').length})`, callback_data: 'mc:list' }]] : []), // v376 // v373: otra cuenta para un familiar
     // v353: «Soporte técnico» va dentro de «Ayuda y soporte»
     ...(list.some((x) => sdGiftOk(x)) ? [[b(sdGiftRew() ? `🎟️ Regala una prueba · gana ${sdGiftRew() === 1 ? '1 mes' : sdGiftRew() + ' meses'}` : '🎟️ Regala una prueba gratis', 'regalo')]] : []), // v303: el cliente regala demos a sus amigos
     ...(() => { // v285: «Novedades» siempre a mano (si su servidor tiene pelis y series); avisarme y el canal van dentro
@@ -6300,7 +6303,7 @@ async function tkGuideStart(chat, list, c0) {
   const mine = list.filter((x) => tkPayUrl(x));
   if (!c0 && mine.length > 1 && !mine.every((x) => x.id === c.id)) { // varias cuentas: ¿cuál?
     tkGuide.set(chat, { at: Date.now(), step: 0, fails: {} });
-    return tkSay(chat, `No te preocupes${name ? ', ' + name : ''} 😊 Te lo enseño yo <b>paso a paso</b>.\n\nPrimero, ¿qué cuenta quieres renovar? Toca una 👇`, tkKb(mine.slice(0, 6).map((x) => [{ text: `${x.status !== 'active' || diffDays(x.expires, today()) < 0 ? '⏰' : '📺'} ${x.panelName}`, callback_data: 'rg:a:' + x.id }])), true);
+    return tkSay(chat, `No te preocupes${name ? ', ' + name : ''} 😊 Te lo enseño yo <b>paso a paso</b>.\n\nPrimero, ¿qué cuenta quieres renovar? Toca una 👇`, tkKb(mine.slice(0, 6).map((x) => [{ text: `${x.status !== 'active' || diffDays(x.expires, today()) < 0 ? '⏰' : '📺'} ${x.panelName}`, callback_data: 'rg:a:' + x.id }]).concat((() => { const sb = cpSiblings(mine[0]); return sb.length >= 2 && siteBase() ? [[{ text: `👥 Renovar las ${sb.length} juntas · un solo pago`, url: cpLink(mine[0]) + '?todas=1', style: 'success' }]] : []; })(), [[{ text: '🔗 Me falta una cuenta', callback_data: 'lk:add' }]])), true); // v575 · v576
   }
   const g0 = { cid: c.id, step: 1, fails: {}, exp0: c.expires, at: Date.now() };
   tkGuide.set(chat, g0);
@@ -7140,7 +7143,7 @@ function foroFrom(c) {
 }
 /** el día en que pasó a ser cliente (primer pago); si no hay pago online, el alta */
 function foroPaidDay(c) {
-  const ps = (db.orders || []).filter((o) => o.clientId === c.id && o.kind === 'client' && o.status === 'paid' && o.paidAt).map((o) => String(o.paidAt).slice(0, 10)).sort();
+  const ps = (db.orders || []).filter((o) => o.clientId === c.id && o.kind === 'client' && o.status === 'paid' && !o.isGroup && o.paidAt).map((o) => String(o.paidAt).slice(0, 10)).sort();
   return ps[0] || String(c.createdAt || '').slice(0, 10);
 }
 const foroText = (first) => `💜 ¡Hola${first && first !== 'Cliente' ? ', ' + hEsc(first) : ''}!\n\nYa llevas unos días con ${hEsc(botName())} y esperamos que lo estés disfrutando 🍿\n\nNos conociste por <b>Forobeta</b>, y allí la opinión de los clientes es <b>muy importante para nosotros</b>: es lo que ayuda a otras personas a confiar y animarse a probar.\n\n🙏 Si estás contento, ¿nos dejas unas palabras en el hilo? Con una o dos frases es más que suficiente.\n\nY si algo no va como esperabas, cuéntanoslo aquí mismo y lo arreglamos contigo.`;
@@ -7291,6 +7294,8 @@ async function botCallback(cq) {
     const c = mcMine(chat, mm[2]); if (!c) return mcList(chat); mcName.set(chat, { id: c.id, at: Date.now() });
     return tg('sendMessage', { chat_id: chat, text: `✏️ Escríbeme el nombre nuevo para «${c.panelName}» (por ejemplo «Papá»).`, reply_markup: { inline_keyboard: [[{ text: '⬅️ Cancelar', callback_data: 'mc:v:' + c.id }]] } }); } }
   if (data === 'bx:go') return buyExtraAsk(chat); // v373: otra cuenta
+  if (data === 'lk:add') return linkAsk(chat); // v575: añadir una cuenta que ya tiene
+  if (data === 'lk:no') { linkWait.delete(chat); return tg('sendMessage', { chat_id: chat, text: 'Vale, lo dejamos 👍', reply_markup: { inline_keyboard: [[{ text: '🏠 Menú', callback_data: 'bm:menu' }]] } }); }
   if (data === 'bx:skip') return buyExtra(chat, cq.from || {}, '');
   if (data === 'hw:go') { if (botTooFast(chat)) return; return howtoSend(chat); } // v372
   if (/^tq:\d+$/.test(data)) { const mine = db.clients.filter((c) => tkIsMine(c, chat)); if (!mine.length || botTooFast(chat)) return; return tkPickReqSrv(chat, mine, Number(data.slice(3))); } // v404
@@ -10517,7 +10522,7 @@ route('GET', '/api/bot-stats', SUPER, () => {
     biz: { conn: g.biz.conn ? { on: g.biz.conn.on, can: g.biz.conn.can, at: g.biz.conn.at, name: g.biz.conn.name } : null, conns: Object.values(bizConns()).map((v) => ({ name: v.name, on: v.on, can: v.can, at: v.at })), pending: g.biz.pending ? { name: g.biz.pending.name, username: g.biz.pending.username, at: g.biz.pending.at } : null, diag: g.biz.diag || '', lastMsg: g.biz.lastMsg || '', n: botStatSum(['biz'], 30).biz || 0, chats: Object.keys(bizSt()).length, wants: Object.values(bizSt()).filter((x) => x.wants && Date.now() - Date.parse(x.wants) < 30 * 86400000).length, fix: botStatSum(['bizfix'], 30).bizfix || 0, rsRead: botStatSum(['bizrs'], 30).bizrs || 0, rsWant: Object.values(bizSt()).filter((x) => x.rs && Date.now() - Date.parse(x.rs) < 30 * 86400000).length, pnRead: botStatSum(['bizpn'], 30).bizpn || 0, pnWant: Object.values(bizSt()).filter((x) => x.pn && Date.now() - Date.parse(x.pn.at) < 30 * 86400000).length, smRead: botStatSum(['bizsm'], 30).bizsm || 0, smWant: Object.values(bizSt()).filter((x) => x.sm && Date.now() - Date.parse(x.sm.at) < 30 * 86400000).length,
       ...(() => { const st = bizSt(), from = (c) => c && c.tgChat != null && st[String(c.tgChat)] && st[String(c.tgChat)].first; // v331: lo que te ha traído el asistente
         const demos = db.clients.filter((c) => c.selfDemo && from(c) && Date.parse(c.createdAt || 0) >= from(c)).length;
-        const paid = db.orders.filter((o) => o.kind === 'client' && o.status === 'paid' && o.paidAt && (() => { const c = db.clients.find((y) => y.id === o.clientId); return from(c) && Date.parse(o.paidAt) >= from(c); })());
+        const paid = db.orders.filter((o) => o.kind === 'client' && o.status === 'paid' && !o.isGroup && o.paidAt && (() => { const c = db.clients.find((y) => y.id === o.clientId); return from(c) && Date.parse(o.paidAt) >= from(c); })());
         return { demos, pays: paid.length, money: Math.round(paid.reduce((n, o) => n + (Number(o.amount) || 0), 0)) }; })(), botUser: db.settings.notices.telegram.bot || '' } };
 });
 /* v293: al tocar una cifra de «Uso del bot», qué clientes son */
@@ -10596,7 +10601,7 @@ route('GET', '/api/grow', SUPER, () => {
     biz: { conn: g.biz.conn ? { on: g.biz.conn.on, can: g.biz.conn.can, at: g.biz.conn.at, name: g.biz.conn.name } : null, conns: Object.values(bizConns()).map((v) => ({ name: v.name, on: v.on, can: v.can, at: v.at })), pending: g.biz.pending ? { name: g.biz.pending.name, username: g.biz.pending.username, at: g.biz.pending.at } : null, diag: g.biz.diag || '', lastMsg: g.biz.lastMsg || '', n: botStatSum(['biz'], 30).biz || 0, chats: Object.keys(bizSt()).length, wants: Object.values(bizSt()).filter((x) => x.wants && Date.now() - Date.parse(x.wants) < 30 * 86400000).length, fix: botStatSum(['bizfix'], 30).bizfix || 0, rsRead: botStatSum(['bizrs'], 30).bizrs || 0, rsWant: Object.values(bizSt()).filter((x) => x.rs && Date.now() - Date.parse(x.rs) < 30 * 86400000).length, pnRead: botStatSum(['bizpn'], 30).bizpn || 0, pnWant: Object.values(bizSt()).filter((x) => x.pn && Date.now() - Date.parse(x.pn.at) < 30 * 86400000).length, smRead: botStatSum(['bizsm'], 30).bizsm || 0, smWant: Object.values(bizSt()).filter((x) => x.sm && Date.now() - Date.parse(x.sm.at) < 30 * 86400000).length,
       ...(() => { const st = bizSt(), from = (c) => c && c.tgChat != null && st[String(c.tgChat)] && st[String(c.tgChat)].first; // v331: lo que te ha traído el asistente
         const demos = db.clients.filter((c) => c.selfDemo && from(c) && Date.parse(c.createdAt || 0) >= from(c)).length;
-        const paid = db.orders.filter((o) => o.kind === 'client' && o.status === 'paid' && o.paidAt && (() => { const c = db.clients.find((y) => y.id === o.clientId); return from(c) && Date.parse(o.paidAt) >= from(c); })());
+        const paid = db.orders.filter((o) => o.kind === 'client' && o.status === 'paid' && !o.isGroup && o.paidAt && (() => { const c = db.clients.find((y) => y.id === o.clientId); return from(c) && Date.parse(o.paidAt) >= from(c); })());
         return { demos, pays: paid.length, money: Math.round(paid.reduce((n, o) => n + (Number(o.amount) || 0), 0)) }; })(), botUser: db.settings.notices.telegram.bot || '' } };
 });
 route('PUT', '/api/grow', SUPER, ({ me, body }) => lock(async () => {
@@ -11289,9 +11294,10 @@ async function bizRenGo(chat, from, c) {
     await bizSend(chat, [`✅ <b>¡Eres tú${bizF(from)}!</b> Tu cuenta <code>${hEsc(c.embyName)}</code> ${st}.`, '', '🙌 Ya se lo he pasado al equipo con todos tus datos: <b>te escribimos enseguida con cómo pagar</b> y la dejamos lista 💙'].join('\n'), undefined, null, { effect: '5046509860389126442' });
     return bizTell(chat, from, '🔄 quiere renovar');
   }
-  x.ren = { cid: c.id, at: Date.now() }; saveDb(); // v563: cuando pague, su recibo llega aquí (y si tiene más cuentas, seguimos con la siguiente)
+  x.ren = { cid: c.id, at: Date.now() }; c.bizLink = String(chat); saveDb(); // v563: cuando pague, su recibo llega aquí (y si tiene más cuentas, seguimos con la siguiente) · v577: apuntada a este chat
   await bizSend(chat, `✅ <b>${tkPick(['¡Perfecto, eres tú!', '¡Ya está, eres tú!', '¡Comprobado!'])}</b> Tu cuenta <code>${hEsc(c.embyName)}</code> ${st}.`, undefined, null, { effect: '5046509860389126442', whole: true });
   await bizWait(500);
+  { const sb = bizMoreOn(x) ? cpSiblings(c) : []; if (sb.length >= 2) { await bizSend(chat, `💡 Como tienes <b>${sb.length} cuentas</b>, también puedes <b>pagarlas todas juntas</b> con un solo pago 👇\n\n<i>Si lo prefieres, seguimos de una en una 😊</i>`, { inline_keyboard: [[{ text: `👥 Pagar las ${sb.length} juntas · un solo pago`, url: cpLink(c) + '?todas=1', style: 'success' }]] }, null, { whole: true }); await bizWait(600); } } // v577
   return tkBizRun(cn.id, chat, [c], () => tkGuideStart(chat, [c], c)); // el paso a paso de siempre (4 pasos, «No me sale», aviso a los 15 min…)
 }
 /** v530: saca usuario y contraseña de lo que escriba el cliente, lo mande como lo mande · v531: el usuario y la contraseña tienen que ser trozos DISTINTOS del mensaje */
@@ -11333,6 +11339,7 @@ async function bizRenTry(chat, from, text) {
   if (!w.host && !w.pet && !w.fix) { // v563: nos manda varias cuentas a la vez: empezamos por la primera y luego la otra
     const all = bizCredAll(text);
     if (all.length >= 2) {
+      for (const h of all) h.c.bizLink = String(chat); // v577: para «pagar todas juntas»
       x.renMore = Math.max(x.renMore || 0, all.length - 1); x.renMoreAt = Date.now(); if (!(x.renTot >= all.length)) { x.renTot = all.length + (x.renDone || 0); x.renMore = all.length - 1; } saveDb();
       await bizSend(chat, `😊 Veo que tienes <b>${all.length} cuentas</b>. ¡Perfecto! Vamos <b>poco a poco</b>: primero renovamos <code>${hEsc(all[0].user)}</code> y, cuando terminemos, ${all.length > 2 ? 'las demás' : 'la otra'} 👍`, undefined, null, { whole: true });
       text = `${all[0].user} ${all[0].c.password}`; toks.length = 0; toks.push(all[0].user, String(all[0].c.password)); words.length = 0;
@@ -11899,12 +11906,49 @@ const refMinTxt = () => { const m = refMin(); return m === 1 ? '' : m === 12 ? '
 const mcName = new Map(); // chat -> { id, at }: esperando el nombre nuevo
 const mcMine = (chat, id) => db.clients.find((c) => c.id === Number(id) && tkIsMine(c, chat) && c.status !== 'trash' && !c.buyPend);
 const mcFmt = (d) => String(d || '').split('-').reverse().join('/');
+/* v575: el cliente añade a su bot otra cuenta que ya tiene (con su usuario y contraseña), y después de pagar una le ofrecemos renovar las demás */
+const linkWait = new Map(), linkFails = new Map(); // v578: fallos por chat en 24 h (no se reinicia al volver a pulsar el botón)
+const linkFailN = (chat) => { const f = (linkFails.get(String(chat)) || []).filter((t) => Date.now() - t < 24 * 3600000); linkFails.set(String(chat), f); return f.length; };
+async function linkAsk(chat) {
+  if (linkFailN(chat) >= 5) return tg('sendMessage', { chat_id: chat, text: `🔒 Por seguridad, hoy ya no puedo probar más contraseñas aquí. Escríbenos y te la añadimos nosotros:${botContact() ? '\n' + botContact() : ''}` });
+  linkWait.set(chat, { at: Date.now(), tries: 0 });
+  return tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: ['🔗 <b>Añadir otra cuenta tuya</b>', '', 'Escríbeme el <b>usuario</b> y la <b>contraseña</b> de esa cuenta (los que pones en la app para ver las pelis), en un mensaje, así:', '', '<code>usuario contraseña</code>', '', '<i>Si son varias, pon una en cada línea 😉</i>'].join('\n'), reply_markup: { inline_keyboard: [[{ text: '⬅️ Cancelar', callback_data: 'lk:no' }]] } });
+}
+async function linkTry(chat, text, mid) {
+  const w = linkWait.get(chat); if (!w) return;
+  if (mid) tg('deleteMessage', { chat_id: chat, message_id: mid }).catch(() => {}); // borramos su mensaje con la contraseña
+  const all = bizCredAll(text).map((h) => h.c).filter((x) => x.status !== 'trash' && !x.buyPend);
+  const fresh = all.filter((x) => !tkIsMine(x, chat));
+  if (!fresh.length) {
+    if (all.length) { linkWait.delete(chat); return tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: `😊 Esa cuenta (<b>${hEsc(all[0].panelName)}</b>) ya está en tu bot.`, reply_markup: { inline_keyboard: [[{ text: '🏠 Menú', callback_data: 'bm:menu' }]] } }); }
+    w.tries++; linkFails.set(String(chat), [...(linkFails.get(String(chat)) || []), Date.now()].slice(-20)); if (w.tries >= 3 || linkFailN(chat) >= 5) { linkWait.delete(chat); return tg('sendMessage', { chat_id: chat, text: `🤔 No encuentro esa cuenta. Escríbenos y te la añadimos nosotros:${botContact() ? '\n' + botContact() : ''}` }); }
+    return tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: '🤔 No encuentro esa cuenta. Revisa el <b>usuario</b> y la <b>contraseña</b> (las mayúsculas cuentan) y escríbelos otra vez, así:\n\n<code>usuario contraseña</code>', reply_markup: { inline_keyboard: [[{ text: '⬅️ Cancelar', callback_data: 'lk:no' }]] } });
+  }
+  linkWait.delete(chat);
+  await lock(async () => {
+    for (const x of fresh) {
+      if (x.tgChat && String(x.tgChat) !== String(chat)) { const was = x.tgChat, nm = x.panelName; jobs.push(() => tg('sendMessage', { chat_id: was, text: `ℹ️ La cuenta «${nm}» se ha añadido a otro Telegram (con su usuario y contraseña). Desde ahora sus avisos llegan allí.` }).catch(() => {})); }
+      x.tgChat = chat; x.tgAt = new Date().toISOString(); delete x.tgOffAt; delete x.tgOffWhy;
+      addLog('aviso', x, '🔗 El cliente la ha añadido a su bot (con su usuario y contraseña)', null);
+    }
+    saveDb();
+  });
+  const names = fresh.map((x) => `<b>${hEsc(x.panelName)}</b>`).join(', ');
+  return tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', message_effect_id: TK_FX.party, text: `✅ <b>¡Listo!</b> He añadido ${names} a tu bot 🎉\n\nDesde ahora te llegan aquí sus avisos y, al tocar <b>«Renovar»</b>, te salen todas tus cuentas para elegir 👇`, reply_markup: { inline_keyboard: [[{ text: '💳 Renovar', callback_data: 'bm:renovar', style: 'primary' }, { text: '🏠 Menú', callback_data: 'bm:menu' }]] } }).catch(() => tg('sendMessage', { chat_id: chat, text: `✅ ¡Listo! He añadido ${fresh.map((x) => x.panelName).join(', ')} a tu bot.` }));
+}
+async function botRenNext(c, o) { // A: acaba de pagar una cuenta en su bot; si tiene otras por renovar, se lo ofrecemos
+  if (!c || c.tgChat == null || o.bizRen || o.groupOf) return;
+  const others = db.clients.filter((x) => x.id !== c.id && x.tgChat != null && String(x.tgChat) === String(c.tgChat) && !x.demo && !x.buyPend && x.status !== 'trash' && tkPayUrl(x) && (x.status !== 'active' || diffDays(x.expires, today()) <= 10));
+  if (!others.length) return;
+  const lab = (x) => { const d = diffDays(x.expires, today()); return `🔄 ${String(x.panelName).slice(0, 30)} · ${x.status !== 'active' || d < 0 ? 'caducada' : d === 0 ? 'caduca hoy' : `caduca en ${d} ${d === 1 ? 'día' : 'días'}`}`; };
+  return tg('sendMessage', { chat_id: c.tgChat, parse_mode: 'HTML', text: others.length === 1 ? `💡 <b>¿Renovamos ahora la otra?</b>\n\nTu cuenta <b>${hEsc(others[0].panelName)}</b> también ${others[0].status !== 'active' || diffDays(others[0].expires, today()) < 0 ? 'está caducada' : 'caduca pronto'}. Así las dejas las dos listas de una vez 😊` : `💡 <b>¿Seguimos con las demás?</b>\n\nTienes <b>${others.length} cuentas más</b> que caducan pronto. Toca la siguiente y la renovamos igual 😊`, reply_markup: { inline_keyboard: [...(others.length >= 2 && siteBase() && cpSiblings(others[0]).length >= 2 ? [[{ text: `👥 Pagar las ${others.length} juntas · un solo pago`, url: cpLink(others[0]) + '?todas=1', style: 'success' }]] : []), ...others.slice(0, 6).map((x) => [{ text: lab(x), callback_data: 'rg:a:' + x.id }]), [{ text: 'Ahora no, gracias', callback_data: 'bm:menu' }]] } }).catch(() => {});
+}
 async function mcList(chat, mid) {
   const list = db.clients.filter((c) => tkIsMine(c, chat) && c.status !== 'trash' && !c.buyPend).sort((a, b) => (a.buyExtraOf ? 1 : 0) - (b.buyExtraOf ? 1 : 0) || a.id - b.id);
   const L = ['👥 <b>Mis cuentas</b>', ''];
   for (const c of list) { const d = diffDays(c.expires, today()); L.push(`${c.off ? '⏸️' : d < 0 ? '🔴' : d <= 5 ? '🟠' : '🟢'} <b>${hEsc(c.panelName)}</b> · ${c.demo ? 'prueba' : 'vence el ' + mcFmt(c.expires)}`); }
   L.push('', 'Toca una para ver sus datos, renovarla, cambiarle el nombre o pasársela a su Telegram 👇');
-  const kb = { inline_keyboard: [...list.map((c) => [{ text: `${c.buyExtraOf ? '👤' : '⭐'} ${String(c.panelName).slice(0, 40)}`, callback_data: 'mc:v:' + c.id }]), [{ text: '➕ Otra cuenta', callback_data: 'bx:go' }], [{ text: '🏠 Menú', callback_data: 'bm:menu' }]] };
+  const kb = { inline_keyboard: [...list.map((c) => [{ text: `${c.buyExtraOf ? '👤' : '⭐'} ${String(c.panelName).slice(0, 40)}`, callback_data: 'mc:v:' + c.id }]), [{ text: '➕ Otra cuenta', callback_data: 'bx:go' }], [{ text: '🔗 Añadir una cuenta que ya tengo', callback_data: 'lk:add' }], [{ text: '🏠 Menú', callback_data: 'bm:menu' }]] };
   const p = { chat_id: chat, parse_mode: 'HTML', text: L.join('\n'), reply_markup: kb };
   return mid ? tg('editMessageText', { ...p, message_id: mid }).catch(() => tg('sendMessage', p)) : tg('sendMessage', p);
 }
@@ -12914,7 +12958,7 @@ async function mpAsk(o, early) {
   const c = db.clients.find((x) => x.id === o.clientId); if (!c) return;
   const money = Number(o.amount).toLocaleString('es-ES', { style: 'currency', currency: o.currency || 'EUR' });
   const text = (early === 'late' ? `⏰ Pago sin confirmar todavía\n\n${c.panelName} (@${c.embyName}) ${o.claimed ? 'dice que ya te ha pagado' : 'iba a pagarte'} ${money} por ${MANUAL[o.method].t} hace ${Math.round((Date.now() - Date.parse(o.created)) / 3600000)} horas.` : early ? `🕐 Pago en camino\n\n${c.panelName} (@${c.embyName}) va a pagarte ${money} por ${MANUAL[o.method].t}.` : `💰 Pago por confirmar\n\n${c.panelName} (@${c.embyName}) dice que ya te ha pagado ${money} por ${MANUAL[o.method].t}.`)
-    + `\n📦 ${o.months} ${o.months === 1 ? 'mes' : 'meses'} · ${o.screens || 1} ${o.screens === 1 ? 'pantalla' : 'pantallas'}\n🔖 Concepto: ${o.ref}\n\n${early === true ? 'Cuando te llegue el dinero' : 'Mira tu ' + MANUAL[o.method].t + ' y confirma'} 👇\nAl confirmar, su cuenta se renueva sola y le llega su recibo.`;
+    + `\n📦 ${o.group ? `👥 ${o.group.length} cuentas (${o.group.map((g) => g.name).join(', ')}) · ` : ''}${o.months} ${o.months === 1 ? 'mes' : 'meses'} · ${o.screens || 1} ${o.screens === 1 ? 'pantalla' : 'pantallas'}\n🔖 Concepto: ${o.ref}\n\n${early === true ? 'Cuando te llegue el dinero' : 'Mira tu ' + MANUAL[o.method].t + ' y confirma'} 👇\nAl confirmar, su cuenta se renueva sola y le llega su recibo.`;
   const kb = { inline_keyboard: [[{ text: '✅ Sí, ha llegado', callback_data: 'mp:ok:' + o.id }], [{ text: '❌ No ha llegado', callback_data: 'mp:no:' + o.id }]] };
   const msgs = [];
   for (const u of mpConfirmers(o)) for (const chat of userChats(u)) {
@@ -12931,6 +12975,7 @@ async function mpDecide(o, ok, u, chat) {
     o.confirmedBy = u.name; o.confirmedById = u.id; if (chat) o.confirmedChat = String(chat);
     await cpPaid(o, `confirmado por ${u.name}`);
     saveDb();
+    if (o.group) return `✅ Confirmado. Ya están renovadas sus ${o.group.length} cuentas (${o.group.map((g) => g.name).join(', ')}) y le ha llegado el recibo de cada una.`; // v576
     return c ? `✅ Confirmado. La cuenta de ${c.panelName} ya está renovada hasta el ${rcFmtD(c.expires)} y le ha llegado su recibo.` : '✅ Confirmado.';
   }
   o.status = 'rejected'; o.rejectedBy = u.name; o.rejectedAt = new Date().toISOString();
@@ -12946,6 +12991,19 @@ function mpCloseButtons(o, note) {
   for (const m of o.mpMsgs || []) tg('editMessageReplyMarkup', { chat_id: m.chat, message_id: m.mid, reply_markup: { inline_keyboard: [[{ text: note, callback_data: 'mp:done' }]] } }).catch(() => {});
 }
 const cpEligible = (c) => !!cpCtx(c);
+/* v576: «Renovar todas mis cuentas» con un solo pago. Sus cuentas = las del mismo Telegram (o las «otra cuenta» que maneja él), que se cobran en el mismo sitio (mismo vendedor, socio y Stripe) */
+const cpSameCtx = (a, b) => !!(a && b) && ((a.vendor && a.vendor.id) || 0) === ((b.vendor && b.vendor.id) || 0) && ((a.partner && a.partner.id) || 0) === ((b.partner && b.partner.id) || 0) && (a.key || '') === (b.key || '');
+function cpSiblings(c) {
+  const ctx = cpCtx(c); if (!ctx) return [];
+  const fam = (x) => x.id === c.id || (c.tgChat != null && x.tgChat != null && String(x.tgChat) === String(c.tgChat)) || (c.bizLink != null && x.bizLink != null && String(x.bizLink) === String(c.bizLink)) /* v577: comprobadas en tu chat privado */ || x.buyExtraOf === c.id || (c.buyExtraOf && (x.id === c.buyExtraOf || x.buyExtraOf === c.buyExtraOf));
+  return db.clients.filter((x) => fam(x) && !x.demo && !x.buyPend && x.status !== 'trash' && !(x.sub && x.sub.status === 'active' && !x.sub.cancelAt) && cpSameCtx(ctx, cpCtx(x)) && cpScreens(x, cpCtx(x)).includes(x.screens || 1))
+    .sort((a, b) => (a.id === c.id ? -1 : b.id === c.id ? 1 : String(a.expires).localeCompare(String(b.expires))));
+}
+function cpGroupItems(c, ids, months) {
+  const sib = cpSiblings(c), want = new Set(ids.map(Number)), out = [];
+  for (const x of sib) { if (!want.has(x.id)) continue; const op = cpOptions(x, cpCtx(x), x.screens || 1).find((y) => y.m === months); if (!op) return null; out.push({ cid: x.id, name: x.panelName, months, screens: x.screens || 1, price: op.price }); }
+  return out.length >= 2 && out.length === want.size ? out : null;
+}
 function cpOptions(c, ctx, scr) {
   const pr = ((ctx || cpCtx(c) || {}).cfg || {}).prices || {}, sc = scr || c.screens || 1;
   return OFFER_M(c).map((m) => ({ m, sc, price: Number(pr[`${m}-${sc}`]) || 0 })).filter((x) => x.price >= 0.5); // v449: solo hasta el tope de meses
@@ -12961,6 +13019,18 @@ const orderKey = (o) => { if (o.partnerId) { const p = db.users.find((x) => x.id
 /** Pago de un cliente confirmado: se renueva su cuenta una sola vez */
 async function cpPaid(o, via) {
   if (o.status === 'paid') return false;
+  if (o.group && !o.groupOf) { // v576: un pago para varias cuentas: cada una se renueva con su parte (y su recibo)
+    o.status = 'paid'; o.paidAt = new Date().toISOString(); o.isGroup = true;
+    const kids = [];
+    o.group.forEach((g, i) => { const k = { ...o, id: `${o.id}-${i + 1}`, clientId: g.cid, user: g.name, months: g.months, screens: g.screens, amount: g.price, groupOf: o.id, groupIdx: i, noAnim: i > 0, status: 'pending' }; delete k.group; delete k.isGroup; delete k.paidAt; delete k.num; delete k.url; delete k.mpMsgs; delete k.subId; kids.push(k); });
+    db.orders.unshift(...kids.slice().reverse());
+    for (const k of kids) { try { await cpPaid(k, `${via || ''} · pago conjunto ${o.id}`); } catch (e) { console.error('Pago conjunto:', e.message); } }
+    if (o.method === 'stripe' && !o.vendorId) feeLater(o);
+    const c0 = db.clients.find((x) => x.id === o.clientId);
+    if (c0 && c0.bizLink && !c0.tgChat && bizCn(c0.bizLink)) { const bch = /^-?\d+$/.test(c0.bizLink) ? Number(c0.bizLink) : c0.bizLink; const bx = bizSt()[String(c0.bizLink)]; if (bx) { bx.renMore = 0; bx.renTot = 0; } setTimeout(() => bizSeq(bch, async () => { { const cn = bizCn(bch); if (cn && animOn('renew')) await tgAnim(bch, 'renew', null, null, null, cn.id).catch(() => {}); } for (const k of kids) { const x = db.clients.find((y) => y.id === k.clientId); if (x) await receiptTg(x, k, bch).catch(() => {}); await bizWait(400); } await bizSend(bch, `🥳 <b>¡Listo! Ya están tus ${kids.length} cuentas renovadas</b> ✅\n\nGracias por seguir con nosotros 💙 ¡A disfrutar! 🍿`, undefined, null, { whole: true }); }), 3000); } // v577
+    if (c0 && c0.tgChat) setTimeout(() => tg('sendMessage', { chat_id: c0.tgChat, parse_mode: 'HTML', text: `🥳 <b>¡Listo! Ya están tus ${kids.length} cuentas renovadas</b> ✅\n\n${kids.map((k) => { const x = db.clients.find((y) => y.id === k.clientId); return `▫️ <b>${hEsc(k.user)}</b> · hasta el ${x ? rcFmtD(x.expires) : ''}`; }).join('\n')}\n\nGracias por seguir con nosotros 💙 ¡A disfrutar! 🍿` }).catch(() => {}), 8000);
+    return true;
+  }
   const c = db.clients.find((x) => x.id === o.clientId);
   o.status = 'paid'; o.paidAt = new Date().toISOString();
   db.receiptSeq = (db.receiptSeq || 0) + 1; o.num = `${o.paidAt.slice(0, 4)}-${String(db.receiptSeq).padStart(4, '0')}`; // nº de recibo
@@ -12996,7 +13066,7 @@ async function cpPaid(o, via) {
   o.expiresBefore = prev; o.expiresAfter = c.expires;
   libCheckLater(c);
   let soc = null;
-  const fe = vend ? 0 : feeSet(o); if (!vend && o.method === 'stripe') feeLater(o); // v392: comisión
+  const fe = vend ? 0 : feeSet(o); if (!vend && o.method === 'stripe' && !o.groupOf) feeLater(o); // v392: comisión
   const ptU = o.partnerId ? db.users.find((x) => x.id === o.partnerId) : null; /* v399: cobrado en el Stripe del socio */
   if (!vend && socOn() && socCfg().auto.clients) soc = socAdd({ kind: 'cobro', amount: r2(o.amount - fe), who: ptU ? socWhoPt(ptU) : o.manual ? socWho(db.users.find((x) => x.id === o.confirmedById), o.confirmedChat) : socCfg().online, desc: `${c.panelName} · ${MANUAL[o.method] ? MANUAL[o.method].t : 'tarjeta'}${ptU ? ` (Stripe de ${ptU.name})` : ''}${o.cycle ? ' (renovación automática)' : ''}${fe ? ` (cobrado ${o.amount.toFixed(2).replace('.', ',')} € − ${fe.toFixed(2).replace('.', ',')} € de comisión)` : ''}`, src: 'cliente', ref: o.id, at: o.paidAt });
   const howPaid = o.usdc ? `🪙 Pagado con ${usdcFmt(o.usdc.got || o.usdc.micro)} USDC (red Polygon) → a tu dirección ${String(o.usdc.addr || '').slice(0, 6)}…${String(o.usdc.addr || '').slice(-4)}` : MANUAL[o.method] ? `${MANUAL[o.method].i || '💶'} Pagado por ${MANUAL[o.method].t}` : o.ppapi ? '🅿️ Pagado con PayPal' : '💳 Pagado con tarjeta (Stripe)'; // v321: dónde te ha llegado el dinero
@@ -13004,11 +13074,11 @@ async function cpPaid(o, via) {
   if (ptU && ptU.partnerPay && ptU.partnerPay.err) { ptU.partnerPay.err = ''; ptFails.delete(ptU.id); } /* v399: vuelve a cobrar: fuera el aviso */
   if (ptU) notifyUser(ptU, `💳 Tu cliente ${c.panelName} te ha pagado ${o.amount.toFixed(2)} ${o.currency} en tu Stripe. Renovada hasta el ${c.expires.split('-').reverse().join('/')}.`); /* v399 */
   o.screensAfter = c.screens || 1; o.expiresFrom = base;
-  if (c.tgChat) { if (o.wasDemo && !c.buyExtraOf && animOn('family') && (o.famAnim = true)) tgAnim(c.tgChat, 'family').catch(() => {}).then(() => receiptTg(c, o)); else if (!o.wasDemo && !o.newBuy && animOn('renew')) tgAnim(c.tgChat, 'renew').catch(() => {}).then(() => receiptTg(c, o)); else receiptTg(c, o); } // v571: animación al renovar // v371: animación de bienvenida al nuevo cliente
-  if (!wasBuy && !o.wasDemo && !c.buyExtraOf && c.tgChat && aiInviteOk(c)) setTimeout(() => aiInvitePing(c, `Acaba de renovar su cuenta (${Number(o.months) === 1 ? '1 mes' : (Number(o.months) || '') + ' meses'}) y ya le ha llegado el recibo. Dale las gracias por seguir con nosotros, en una frase.`).catch((e) => console.error('IA (invitar):', e.message)), Number(process.env.AI_INV_WAIT_MS) || 90000); // v476
+  if (c.tgChat) { if (o.wasDemo && !c.buyExtraOf && animOn('family') && (o.famAnim = true)) tgAnim(c.tgChat, 'family').catch(() => {}).then(() => receiptTg(c, o)); else if (!o.wasDemo && !o.newBuy && !o.noAnim && animOn('renew')) tgAnim(c.tgChat, 'renew').catch(() => {}).then(() => receiptTg(c, o)); else receiptTg(c, o); if (!o.wasDemo && !o.newBuy) setTimeout(() => botRenNext(c, o).catch(() => {}), Number(process.env.BOT_NEXT_MS) || 6000); } // v571: animación al renovar · v575: ¿renovamos la otra? // v371: animación de bienvenida al nuevo cliente
+  if (!wasBuy && !o.wasDemo && !c.buyExtraOf && !o.groupOf && c.tgChat && aiInviteOk(c)) setTimeout(() => aiInvitePing(c, `Acaba de renovar su cuenta (${Number(o.months) === 1 ? '1 mes' : (Number(o.months) || '') + ' meses'}) y ya le ha llegado el recibo. Dale las gracias por seguir con nosotros, en una frase.`).catch((e) => console.error('IA (invitar):', e.message)), Number(process.env.AI_INV_WAIT_MS) || 90000); // v476
   for (const [bch, bx] of Object.entries(db.bizChats || {})) { // v563: estaba renovando por tu chat privado: le mandamos ahí el recibo y, si tiene más cuentas, la siguiente
-    if (!bx || !bx.ren || bx.ren.cid !== c.id || Date.now() - bx.ren.at > 24 * 3600000) continue;
-    delete bx.ren; const ch = /^-?\d+$/.test(bch) ? Number(bch) : bch;
+    if (!bx || !bx.ren || bx.ren.cid !== c.id || Date.now() - bx.ren.at > 24 * 3600000 || o.groupOf) continue;
+    delete bx.ren; o.bizRen = true; const ch = /^-?\d+$/.test(bch) ? Number(bch) : bch;
     setTimeout(() => { bizSeq(ch, async () => { { const cn = bizCn(ch), ak = o.wasDemo || o.newBuy ? 'family' : 'renew'; if (cn && animOn(ak)) await tgAnim(ch, ak, null, null, null, cn.id).catch(() => {}); } /* v573: la animación también aquí */ await receiptTg(c, o, ch); await bizWait(2500); if (bizMoreOn(bx)) await bizRenNext(ch); else if (bx.renTot >= 2) await bizRenAllDone(ch); }); }, Number(process.env.BIZ_RC_WAIT_MS) || 3000);
   }
   if (wasBuy && c.tgChat) setTimeout(() => buyWelcome(c, o).catch((e) => console.error('Alta (datos):', e.message)), 2500); // v358: sus datos, después del recibo
@@ -13319,29 +13389,36 @@ async function cpRoute(req, res, pathname) {
     for await (const ch of req) { size += ch.length; if (size > 2000) break; chunks.push(ch); }
     const fp = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
     if (!ctx) return cpPage(res, 200, 'Pago no disponible', '<h1>Pago no disponible</h1><p class="sub">Habla con tu proveedor para renovar.</p>');
-    const months = Number(fp.get('m')), scr = Number(fp.get('s')) || c.screens || 1;
-    const auto = fp.get('auto') === '1' && !!ctx.cfg.subs && !!ctx.key && !c.demo && !(c.sub && c.sub.status === 'active' && !c.sub.cancelAt);
-    const op = cpScreens(c, ctx).includes(scr) ? cpOptions(c, ctx, scr).find((x) => x.m === months) : null;
+    const months = Number(fp.get('m')); let scr = Number(fp.get('s')) || c.screens || 1;
+    const gids = String(fp.get('g') || '').split(',').map(Number).filter((n) => n > 0).slice(0, 20), group = gids.length ? cpGroupItems(c, gids, months) : null; // v576: varias cuentas, un pago
+    if (gids.length && !group) return cpPage(res, 400, 'Opción no válida', '<h1>No se han podido juntar esas cuentas</h1><p class="sub">Vuelve atrás y elige otra vez.</p>');
+    const gtot = group ? Math.round(group.reduce((n, x) => n + x.price, 0) * 100) / 100 : 0, gpack = group ? `${group.length} cuentas · ${months === 12 ? '1 año' : months + (months === 1 ? ' mes' : ' meses')}` : '';
+    if (group) scr = c.screens || 1;
+    const auto = !gids.length && fp.get('auto') === '1' && !!ctx.cfg.subs && !!ctx.key && !c.demo && !(c.sub && c.sub.status === 'active' && !c.sub.cancelAt);
+    const op = group ? { m: months, sc: scr, price: gtot } : cpScreens(c, ctx).includes(scr) ? cpOptions(c, ctx, scr).find((x) => x.m === months) : null;
     if (!op) return cpPage(res, 400, 'Opción no válida', '<h1>Esa opción ya no está</h1><p class="sub">Vuelve atrás y elige otra.</p>');
     const open = db.orders.filter((o) => o.clientId === c.id && o.status === 'pending' && Date.now() - Date.parse(o.created) < 3600000);
-    if (ctx.vendor) { const cost = costFor(ctx.vendor, months, scr, kindOfClient(c)); if (cost > ctx.vendor.credits && !ctx.vendor.allowNegative) { notifyUser(ctx.vendor, `⚠️ Tu cliente ${c.panelName} ha intentado pagar su renovación online, pero no tienes créditos suficientes (hacen falta ${cost}, tienes ${ctx.vendor.credits}). Recarga para que pueda pagar.`); return cpPage(res, 200, 'Pago no disponible', '<h1>Ahora mismo no se puede</h1><p class="sub">El pago online no está disponible en este momento. Inténtalo más tarde o habla con tu proveedor.</p>'); } }
+    if (ctx.vendor && group) { let gc = 0; try { for (const g of group) { const x = db.clients.find((y) => y.id === g.cid); gc += costFor(ctx.vendor, months, g.screens, kindOfClient(x)); } } catch { gc = Infinity; } if (gc > ctx.vendor.credits && !ctx.vendor.allowNegative) return cpPage(res, 200, 'Pago no disponible', '<h1>Ahora mismo no se pueden pagar todas juntas</h1><p class="sub">Renuévalas de una en una o habla con tu proveedor.</p>'); }
+    if (ctx.vendor && !group) { const cost = costFor(ctx.vendor, months, scr, kindOfClient(c)); if (cost > ctx.vendor.credits && !ctx.vendor.allowNegative) { notifyUser(ctx.vendor, `⚠️ Tu cliente ${c.panelName} ha intentado pagar su renovación online, pero no tienes créditos suficientes (hacen falta ${cost}, tienes ${ctx.vendor.credits}). Recarga para que pueda pagar.`); return cpPage(res, 200, 'Pago no disponible', '<h1>Ahora mismo no se puede</h1><p class="sub">El pago online no está disponible en este momento. Inténtalo más tarde o habla con tu proveedor.</p>'); } }
     if (open.length >= 5) return cpPage(res, 429, 'Espera un poco', '<h1>Espera un momento</h1><p class="sub">Tienes varios pagos sin terminar. Prueba de nuevo en un rato.</p>');
     const pay = String(fp.get('pay') || ''), mans = cpManual(ctx.cfg).filter((k) => !(k === 'paypal' && ctx.pp)), MT0 = { 1: '1 mes', 3: '3 meses', 6: '6 meses', 12: '1 año' };
     if (!pay && (mans.length || ctx.pp || ctx.usdc) && !auto) { // elegir cómo pagar
-      const hid = `<input type="hidden" name="m" value="${months}"><input type="hidden" name="s" value="${scr}">`;
+      const hid = `<input type="hidden" name="m" value="${months}"><input type="hidden" name="s" value="${scr}">${group ? `<input type="hidden" name="g" value="${gids.join(',')}">` : ''}`;
       const bt = (v, ic0, t, sm) => `<button class="op" name="pay" value="${v}"><span style="font-size:26px">${ic0}</span><span><b>${t}</b><small>${sm}</small></span></button>`;
-      return cpPage(res, 200, 'Cómo pagar', `<h1>¿Cómo quieres pagar?</h1><p class="sub">${MT0[months]} · ${scr} ${scr === 1 ? 'pantalla' : 'pantallas'} · <b>${H(money(op.price))}</b></p>
+      return cpPage(res, 200, 'Cómo pagar', `<h1>¿Cómo quieres pagar?</h1><p class="sub">${group ? `👥 <b>${group.length} cuentas</b> (${group.map((g) => H(g.name)).join(', ')}) · ${MT0[months]}` : `${MT0[months]} · ${scr} ${scr === 1 ? 'pantalla' : 'pantallas'}`} · <b>${H(money(op.price))}</b></p>
         <form method="post" action="/pagar/${c.id}-${H(c.payKey)}/checkout">${hid}${ctx.key ? bt('stripe', '💳', 'Tarjeta', 'Apple Pay, Google Pay… Se renueva al momento') : ''}${ctx.pp ? bt('ppapi', '🅿️', 'PayPal', 'Con tu cuenta PayPal o tarjeta. Se renueva al momento') : ''}${ctx.usdc ? bt('usdc', '🪙', 'USDC (red Polygon)', 'Desde tu cartera o tu exchange. Se renueva solo en 1-2 minutos') : ''}${mans.map((k) => bt(k, MANUAL[k].i, MANUAL[k].t, 'Se renueva en cuanto confirmemos tu pago')).join('')}</form>
         <p class="foot"><a href="/pagar/${c.id}-${H(c.payKey)}" style="color:#7dd3fc">← Volver</a></p>`);
     }
     if (pay === 'usdc' && ctx.usdc) { // v311: USDC en Polygon, directo a tu cartera; el panel lo ve llegar y renueva solo
       let q; try { q = await usdcQuote(op.price, cur); } catch (e) { return cpPage(res, 503, 'No disponible', `<h1>Ahora mismo no se puede pagar con USDC</h1><p class="sub">${H(e.message)} Prueba en unos minutos o elige otra forma de pago.</p><p class="foot"><a href="/pagar/${c.id}-${H(c.payKey)}" style="color:#7dd3fc">← Volver</a></p>`); }
       const o = { id: 'C' + Date.now().toString(36).toUpperCase() + crypto.randomBytes(3).toString('hex').toUpperCase(), kind: 'client', clientId: c.id, vendorId: null, userId: null, user: c.panelName, credits: 0, months, screens: scr, amount: op.price, currency: cur, method: 'usdc', usdc: { micro: '', addr: ctx.usdc.addr, rate: q.rate, exp: new Date(Date.now() + 60 * 60000).toISOString() }, status: 'pending', created: new Date().toISOString(), pack: `${months} ${months === 1 ? 'mes' : 'meses'} · ${scr} ${scr === 1 ? 'pantalla' : 'pantallas'}`, wasDemo: !!c.demo };
+      if (group) { o.group = group; o.pack = gpack; o.screens = c.screens || 1; } // v576
       await lock(async () => { o.usdc.micro = usdcUnique(q.micro); o.ref = o.id.slice(-6); db.orders.unshift(o); if (db.orders.length > 3000) db.orders.length = 3000; saveDb(); });
       res.writeHead(303, { Location: `/pagar/${c.id}-${c.payKey}?o=${o.id}`, 'Cache-Control': 'no-store' }); return res.end();
     }
     if (MANUAL[pay] && mans.includes(pay)) {
       const o = { id: 'C' + Date.now().toString(36).toUpperCase() + crypto.randomBytes(3).toString('hex').toUpperCase(), kind: 'client', clientId: c.id, vendorId: ctx.vendor ? ctx.vendor.id : null, userId: null, user: c.panelName, credits: 0, months, screens: scr, amount: op.price, currency: cur, method: pay, manual: true, status: 'pending', created: new Date().toISOString(), pack: `${months} ${months === 1 ? 'mes' : 'meses'} · ${scr} ${scr === 1 ? 'pantalla' : 'pantallas'}` };
+      if (group) { o.group = group; o.pack = gpack; o.screens = c.screens || 1; } // v576
       o.ref = o.id.slice(-6);
       await lock(async () => { db.orders.unshift(o); if (db.orders.length > 3000) db.orders.length = 3000; saveDb(); });
       mpAsk(o, true).then(() => lock(async () => saveDb())).catch(() => {}); // aviso ya: por si el cliente paga y no vuelve a pulsar «Ya he pagado»
@@ -13349,6 +13426,7 @@ async function cpRoute(req, res, pathname) {
     }
     if (pay === 'ppapi' && ctx.pp) {
       const o = { id: 'C' + Date.now().toString(36).toUpperCase() + crypto.randomBytes(3).toString('hex').toUpperCase(), kind: 'client', clientId: c.id, vendorId: ctx.vendor ? ctx.vendor.id : null, userId: null, user: c.panelName, credits: 0, months, screens: scr, amount: op.price, currency: cur, method: 'paypal', ppapi: true, status: 'pending', created: new Date().toISOString(), pack: `${months} ${months === 1 ? 'mes' : 'meses'} · ${scr} ${scr === 1 ? 'pantalla' : 'pantallas'}` };
+      if (group) { o.group = group; o.pack = gpack; o.screens = c.screens || 1; } // v576
       const base = siteBase() || panelBase(req);
       let ord;
       try {
@@ -13363,6 +13441,7 @@ async function cpRoute(req, res, pathname) {
     }
     if (!ctx.key) return cpPage(res, 400, 'Elige otra forma', '<h1>Esa forma de pago no está</h1><p class="sub">Vuelve atrás y elige otra.</p>');
     const o = { id: 'C' + Date.now().toString(36).toUpperCase() + crypto.randomBytes(3).toString('hex').toUpperCase(), kind: 'client', clientId: c.id, vendorId: ctx.vendor ? ctx.vendor.id : null, partnerId: ctx.partner ? ctx.partner.id : null, userId: null, user: c.panelName, credits: 0, months, screens: scr, amount: op.price, currency: cur, method: 'stripe', status: 'pending', created: new Date().toISOString(), pack: `${months} ${months === 1 ? 'mes' : 'meses'} · ${scr} ${scr === 1 ? 'pantalla' : 'pantallas'}${auto ? ' · automática' : ''}`, auto };
+    if (group) { o.group = group; o.pack = gpack; o.screens = c.screens || 1; } // v576
     const base = siteBase() || panelBase(req), back = `${base}/pagar/${c.id}-${c.payKey}?o=${o.id}`;
     let ss;
     try {
@@ -13370,7 +13449,7 @@ async function cpRoute(req, res, pathname) {
         'subscription_data[metadata][client]': String(c.id), 'subscription_data[metadata][months]': String(months), 'subscription_data[metadata][screens]': String(scr), 'subscription_data[metadata][order]': o.id } : {};
       ss = await stripeCall('POST', '/v1/checkout/sessions', {
         ...subPart, mode: auto ? 'subscription' : 'payment', 'line_items[0][quantity]': '1', 'line_items[0][price_data][currency]': cur.toLowerCase(), 'line_items[0][price_data][unit_amount]': String(Math.round(op.price * 100)),
-        'line_items[0][price_data][product_data][name]': `${String(ctx.cfg.desc || 'Suscripción').slice(0, 60)} · ${months} ${months === 1 ? 'mes' : 'meses'} · ${scr} ${scr === 1 ? 'pantalla' : 'pantallas'}`,
+        'line_items[0][price_data][product_data][name]': group ? `${String(ctx.cfg.desc || 'Suscripción').slice(0, 60)} · ${gpack}` : `${String(ctx.cfg.desc || 'Suscripción').slice(0, 60)} · ${months} ${months === 1 ? 'mes' : 'meses'} · ${scr} ${scr === 1 ? 'pantalla' : 'pantallas'}`,
         client_reference_id: o.id, 'metadata[order]': o.id, 'metadata[client]': String(c.id), success_url: back, cancel_url: `${base}/pagar/${c.id}-${c.payKey}?cancelado=1`,
       }, ctx.key);
     } catch (e0) { /* v399: si falla el Stripe del socio, se cobra con el tuyo para que el cliente pueda pagar */
@@ -13395,7 +13474,7 @@ async function cpRoute(req, res, pathname) {
     }
     if (o && o.usdc && o.status === 'pending') { // v311: instrucciones del pago en USDC (la página se actualiza sola)
       const MT1 = { 1: '1 mes', 3: '3 meses', 6: '6 meses', 12: '1 año' }, amt = usdcFmt(o.usdc.micro), late = Date.now() > Date.parse(o.usdc.exp);
-      const plan = `<div class="acc"><div class="acc-r"><div><small>Plan</small><b>${MT1[o.months] || o.months + ' meses'}</b></div><div><small>Pantallas</small><b>${o.screens || 1}</b></div><div><small>Precio</small><b>${H(money(o.amount))}</b></div></div></div>`;
+      const plan = `<div class="acc"><div class="acc-r"><div><small>Plan</small><b>${MT1[o.months] || o.months + ' meses'}</b></div>${o.group ? `<div><small>Cuentas</small><b>${o.group.length}</b></div>` : `<div><small>Pantallas</small><b>${o.screens || 1}</b></div>`}<div><small>Precio</small><b>${H(money(o.amount))}</b></div></div></div>`;
       if (late) return cpPage(res, 200, 'Pago caducado', `<div class="big">⌛</div><h1>Este pago ha caducado</h1><p class="sub">Han pasado más de 60 minutos. Si ya enviaste los USDC, no te preocupes: en cuanto lleguen se renueva tu cuenta igual. Si no, vuelve a empezar para tener el precio al día.</p>${plan}<meta http-equiv="refresh" content="30"><p class="foot"><a href="/pagar/${c.id}-${H(c.payKey)}" style="color:#7dd3fc">← Volver a empezar</a></p>`);
       const mins = Math.max(1, Math.round((Date.parse(o.usdc.exp) - Date.now()) / 60000));
       return cpPage(res, 200, 'Paga con USDC', `<h1>🪙 Paga con USDC</h1>${plan}
@@ -13410,7 +13489,7 @@ async function cpRoute(req, res, pathname) {
     }
     if (o && o.manual && o.status === 'pending') {
       const mc = mpCfg(o), amt = H(money(o.amount)), ref = `<b class="code">${H(o.ref)}</b>`, MT1 = { 1: '1 mes', 3: '3 meses', 6: '6 meses', 12: '1 año' };
-      const plan = `<div class="acc"><div class="acc-r"><div><small>Plan</small><b>${MT1[o.months] || o.months + ' meses'}</b></div><div><small>Pantallas</small><b>${o.screens || 1}</b></div><div><small>A pagar</small><b>${amt}</b></div></div></div>`;
+      const plan = `<div class="acc"><div class="acc-r"><div><small>Plan</small><b>${MT1[o.months] || o.months + ' meses'}</b></div>${o.group ? `<div><small>Cuentas</small><b>${o.group.length}</b></div>` : `<div><small>Pantallas</small><b>${o.screens || 1}</b></div>`}<div><small>A pagar</small><b>${amt}</b></div></div></div>`;
       if (o.claimed) return cpPage(res, 200, 'Comprobando tu pago', `<div class="big">⏳</div><h1>¡Gracias! Estamos comprobando tu pago</h1><p class="sub">Nos ha llegado tu aviso del pago por <b>${MANUAL[o.method].t}</b>. En cuanto lo confirmemos, tu cuenta se ${o.wasDemo || c.demo ? 'activa' : 'renueva'} sola y te llega el recibo por Telegram.</p>${plan}<p class="foot">Esta página se actualiza sola. Puedes cerrarla sin miedo.</p><meta http-equiv="refresh" content="30">`);
       let how = '';
       if (o.method === 'bizum') how = `<p class="sub">1️⃣ Abre la app de tu banco y haz un <b>Bizum</b> de <b>${amt}</b> a este número:</p><p style="text-align:center;margin:8px 0 14px"><b class="code" style="font-size:26px">${H(mc.bizum || '')}</b></p><p class="sub">2️⃣ En el concepto escribe: ${ref}</p>`;
@@ -13419,6 +13498,7 @@ async function cpRoute(req, res, pathname) {
       return cpPage(res, 200, 'Paga con ' + MANUAL[o.method].t, `<h1>${MANUAL[o.method].i} Paga con ${MANUAL[o.method].t}</h1>${plan}${how}<p class="sub">3️⃣ Cuando lo hayas enviado, pulsa aquí:</p><form method="post" action="/pagar/${c.id}-${H(c.payKey)}/hecho"><input type="hidden" name="o" value="${H(o.id)}"><button class="op" style="justify-content:center;border:0;background:linear-gradient(90deg,#22c55e,#0ea5e9)"><b>✅ Ya he pagado</b></button></form><p class="foot">Tu cuenta se ${c.demo ? 'activa' : 'renueva'} sola en cuanto confirmemos el pago.<br><a href="/pagar/${c.id}-${H(c.payKey)}" style="color:#7dd3fc">← Elegir otra forma de pago</a></p>`);
     }
     if (o && o.status === 'rejected') return cpPage(res, 200, 'Pago no confirmado', `<div class="big">😕</div><h1>No hemos podido confirmar este pago</h1><p class="sub">Si ya lo enviaste, ${o.vendorId ? 'habla con tu proveedor' : 'escríbenos'} y lo revisamos. Concepto: <b class="code">${H(o.ref || '')}</b></p><p class="foot"><a href="/pagar/${c.id}-${H(c.payKey)}" style="color:#7dd3fc">Volver a mi cuenta</a></p>`);
+    if (o && o.status === 'paid' && o.group) return cpPage(res, 200, 'Pago recibido', `<div class="big">✅</div><h1 class="ok">¡Pago recibido!</h1><p class="sub">Gracias, ${H(c.panelName)}. Ya están renovadas tus <b>${o.group.length} cuentas</b>:</p><div class="acc">${o.group.map((g) => { const x = db.clients.find((y) => y.id === g.cid); return `<div class="acc-h"><span>✅ ${H(g.name)}</span><b>${x ? H(fmtD(x.expires)) : ''}</b></div>`; }).join('')}</div><p class="sub">Te llega el recibo de cada una por Telegram. No tienes que hacer nada más 🍿</p>`); // v576
     if (o && o.status === 'paid') return cpPage(res, 200, 'Pago recibido', `<div class="big">✅</div><h1 class="ok">¡Pago recibido!</h1><p class="sub">Gracias, ${H(c.panelName)}. Tu cuenta está ${o.wasDemo ? 'activada' : 'renovada'} hasta el <b>${H(fmtD(c.expires))}</b>. ${o.newBuy ? '📲 Abre Telegram: ya te hemos mandado tu usuario, tu contraseña y cómo empezar.' : 'No tienes que hacer nada más: sigue viendo como siempre.'}${o.auto ? '<br><br>🔁 La renovación automática está activa: se cobrará sola cada periodo. Puedes cancelarla cuando quieras desde este mismo enlace.' : ''}</p><a class="btn2" href="/pagar/${c.id}-${H(c.payKey)}/recibo/${H(o.id)}">🧾 Ver mi recibo</a><p class="foot"><a href="/pagar/${c.id}-${H(c.payKey)}" style="color:#7dd3fc">Ver mi cuenta</a></p>`);
     if (o) return cpPage(res, 200, 'Comprobando', `<div class="big">⏳</div><h1>Comprobando tu pago…</h1><p class="sub">Puede tardar unos segundos. Si ya has pagado, esta página se actualizará sola.</p><meta http-equiv="refresh" content="4">`);
   }
@@ -13458,7 +13538,24 @@ async function cpRoute(req, res, pathname) {
   const tcfg = db.settings.notices.telegram, tgOk = tcfg.on !== false && tcfg.token && /^[A-Za-z0-9_]{3,40}$/.test(String(tcfg.bot || ''));
   const tgBox = tgOk ? (c.tgChat ? '<p class="note">🔔 Tienes los avisos de Telegram activados.</p>' : `<h2>🔔 Avisos gratis por Telegram</h2><p class="sub">Te avisamos antes de que caduque tu cuenta y te llega tu recibo al pagar.</p><a class="btn2" href="tg://resolve?domain=${H(tcfg.bot)}&amp;start=${H(tgCode(c))}">✈️ Activar avisos en Telegram</a><p class="sub" style="margin-top:8px">Se abre Telegram: pulsa «INICIAR».</p><p class="sub" style="margin-top:4px;font-size:13px">¿No se abre? <a href="https://t.me/${H(tcfg.bot)}?start=${H(tgCode(c))}" style="color:#7dd3fc">Prueba con este otro enlace</a> o busca <b>@${H(tcfg.bot)}</b> en Telegram y escríbele <b>/start ${H(tgCode(c))}</b>.</p>`) : '';
   /* v245: el botón abre directamente la app de Telegram (tg://). Así funciona también dentro del navegador de Telegram, donde el enlace t.me a veces da error */
-  return cpPage(res, 200, 'Mi cuenta', `<h1>Hola, ${H(c.panelName)} 👋</h1><p class="sub">${state}</p>${flash}${c.buyPend ? '' : card}${renew}${renew ? '<p class="foot" style="margin-top:10px">Al pagar aceptas las <a href="/condiciones" style="color:#9fb6c2">condiciones</a>: tu cuenta se activa al momento y <b>no admite devoluciones</b>.</p>' : ''}${c.demo || c.buyPend ? revHtml() : ''}${c.buyPend ? '' : tgBox + app + guide}${help}`); // v358: al comprar desde el bot, solo el plan (Telegram ya lo tiene)
+  // v576: «Renovar todas mis cuentas» (un solo pago). Sin JavaScript: marcas, «Actualizar» y eliges el tiempo con el total ya calculado
+  const sib = ctx && !c.buyPend && !c.demo ? cpSiblings(c) : [];
+  if (q.get('todas') && sib.length >= 2) {
+    const MTg = { 1: '1 mes', 3: '3 meses', 6: '6 meses', 12: '1 año' };
+    let sel = (q.get('go') ? q.getAll('c') : String(q.get('g') || '').split(',')).map(Number).filter((n) => sib.some((x) => x.id === n));
+    if (!q.get('g') && !q.get('go')) { sel = sib.filter((x) => x.id === c.id || x.status !== 'active' || diffDays(x.expires, today()) <= 10).map((x) => x.id); if (sel.length < 2) sel = sib.map((x) => x.id); }
+    const chosen = sib.filter((x) => sel.includes(x.id));
+    const ms = [1, 3, 6, 12].filter((m) => chosen.length && chosen.every((x) => cpOptions(x, cpCtx(x), x.screens || 1).some((y) => y.m === m)));
+    const tot = (m) => Math.round(chosen.reduce((n, x) => n + cpOptions(x, cpCtx(x), x.screens || 1).find((y) => y.m === m).price, 0) * 100) / 100;
+    const rows = sib.map((x) => { const d = diffDays(x.expires, today()); return `<label class="auto"><input type="checkbox" name="c" value="${x.id}"${sel.includes(x.id) ? ' checked' : ''}><span><b>${H(x.panelName)}</b><small>${x.screens || 1} ${(x.screens || 1) === 1 ? 'pantalla' : 'pantallas'} · ${x.status !== 'active' || d < 0 ? '⛔ caducada' : d === 0 ? '⏰ caduca hoy' : `vence el ${H(fmtD(x.expires))}`}</small></span></label>`; }).join('');
+    const pick = chosen.length >= 2 && ms.length ? `<p class="lbl">¿Cuánto tiempo para las ${chosen.length}?</p><form method="post" action="/pagar/${c.id}-${H(c.payKey)}/checkout"><input type="hidden" name="g" value="${chosen.map((x) => x.id).join(',')}">${ms.map((m) => `<button class="op${m === 3 ? ' best' : ''}" name="m" value="${m}"><span><b>${MTg[m]}</b><small>${chosen.length} cuentas · cada una con sus pantallas</small></span><span class="p">${H(money(tot(m)))}</span></button>`).join('')}</form>`
+      : '<p class="note">Marca al menos 2 cuentas y pulsa «Actualizar».</p>';
+    return cpPage(res, 200, 'Renovar todas', `<h1>👥 Renovar todas tus cuentas</h1><p class="sub">Marca las que quieres renovar, pulsa <b>«Actualizar»</b> y elige el tiempo. Cada cuenta mantiene sus pantallas y <b>pagas una sola vez</b> ✨</p>
+      <form method="get" action="/pagar/${c.id}-${H(c.payKey)}"><input type="hidden" name="todas" value="1">${rows}<button class="btn2" name="go" value="1" style="width:100%;margin:6px 0 4px">🔄 Actualizar</button></form>
+      ${pick}<p class="foot"><a href="/pagar/${c.id}-${H(c.payKey)}" style="color:#7dd3fc">← Renovar solo esta cuenta</a></p>`);
+  }
+  const allBox = sib.length >= 2 ? `<a class="btn2" href="/pagar/${c.id}-${H(c.payKey)}?todas=1" style="display:block;text-align:center;margin:10px 0">👥 Renovar mis ${sib.length} cuentas juntas · un solo pago</a>` : '';
+  return cpPage(res, 200, 'Mi cuenta', `<h1>Hola, ${H(c.panelName)} 👋</h1><p class="sub">${state}</p>${flash}${c.buyPend ? '' : card}${allBox}${renew}${renew ? '<p class="foot" style="margin-top:10px">Al pagar aceptas las <a href="/condiciones" style="color:#9fb6c2">condiciones</a>: tu cuenta se activa al momento y <b>no admite devoluciones</b>.</p>' : ''}${c.demo || c.buyPend ? revHtml() : ''}${c.buyPend ? '' : tgBox + app + guide}${help}`); // v358: al comprar desde el bot, solo el plan (Telegram ya lo tiene)
 }
 /* Cobro a clientes de cada reseller o subreseller: sus precios y su propio Stripe */
 const myCp = (me) => (me.clientPay = { on: false, desc: 'Suscripción', prices: {}, key: '', whsec: '', ...(me.clientPay || {}) });
@@ -16886,6 +16983,8 @@ AI_FIXED.push(
   { re: /\b(cambiar|cambio|cambiarme|modificar|poner otra|nueva) (de |la |mi )*(contrasena|clave|password)\b|\b(contrasena|clave|password) (nueva|distinta|diferente)\b/, ok: (r) => /motivo|por qu[eé]|raz[oó]n/i.test(r),
     t: '🔐 ¡Claro! El cambio de contraseña lo hacemos **nosotros** (el bot no puede) 😊\n\n¿Me cuentas el **motivo**? Por ejemplo, que no la recuerdas o que quieres una más segura. Así se lo paso al equipo con todo y te la cambian 🙌' },
 );
+const AI_FIXED_NAMES = ['💸 Pide que le devuelvan el dinero', '🎁 Quiere otra prueba gratis', '🔑 Quiere solo el token de la nube', '🏠 ¿Alquiláis el servicio? / pocos clientes', '📈 Mínimo de créditos (revendedor)', '📺 Pantallas que puede dar (revendedor)', '🙌 Quiere ser revendedor', '🔐 Quiere cambiar su contraseña'];
+route('GET', '/api/ai/fixed', SUPER, () => ({ list: AI_FIXED.map((f, i) => ({ name: AI_FIXED_NAMES[i] || 'Respuesta fija ' + (i + 1), text: f.t })) })); // v579: para verlas en «IA y asistentes»
 function aiFix(text, reply, tools, hist) {
   const n = tkNorm(text), r = String(reply || '');
   const f = AI_FIXED.find((x) => x.re.test(n));
@@ -16968,6 +17067,9 @@ function aiLibro(kind) {
   L.push('- REVENDEDOR · «¿Tengo que recargar un mínimo de créditos?» → Sí: la primera recarga para abrir el panel son 30 créditos, y después un mínimo de 12 créditos al mes (es como vender una cuenta anual al mes). Lo recomendable es pagar con USDC; con tarjeta también vale. NO digas qué pasa si un mes no recarga (eso lo lleva el dueño).');
   L.push('- «Quiero solo el token de la nube para montarlo yo» → En el MISMO mensaje: el token son 300 € al mes y da igual cuántos clientes tengas (de 1 a 4 servidores; cada plataforma cuenta como un servidor). Pregúntale con botones en cuántos servidores lo va a poner (si son 5 o más, el precio lo hace el dueño a medida). Ofrécele también el panel monitor como opción 2 (25 €/mes, +15 € por cada plataforma más) y recuérdale que lo recomendable es pagar con USDC.');
   L.push('- «¿Alquiláis el servicio? Tengo pocos clientes» → El servicio es NUESTRO. Con pocos clientes hay 2 caminos, dile los dos CON PRECIO y que elija con botones: 1) Revender nuestras cuentas con tu propio panel: 30 créditos para empezar y luego mínimo 12 al mes. 2) Montar tu propio servidor con nosotros: nube 100 € al mes por servidor, montaje 60 € (una vez) y mantenimiento 30 €/mes; si le interesa, calcular_presupuesto o la hoja del acuerdo. Tenemos unos 450 TB en español que se actualizan todos los días.');
+  L.push('- VARIAS CUENTAS DE GOLPE (v576): si un cliente tiene varias cuentas, puede pagarlas TODAS JUNTAS con un solo pago: en su página de pago sale «👥 Renovar mis N cuentas juntas» (marca las que quiere, elige el tiempo y paga una vez; cada cuenta mantiene sus pantallas y le llega el recibo de cada una). Si prefiere, también puede ir de una en una.');
+  L.push('- Para pagar varias juntas usa boton_pago con todas: true (sale el botón «Renovar las N juntas»).');
+  L.push('- AÑADIR UNA CUENTA AL BOT (v575): si tiene otra cuenta que no le sale en su bot, dile que toque «🔗 Añadir una cuenta que ya tengo» en el menú del bot y escriba su usuario y contraseña (el bot borra ese mensaje). Después de pagar una cuenta, el bot ya le pregunta solo si quiere renovar las otras.');
   L.push('- «Lo quiero, contrato ya 1 pantalla» → contratar con 1 pantalla, dile que toque el botón, elige el plan, paga y la cuenta se crea sola al momento; lo recomendable es USDC (tarjeta también vale). No le ofrezcas la prueba.');
   L.push('', "▸ ESTILO Y CÓMO PREGUNTAR");
   L.push('- ESTILO: trata de tú (si el cliente te habla de usted, contéstale de usted). Usa MUCHOS emojis, alegres y que vengan a cuento (🎬🍿🎉🙌😊👇🔥✨…), en casi todas las frases, sin que cueste leer. No firmes los mensajes: ni «Equipo Serviparte» ni nada.');
@@ -17004,7 +17106,7 @@ const AI_TOOLS = [
   { name: 'ver_cuenta', d: 'Mira las cuentas del cliente: plataforma, servidor, estado, caducidad, días que le quedan, pantallas, si se renueva sola, si su servidor está caído o ha cambiado de dirección, y sus fallos y peticiones pendientes. No devuelve contraseñas.', p: {} },
   { name: 'mostrar', d: 'Le envía al cliente una ficha del bot con botones. renovar: enlace de pago seguro para renovar. precios: tarifas. datos: su usuario y contraseña para entrar (se los manda el panel, tú no los ves). pantallas: aparatos conectados y cerrar los que sobran. guia: cómo poner la app en la tele o el móvil. servidor: cómo está su servidor. novedades: lo último que ha llegado. invitar: invitar a un amigo. mis_peticiones: cómo va lo que ha pedido. calidad: calidad de imagen. menu: menú principal. otra_cuenta: contratar otra cuenta para otra persona. video: el vídeo corto «Así funciona» (para quien pregunta cómo funciona o qué es esto). regalo: regalar una prueba gratis a un amigo. perfiles: por qué no hay perfiles y cómo van los favoritos. cambio_servidor: cómo cambiarse de servidor (con botón para pedirlo). paso_a_paso: le enseña a renovar o contratar paso a paso. buscar: cómo buscar pelis y series. mi_cuenta: su ficha (días que le quedan, cuándo vence, pantallas, contenido). ayuda: ayuda y soporte técnico (menú de ayuda). algo_no_funciona: elegir qué le falla (no carga, se corta, error…) y arreglarlo. moonfin: cómo instalar Moonfin paso a paso. downloader: cómo instalar Emby con Downloader (códigos). iniciar_sesion: cómo iniciar sesión (dirección del servidor y su usuario). donde_ver: en qué aparatos se ve y con qué app. factura: le manda su factura virtual (el recibo de su último pago, con el botón «Ver recibo completo»).', p: { opcion: { type: 'string', enum: Object.keys(AI_SHOW) } }, req: ['opcion'] },
   { name: 'ver_precios', d: 'Los precios de verdad (por pantallas y meses, con lo que sale al mes y lo que ahorra), las pantallas que tiene ahora, los meses recomendados y la promoción activa si la hay. Úsala cuando pregunte precios, qué plan le conviene, o quiera más pantallas o más tiempo.', p: {} },
-  { name: 'boton_pago', d: 'Pone debajo de tu mensaje el botón «Renovar ahora» con su enlace de pago seguro (tarjeta o cripto). Úsalo cuando quiera renovar, pagar o su cuenta esté caducada. Si ha dicho cuántos meses (y pantallas), pásalos: el plan sale YA MARCADO en su página de pago y te devuelvo el precio exacto para que se lo digas.', p: { meses: { type: 'integer', description: 'Meses que quiere: 1, 3, 6 o 12 (si lo ha dicho)' }, pantallas: { type: 'integer', description: 'Pantallas (si lo ha dicho; si no, las que ya tiene)' } } },
+  { name: 'boton_pago', d: 'Pone debajo de tu mensaje el botón «Renovar ahora» con su enlace de pago seguro (tarjeta o cripto). Úsalo cuando quiera renovar, pagar o su cuenta esté caducada. Si ha dicho cuántos meses (y pantallas), pásalos: el plan sale YA MARCADO en su página de pago y te devuelvo el precio exacto para que se lo digas.', p: { meses: { type: 'integer', description: 'Meses que quiere: 1, 3, 6 o 12 (si lo ha dicho)' }, pantallas: { type: 'integer', description: 'Pantallas (si lo ha dicho; si no, las que ya tiene)' }, todas: { type: 'boolean', description: 'true si quiere renovar VARIAS cuentas suyas de golpe (un solo pago)' } } },
   { name: 'preguntar_opciones', d: 'Pon debajo de tu mensaje 2 a 4 botones con las respuestas posibles, para que el cliente toque una en vez de escribir. Úsala SIEMPRE que le hagas elegir entre opciones (por ejemplo: «Que me lo montéis vosotros» / «Lo monto yo»). Escribe las opciones desde el punto de vista del cliente, claras y sin «tú» ni «yo» sueltos.', p: { opciones: { type: 'array', items: { type: 'string' }, description: '2 a 4 opciones cortas (máximo 40 letras), como las diría el cliente' } }, req: ['opciones'] },
   { name: 'diagnostico_cortes', d: 'Mira por dentro por qué le corta: cómo va su servidor ahora, qué está viendo y en qué aparato, si se está convirtiendo y por qué, su prueba de velocidad, si hay una versión más ligera de esa peli, los arreglos que tocan y lo que mejor ha funcionado antes en casos iguales. Úsala SIEMPRE que se queje de cortes, parones, que se queda cargando o va lento, antes de proponer nada.', p: {} },
   { name: 'apuntar_solucion', d: 'Apunta qué le has propuesto y si le ha funcionado, para aprender. Llámala con estado «probando» cuando le propongas un arreglo, y con «funciono» o «no_funciono» cuando te diga si mejora.', p: { arreglo: { type: 'string', description: 'El arreglo en pocas palabras (p. ej. «calidad a 1080p», «cable de red», «cambiar subtítulos», «reinstalar la app», «versión 1080p de la peli»)' }, estado: { type: 'string', enum: ['probando', 'funciono', 'no_funciono'] } }, req: ['arreglo', 'estado'] },
@@ -17069,6 +17171,7 @@ async function aiTool(name, a, chat, list, msg, st, text) {
   if (name === 'boton_pago') {
     const acc = list.filter((x) => !x.buyPend && (x.status !== 'trash' || (x.demo && x.trashReason === 'Demo terminada')) && tkPayUrl(x)).sort((p, q) => String(p.expires).localeCompare(String(q.expires)))[0];
     if (!acc) { await botReply(chat, 'renovar', list); return sent('cómo renovar (aquí no hay pago online: lo hace su proveedor o el equipo)'); }
+    if (a && a.todas) { const sb = cpSiblings(acc); if (sb.length >= 2 && siteBase()) { st.kb.push([{ text: `👥 Renovar las ${sb.length} juntas · un solo pago`, url: cpLink(acc) + '?todas=1', style: 'success' }]); return `Listo: debajo le sale el botón «Renovar las ${sb.length} juntas» (${sb.map((x) => x.panelName).join(', ')}). Ahí marca las que quiere, elige el tiempo, ve el total y paga UNA vez (USDC lo recomendable, o tarjeta). Cada cuenta mantiene sus pantallas y le llega el recibo de cada una. Díselo así.`; } } // v577
     let url = tkPayUrl(acc), plan = ''; // v561: con el plan ya marcado (meses y pantallas) y su precio
     try { const m = Math.round(Number(a && a.meses) || 0), ctx = cpCtx(acc), scs = cpScreens(acc, ctx), sc0 = Math.round(Number(a && a.pantallas) || 0) || acc.screens || 1, sc = scs.includes(sc0) ? sc0 : scs.includes(acc.screens || 1) ? (acc.screens || 1) : scs[0];
       if (m) { const o = cpOptions(acc, ctx, sc).find((x) => x.m === m); if (o) { url += `?m=${m}&s=${sc}`; plan = `${m === 12 ? '1 año' : m === 1 ? '1 mes' : m + ' meses'}, ${sc} ${sc === 1 ? 'pantalla' : 'pantallas'}: ${Number(o.price).toLocaleString('es-ES', { style: 'currency', currency: ((ctx || {}).cfg || {}).currency || 'EUR' })}`; } else plan = `(no hay plan de ${m} meses con ${sc} pantallas; que lo elija en la página)`; } } catch { /* sin plan marcado */ }
