@@ -2763,7 +2763,7 @@ const pubUser = (u) => ({
   canCreateSubs: u.canCreateSubs !== false, subCost: u.subCost || 0,
   twoFa: !!(u.totp && u.totp.on), tgLinked: !!u.tgChat, home: u.home || '',
   perms: permsOf(u), owner: isOwner(u), payTo: u.payTo || null, useCredits: u.role === 'admin' && !!u.useCredits, tech: !!u.tech, email: u.email || '', currency: u.currency || 'EUR', xtreme: u.xtreme || null,
-  partner: !!u.partner, partnerPay: u.partner ? ptPayOut(u) : null, noticeMine: !!u.noticeMine, /* v399 */ rbOn: !!(u.rb && u.rb.on), /* v590 */
+  partner: !!u.partner, partnerPay: u.partner ? ptPayOut(u) : null, noticeMine: !!u.noticeMine, /* v399 */ rbOn: !!(u.rb && u.rb.on), /* v590 */ k4Off: u.k4Off || [], /* v592 */
 });
 /* v399: estado del Stripe del socio (nunca la clave) */
 function ptPayOut(u) { const p = u.partnerPay || {}; return { on: p.on !== false, hasKey: !!p.key, hasWh: !!p.whsec, secret: /^sk_/.test(p.key || ''), hookAuto: !!p.whId, hookErr: p.hookErr || '', testOk: p.testOk || null, testHook: p.testHook || null, testPending: !!p.testSid && !p.testOk, twoFa: !!(u.totp && u.totp.on), live: /_live_/.test(p.key || ''), acct: p.acct || '', checkedAt: p.checkedAt || null, err: p.err || '', webhook: siteBase() ? `${siteBase()}/api/pay/stripe/webhook/p${u.id}` : '', clients: db.clients.filter((c) => c.ownerId === u.id && c.status !== 'trash').length, active: !!partnerOf(u) }; }
@@ -2834,6 +2834,10 @@ function serversFor0(me) {
   const vis = visibleOwners(me), used = new Set(db.clients.filter((c) => c.status !== 'trash' && (!vis || vis.has(c.ownerId))).map((c) => c.serverId));
   return db.servers.filter((x) => ids.includes(x.id) || used.has(x.id));
 }
+/** v592: servidores donde este vendedor NO puede dar 4K (lo decides tú al crearlo; el subreseller hereda lo de su reseller) */
+function k4OffOf(u) { if (!u || isStaff(u)) return []; const p = u.parentId ? db.users.find((x) => x.id === u.parentId) : null; return [...new Set([...(u.k4Off || []), ...((p && !isStaff(p) && p.k4Off) || [])])]; }
+const k4Allowed = (u, s) => !s || !k4OffOf(u).includes(s.id);
+function assertK4(u, s, q, prevQ) { if (q === 'k4' && prevQ !== 'k4' && !k4Allowed(u, s)) throw new HttpError(403, `En «${s.name}» solo puedes dar el contenido Básico.`); }
 function serverAllowed(u, s) { if (jfHidden(u, s)) return false; return isStaff(u) || !u.serverIds || !u.serverIds.length || u.serverIds.includes(s.id); }
 /** Clientes que ocupan sitio en un servidor (todo menos la papelera; las demos también cuentan) */
 const srvLoad = (s) => db.clients.filter((c) => c.serverId === s.id && c.status !== 'trash').length;
@@ -2868,6 +2872,7 @@ function readVendorOptions(me, body, u) {
     u.subCost = n;
   }
   if (body.serverIds !== undefined) u.serverIds = (Array.isArray(body.serverIds) ? body.serverIds.map(Number) : []).filter((id) => db.servers.some((x) => x.id === id));
+  if (body.k4Off !== undefined) { const k = (Array.isArray(body.k4Off) ? body.k4Off.map(Number) : []).filter((id) => db.servers.some((x) => x.id === id)); if (k.length) u.k4Off = [...new Set(k)]; else delete u.k4Off; } // v592
   if (body.platforms !== undefined && me.role === 'super') { // solo el superadministrador decide si vende Emby, Jellyfin o los dos
     const k = (Array.isArray(body.platforms) ? body.platforms : []).filter((x) => x === 'emby' || x === 'jellyfin' || x === 'plex' || x === 'iptv');
     if (!k.length) throw new HttpError(400, 'Marca al menos Emby, Jellyfin o Plex.');
@@ -2972,7 +2977,7 @@ function publicData(me) {
     ptCard: isStaff(me) && db.users.some((u) => u.partner) ? (() => { try { return ptCardData(); } catch (e) { console.error('ptCard', e.message); return null; } })() : null, /* v399 */
     servers: serversFor(me).map((s) => (seeServers
       ? { id: s.id, kind: kindOf(s), name: s.name, usable: !s.off, off: !!s.off, xuiExp: !!s.xuiExp, jfOpen: !!s.jfOpen, hostNew: hostOn(s), hostSince: s.hostSince || '', publicUrl: s.publicUrl || '', url: s.url, packages: s.packages || {}, keyLost: !!s.keyLost, ready: { basico: packageReady(s, 'basico'), k4: packageReady(s, 'k4') }, maxClients: srvMax(s), used: srvLoad(s), full: srvMax(s) > 0 && srvLoad(s) >= srvMax(s) }
-      : { id: s.id, kind: kindOf(s), name: s.name, usable: serverAllowed(me, s) && !s.off, publicUrl: s.publicUrl || '', ready: { basico: packageReady(s, 'basico'), k4: packageReady(s, 'k4') }, full: srvMax(s) > 0 && srvLoad(s) >= srvMax(s) })),
+      : { id: s.id, kind: kindOf(s), name: s.name, usable: serverAllowed(me, s) && !s.off, publicUrl: s.publicUrl || '', ready: { basico: packageReady(s, 'basico'), k4: packageReady(s, 'k4') && k4Allowed(me, s) }, k4No: !k4Allowed(me, s), full: srvMax(s) > 0 && srvLoad(s) >= srvMax(s) })),
     users, stats: seeClients ? stats : { today: Object.fromEntries(Object.keys(stats.today).map((k) => [k, [0, 0]])), month: Object.fromEntries(Object.keys(stats.month).map((k) => [k, [0, 0]])), days: stats.days.map((x) => ({ d: x.d, alta: 0, renovacion: 0 })) },
     clients: db.clients.filter((c) => seeClients && !c.buyPend && (!vis || vis.has(c.ownerId)) && !jfHidden(me, db.servers.find((x) => x.id === c.serverId))).map((c) => ({ ...c, tgChat: undefined, payKey: undefined, payLink: (isStaff(me) || c.ownerId === me.id) && siteBase() && cpEligible(c) ? cpLink(c) : '', tgLinked: !!c.tgChat, tgCode: tgCode(c), ...(pxPendingOf(c) ? { plexPending: true } : {}) })),
     log: db.log.filter((l) => l.type !== 'login' && seeClients && (!vis ? true : (l.ownerId != null && vis.has(l.ownerId)) || l.actorId === me.id)).slice(0, 500),
@@ -8320,6 +8325,7 @@ route('POST', '/api/clients', '*', ({ me, body }) => lock(async () => {
   if (s.kind === 'plex' && body.plexNew && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(embyName)) throw new HttpError(400, 'Para crear la cuenta de Plex escribe un email válido.');
   assertEmbyNameFree(s, embyName);
   const plan = readPlan(body, null, me);
+  assertK4(me, s, plan.quality); // v592
   const owner = isStaff(me) && body.ownerId ? userById(body.ownerId) : me;
   const cost = costFor(me, plan.months, plan.screens, kindOf(s));
   ensureCredits(me, cost);
@@ -8370,6 +8376,7 @@ route('POST', '/api/demos', '*', ({ me, body }) => lock(async () => {
   if (!embyName) throw new HttpError(400, s.kind === 'plex' ? 'Escribe el email (o el usuario) de Plex del cliente.' : 'Escribe el nombre de usuario de Emby.');
   if (!db.settings.demoHours.includes(hours)) throw new HttpError(400, 'Elige una duración de demo válida.');
   if (!QUALITIES[body.quality]) throw new HttpError(400, 'Elige el contenido: Básico o 4K.');
+  assertK4(me, s, body.quality); // v592
   assertEmbyNameFree(s, embyName);
   const max = db.settings.demoMax;
   if (!isStaff(me) && max > 0 && db.clients.filter((c) => c.demo && c.status === 'active' && c.ownerId === me.id).length >= max) {
@@ -8435,6 +8442,7 @@ route('PUT', '/api/clients/:id', '*', ({ me, params, body }) => lock(async () =>
   if (!isStaff(me) && body.quality !== undefined && body.quality !== c.quality && body.quality !== 'custom' && body.quality !== '') {
     if (!QUALITIES[body.quality]) throw new HttpError(400, 'Elige el contenido: Básico o 4K.');
     if (!packageReady(s, body.quality)) throw new HttpError(400, `El contenido ${QUALITIES[body.quality]} aún no está configurado en este servidor.`);
+    assertK4(me, s, body.quality, c.quality); // v592
     prevQuality = c.quality; c.quality = body.quality; contentChanged = true; changes.push('contenido ' + QUALITIES[c.quality]);
   }
   const stillValid = c.demo ? Date.now() < Date.parse(c.expiresAt) : diffDays(c.expires, today()) >= 0;
@@ -8456,6 +8464,7 @@ route('PUT', '/api/clients/:id', '*', ({ me, params, body }) => lock(async () =>
 route('POST', '/api/clients/:id/renew', '*', ({ me, params, body }) => lock(async () => {
   const c = clientFor(me, params.id);
   const plan = readPlan(body, c, me);
+  if (!isStaff(me)) assertK4(me, serverOf(c), plan.quality, c.quality); // v592
   const cost = costFor(me, plan.months, plan.screens, kindOfClient(c));
   ensureCredits(me, cost);
   const t = today();
@@ -8804,6 +8813,7 @@ route('POST', '/api/clients/:id/move', '*', ({ me, params, body }) => lock(async
     if (to.off) throw new HttpError(400, `El servidor "${to.name}" está pausado ahora mismo.`);
     if (c.status === 'trash') throw new HttpError(400, 'Está en la papelera: renuévala antes de cambiarla de servidor.');
   }
+  if (!isStaff(me)) assertK4(me, to, c.quality); // v592: con 4K no se puede pasar a un servidor donde no tiene 4K
   const warning = await moveClient(me, c, to, typeof body.password === 'string' ? body.password : '');
   saveDb();
   return { ok: true, warning };
@@ -10630,7 +10640,7 @@ route('PUT', '/api/grow', SUPER, ({ me, body }) => lock(async () => {
   if (b.outage) { const o = b.outage; g.outage.on = !!o.on; if (o.bot !== undefined) g.outage.bot = !!o.bot; /* v394 */ if (typeof o.chat === 'string') g.outage.chat = o.chat.trim().slice(0, 200); g.outage.thread = Math.max(0, Math.min(1e9, Number(o.thread) || 0)); if ([1, 2, 3, 5, 10, 15].includes(Number(o.delay))) g.outage.delay = Number(o.delay); g.outage.name = o.name !== false; }
   if (b.survey) { const v = b.survey; const was = g.survey.on; g.survey.on = !!v.on; if ([7, 15, 30, 60].includes(Number(v.days))) g.survey.days = Number(v.days); if (g.survey.on && (!was || !g.survey.since)) g.survey.since = today(); }
   if (b.epAlert) g.epAlert.on = !!b.epAlert.on;
-  if (b.biz) { g.biz.on = !!b.biz.on; if (typeof b.biz.group === 'string') { const gl = b.biz.group.trim().slice(0, 200); if (gl && !/^https:\/\/t\.me\/[\w+\-/]+$/.test(gl)) throw new HttpError(400, 'El enlace del grupo tiene que empezar por https://t.me/'); g.biz.group = gl; } if ([1, 3, 6, 12, 24].includes(Number(b.biz.quiet))) g.biz.quiet = Number(b.biz.quiet); if (typeof b.biz.hours === 'string' && /^(|\d{1,2}-\d{1,2})$/.test(b.biz.hours)) g.biz.hours = b.biz.hours; if (b.biz.fix != null) g.biz.fix = !!b.biz.fix; if (b.biz.talk !== undefined && !LIC_CLIENT) g.biz.talk = !!b.biz.talk; /* v404 */ if (b.biz.rsOn != null) g.biz.rsOn = !!b.biz.rsOn; if (typeof b.biz.rs === 'string') g.biz.rs = b.biz.rs.replace(/\r/g, '').trim().slice(0, 3800) || BIZ_RS_DEF; if (b.biz.pnOn != null) g.biz.pnOn = !!b.biz.pnOn; if (typeof b.biz.pn === 'string') g.biz.pn = b.biz.pn.replace(/\r/g, '').trim().slice(0, 3000) || BIZ_PN_DEF; if (Array.isArray(b.biz.pnPrices) && b.biz.pnPrices.length === 4 && b.biz.pnPrices.every((v) => Number(v) > 0 && Number(v) < 10000)) g.biz.pnPrices = b.biz.pnPrices.map((v) => Math.round(Number(v) * 100) / 100); if (typeof b.biz.pnDays === 'string' && b.biz.pnDays.trim()) g.biz.pnDays = b.biz.pnDays.trim().slice(0, 40); if (b.biz.smOn != null) g.biz.smOn = !!b.biz.smOn; if (typeof b.biz.sm === 'string') g.biz.sm = b.biz.sm.replace(/\r/g, '').trim().slice(0, 3000) || BIZ_SM_DEF; if (Number(b.biz.smSetup) > 0 && Number(b.biz.smSetup) < 10000) g.biz.smSetup = Number(b.biz.smSetup); if (Number(b.biz.smMaint) >= 0 && Number(b.biz.smMaint) < 10000 && b.biz.smMaint !== '') g.biz.smMaint = Number(b.biz.smMaint); } // v324 · v331 · v332
+  if (b.biz) { g.biz.on = !!b.biz.on; if (typeof b.biz.group === 'string') { const gl = b.biz.group.trim().slice(0, 200); if (gl && !/^https:\/\/t\.me\/[\w+\-/]+$/.test(gl)) throw new HttpError(400, 'El enlace del grupo tiene que empezar por https://t.me/'); g.biz.group = gl; } if ([1 / 3, 1, 3, 6, 12, 24].includes(Number(b.biz.quiet))) g.biz.quiet = Number(b.biz.quiet); /* v593: también 20 minutos */ if (typeof b.biz.hours === 'string' && /^(|\d{1,2}-\d{1,2})$/.test(b.biz.hours)) g.biz.hours = b.biz.hours; if (b.biz.fix != null) g.biz.fix = !!b.biz.fix; if (b.biz.talk !== undefined && !LIC_CLIENT) g.biz.talk = !!b.biz.talk; /* v404 */ if (b.biz.rsOn != null) g.biz.rsOn = !!b.biz.rsOn; if (typeof b.biz.rs === 'string') g.biz.rs = b.biz.rs.replace(/\r/g, '').trim().slice(0, 3800) || BIZ_RS_DEF; if (b.biz.pnOn != null) g.biz.pnOn = !!b.biz.pnOn; if (typeof b.biz.pn === 'string') g.biz.pn = b.biz.pn.replace(/\r/g, '').trim().slice(0, 3000) || BIZ_PN_DEF; if (Array.isArray(b.biz.pnPrices) && b.biz.pnPrices.length === 4 && b.biz.pnPrices.every((v) => Number(v) > 0 && Number(v) < 10000)) g.biz.pnPrices = b.biz.pnPrices.map((v) => Math.round(Number(v) * 100) / 100); if (typeof b.biz.pnDays === 'string' && b.biz.pnDays.trim()) g.biz.pnDays = b.biz.pnDays.trim().slice(0, 40); if (b.biz.smOn != null) g.biz.smOn = !!b.biz.smOn; if (typeof b.biz.sm === 'string') g.biz.sm = b.biz.sm.replace(/\r/g, '').trim().slice(0, 3000) || BIZ_SM_DEF; if (Number(b.biz.smSetup) > 0 && Number(b.biz.smSetup) < 10000) g.biz.smSetup = Number(b.biz.smSetup); if (Number(b.biz.smMaint) >= 0 && Number(b.biz.smMaint) < 10000 && b.biz.smMaint !== '') g.biz.smMaint = Number(b.biz.smMaint); } // v324 · v331 · v332
   if (b.reviews) g.reviews.on = !!b.reviews.on; // v368
   if (b.upsell) g.upsell.on = !!b.upsell.on; // v370
   if (b.foro) { const f = b.foro; g.foro.on = !!f.on; if (typeof f.url === 'string') { const u = f.url.trim().slice(0, 300); if (u && !/^https:\/\/[^\s]+$/.test(u)) throw new HttpError(400, 'El enlace del hilo de Forobeta tiene que empezar por https://'); g.foro.url = u; } if ([3, 5, 7, 10, 15].includes(Number(f.days))) g.foro.days = Number(f.days); } // v448
@@ -10994,7 +11004,7 @@ function bizConn(bc, jobs) {
   const ok = b.conn.on && can;
   jobs.push(() => tg('sendMessage', { chat_id: bc.user_chat_id, parse_mode: 'HTML', text: !b.conn.on ? '👋 Has desconectado el asistente de tu chat privado. Ya no contestará a nadie.'
     : !can ? '⚠️ El asistente está conectado, pero <b>sin permiso para responder</b>.\n\nEn Telegram: <b>Ajustes › Telegram Business › Chatbots</b> y activa <b>«Responder a los mensajes»</b>.'
-    : `✅ <b>¡Asistente conectado a tu chat!</b>\n\nCuando alguien te escriba, le contestaré con un menú de botones (precios, renovar, cómo instalar, prueba gratis…).\n\n🤫 En cuanto escribas tú en un chat, me callo ahí durante ${b.quiet || 3} horas.\n💬 Si alguien pulsa «Hablar contigo», te aviso por aquí.` }).catch(() => {}));
+    : `✅ <b>¡Asistente conectado a tu chat!</b>\n\nCuando alguien te escriba, le contestaré con un menú de botones (precios, renovar, cómo instalar, prueba gratis…).\n\n🤫 En cuanto escribas tú en un chat, me callo ahí durante ${Number(b.quiet) < 1 ? Math.round(Number(b.quiet) * 60) + ' minutos' : (b.quiet || 3) + ((b.quiet || 3) === 1 ? ' hora' : ' horas')}.\n💬 Si alguien pulsa «Hablar contigo», te aviso por aquí.` }).catch(() => {}));
   if (ok) addLog('ajustes', null, 'Asistente de Telegram conectado al chat privado', null);
 }
 /** v331: horario de atención («10-22»; vacío = siempre) */
