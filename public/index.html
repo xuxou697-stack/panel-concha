@@ -3213,6 +3213,8 @@ function navGroups() {
     ...(isSuper() ? [{ v: 'invita', t: 'Invita a un amigo', i: 'gift' }] : []),
     { v: 'seguimiento', t: 'Seguimiento demos', i: 'timer', n: S.d.followPending || 0, hot: true },
     ...(canDo('servers') ? [{ v: 'canales', t: 'Canal de novedades', i: 'tv' }] : []),
+    ...(['reseller', 'sub'].includes(me().role) && me().rbOn ? [{ v: 'mibot', sec: 'Tu bot propio', t: 'Mi bot', i: 'send' }] : []), /* v590 */
+    ...(isSuper() ? [{ v: 'rbots', sec: 'Revendedores', t: 'Bots de revendedores', i: 'users' }] : []), /* v590 */
     ...(['reseller', 'sub'].includes(me().role) && S.d.settings.feedVend !== false ? [{ v: 'misnov', sec: 'Para ti', t: 'Mis novedades', i: 'tv' }] : []),
     ...(isSuper() ? [{ v: 'botstats', sec: 'Para ti', t: 'Uso del bot', i: 'chart' }] : []), /* v579: «Mi IA» se ha ido a su apartado «IA y asistentes» */ ...(apiOkUi() ? [{ v: 'apibot', sec: 'Para programadores', t: 'API para tu bot', i: 'sliders' }] : []), /* v470 */ ...(sys ? [{ v: 'botcfg', sec: 'Ajustes', t: 'Conexión del bot', i: 'sliders' }] : [])];
   let g = [
@@ -3722,7 +3724,7 @@ function render() {
   if (d.mainPanel !== undefined) MAIN_PANEL = !!d.mainPanel; /* v404 */
   { const ss = $('#sideSales'); if (ss) ss.innerHTML = ''; } // v288: fuera del menú; está en Mi cuenta › Perfil (y en la pantalla de entrada)
   clearInterval(S.liveTimer);
-  const fn = { hoy: vHoy, resumen: vResumen, crecer: () => vCrecer('crecer'), botauto: () => vCrecer('bot'), iapriv: () => vCrecer('biz'), ianims: vIaAnims, iafix: vIaFix, nube: vNube, invita: vInvita, autodemo: vAutoDemo, botstats: vBotStats, canales: vCanales, misnov: vMisNov, bot: vBot, botcfg: vBotCfg, cuentas: vCuentas, calendario: vCalendario, papelera: vPapelera, directo: vDirecto, equipo: vEquipo, creditos: vCreditos, movimientos: vMovimientos, ajustes: vAjustes, nuevo: vNuevo, cobros: vCobros, avisos: vAvisos, auditoria: vAuditoria, servidores: vServidores,
+  const fn = { hoy: vHoy, resumen: vResumen, crecer: () => vCrecer('crecer'), botauto: () => vCrecer('bot'), iapriv: () => vCrecer('biz'), ianims: vIaAnims, iafix: vIaFix, nube: vNube, mibot: vMiBot, rbots: vRbots, invita: vInvita, autodemo: vAutoDemo, botstats: vBotStats, canales: vCanales, misnov: vMisNov, bot: vBot, botcfg: vBotCfg, cuentas: vCuentas, calendario: vCalendario, papelera: vPapelera, directo: vDirecto, equipo: vEquipo, creditos: vCreditos, movimientos: vMovimientos, ajustes: vAjustes, nuevo: vNuevo, cobros: vCobros, avisos: vAvisos, auditoria: vAuditoria, servidores: vServidores,
     demonueva: () => vNuevo(true), demosvencidas: () => vPapelera(true), movdemos: () => vMovimientos(true), equipooff: () => vEquipo(true), equipodel: vEquipoDel, stats: vStats, venajustes: vVenAjustes, plantillas: vPlantillas, apibot: vApiBot, iabot: vIaBot, vendedor: vVendedor, admins: vAdmins, perfil: vPerfil, tiempos: vTiempos, retencion: vRetencion, apariencia: vApariencia, notifs: vNotifs, importar: vImportar, logs: vLogs, guia: vGuia, monitor: vMonitor, pagos: vPagos, seguridad: vSeguridad, copias: vCopias, inactivos: vInactivos, uso: vUso, calidad: vCalidad, accesos: vAccesos, compartidas: vCompartidas, atencion: vAtencion, mensajeeq: vMensajeEq, cobrosven: vCobrosVen, seguimiento: vSeguimiento, mensajecli: vMensajeCli, ingresos: vIngresos, gastos: vGastos, socios: vSocios, migplex: vMigPlex, licencias: vLicencias, fechas: vFechas, estado: vEstado, avisotv: vAvisoTv, srvficha: vSrvFicha, cficha: vCFicha, appcli: vAppCli, appinst: vAppInst, cobrocli: vCobroCli, peticiones: vPeticiones, altrans: () => vAlertas('altrans'), alses: () => vAlertas('alses'), alhist: () => vAlertas('alhist') }[S.view];
   $('#main').dataset.v = S.view; // para dar a cada pantalla su toque de color
   document.body.classList.toggle('tech1', techOnly());
@@ -6597,6 +6599,82 @@ function aiKnowCard(a, c) {
       ${rows || '<div class="empty">Todavía no le has enseñado ninguna respuesta.</div>'}
       <button type="button" class="btn ghost" data-act="ai-kadd" style="margin-top:8px">➕ Enseñarle una respuesta</button></div></form>`;
 }
+/* v590: 🤖 Bot propio de los revendedores (con su nombre) */
+function rbLoad() { if (S.rbBusy) return; S.rbBusy = true; api('GET', '/api/rb').then((r) => { S.rb = r; S.rbBusy = false; S.rbAt = Date.now(); if (S.view === 'mibot' || S.view === 'rbots') { const y = window.scrollY; render(); window.scrollTo(0, y); } }, (e) => { S.rbBusy = false; S.rb = { error: e.message }; if (S.view === 'mibot' || S.view === 'rbots') render(); }); }
+function rbPost(b, msg) { return api('POST', '/api/rb', b).then((r) => { S.rb = r; S.rbAt = Date.now(); const y = window.scrollY; render(); window.scrollTo(0, y); if (msg) toast(typeof msg === 'function' ? msg(r) : msg); return r; }, (e) => { toast(e.message, true); throw e; }); }
+function rbCliRows(list, own) {
+  if (!list.length) return '<div class="empty">Todavía no hay ningún cliente en el bot.</div>';
+  return `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Cliente</th><th>Usuario</th><th>Caduca</th><th></th></tr></thead><tbody>${list.map((c) => `<tr><td>${esc(c.name)}${c.demo ? ' <span class="muted small">🎁 demo</span>' : ''}</td><td><code class="small">${esc(c.user)}</code></td><td>${esc(fmt(c.expires))}</td><td style="text-align:right"><button type="button" class="btn sm ghost" data-act="rb-unlinkc" data-cid="${c.id}" title="Quitar del bot">✖️ Quitar</button></td></tr>`).join('')}</tbody></table></div>`;
+}
+function vMiBot() {
+  const T = '🤖 Mi bot', sub = 'Tu propio bot de Telegram, con tu nombre. Tus clientes ven sus datos, reciben los avisos antes de caducar, renuevan pagándote a ti y, si quieres, piden una prueba gratis sola. No sale nada de tu proveedor.';
+  const d = S.rb; if (!d || d.super) { rbLoad(); return head(T, sub) + '<div class="panel"><div class="empty loading">Cargando…</div></div>'; }
+  if ((!S.rbAt || Date.now() - S.rbAt > 60000) && !S.rbBusy) rbLoad();
+  if (d.error) return head(T, sub) + `<p class="err">${esc(d.error)}</p>`;
+  if (!d.on) return head(T, sub) + '<div class="panel pad"><p>🔒 Tu bot propio todavía no está activado. Si te interesa, pídeselo a tu proveedor.</p></div>';
+  const link = d.bot ? `https://t.me/${d.bot}` : '';
+  const state = d.stop ? '<p class="gr-warn">⏸️ Los bots están parados un momento por tu proveedor. Vuelven solos.</p>'
+    : d.connected ? (d.err ? `<p class="gr-warn">⚠️ ${esc(d.err)}</p>` : `<p class="ok" style="font-size:1.1em">✅ Tu bot <b>@${esc(d.bot)}</b> está funcionando</p>`) : '<p class="muted">Todavía no has conectado tu bot. Sigue los pasos de abajo (2 minutos).</p>';
+  const steps = `<ol class="fd-steps"><li><b>Abre @BotFather en Telegram</b><span>Es el bot oficial de Telegram para crear bots. Escríbele <code>/newbot</code>.</span></li>
+    <li><b>Ponle nombre</b><span>Primero el nombre que verán tus clientes (por ejemplo «${esc(d.brand || 'Mi TV')}») y luego un usuario que acabe en <code>bot</code>.</span></li>
+    <li><b>Copia el token y pégalo aquí</b><span>BotFather te da un texto largo con números y letras. Pégalo abajo. 🔒 Se guarda cifrado y no se vuelve a enseñar nunca.</span></li></ol>
+    <form class="rb-tok" onsubmit="return false" style="display:flex;gap:8px;flex-wrap:wrap"><input id="rbTok" type="password" autocomplete="off" spellcheck="false" placeholder="Pega aquí el token de BotFather" style="flex:1;min-width:220px"><button type="button" class="btn primary" data-act="rb-token">🔗 Conectar mi bot</button></form>`;
+  const srvOpts = d.servers.map((s) => `<option value="${s.id}"${s.id === d.demo.serverId ? ' selected' : ''}>${esc(s.name)}</option>`).join('');
+  const hOpts = d.hoursList.map((h) => `<option value="${h}"${h === d.demo.hours ? ' selected' : ''}>${h} ${h === 1 ? 'hora' : 'horas'}</option>`).join('');
+  return head(T, sub) + `<div class="panel pad" style="margin-bottom:14px">${state}
+      ${d.connected ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button type="button" class="btn sm" data-act="rb-copy" data-link="${esc(link)}">🔗 Copiar el enlace de tu bot</button>${d.demoOk ? `<button type="button" class="btn sm" data-act="rb-copy" data-link="${esc(link + '?start=demo')}">🎁 Copiar el enlace de prueba gratis</button>` : ''}</div>
+      <p class="muted small" style="margin:10px 0 0">Pásales el enlace a tus clientes (en tu grupo o tu canal). Entran, tocan «🔑 Ya soy cliente» y ponen su usuario y contraseña. Si tienes el cobro a clientes puesto, en su página de pago también les sale el botón de tu bot.</p>` : ''}</div>
+    ${d.connected ? `<details class="panel pad" style="margin-bottom:14px"><summary><b>🔁 Cambiar de bot o desconectarlo</b></summary>${steps}<p style="margin-top:12px"><button type="button" class="btn sm danger" data-act="rb-off">Desconectar mi bot</button></p></details>` : `<div class="panel pad" style="margin-bottom:14px"><h3 style="margin-top:0">📲 Crea tu bot en 3 pasos</h3>${steps}</div>`}
+    <form class="panel pad" id="rbCfg" onsubmit="return false" style="margin-bottom:14px"><h3 style="margin-top:0">🏷️ Tu marca</h3>
+      <label class="f">Nombre que ven tus clientes<input name="brand" maxlength="40" value="${esc(d.brand)}" placeholder="Mi TV"></label>
+      <label class="f">Mensaje de bienvenida <span class="muted">(para quien todavía no es cliente)</span><textarea name="hello" rows="3" maxlength="500" placeholder="El mejor contenido en castellano 🍿">${esc(d.hello)}</textarea></label>
+      <label class="f">Cómo hablar contigo <span class="muted">(sale en «💬 Hablar con nosotros»)</span><input name="contact" maxlength="200" value="${esc(d.contact)}" placeholder="Escríbeme a @miusuario"></label>
+      <button type="button" class="btn primary" data-act="rb-cfg">Guardar</button></form>
+    <form class="panel pad" id="rbDemo" onsubmit="return false" style="margin-bottom:14px"><h3 style="margin-top:0">🎁 Pruebas gratis automáticas</h3>
+      ${d.allowDemos ? `<p class="muted small" style="margin-top:0">Quien no es cliente toca «🎁 Probar gratis» y le llega su prueba al momento, como tuya (sale en tus demos). Una sola prueba por persona, y como mucho las que pongas al día. Cuenta para tu máximo de demos a la vez.</p>
+      <label class="gr-sw"><input type="checkbox" name="on"${d.demo.on ? ' checked' : ''}><span class="sw"></span><b>Dar pruebas gratis automáticas</b></label>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px"><label class="f">Servidor<select name="serverId"><option value="0">Elige…</option>${srvOpts}</select></label>
+      <label class="f">Duración<select name="hours"><option value="0">Elige…</option>${hOpts}</select></label>
+      <label class="f">Máximo al día<input name="perDay" type="number" min="1" max="${d.perDayMax}" value="${d.demo.perDay}"></label></div>
+      <p class="muted small">Hoy: <b>${d.demosToday}</b> ${d.demosToday === 1 ? 'prueba' : 'pruebas'}.</p>
+      <button type="button" class="btn primary" data-act="rb-demo">Guardar</button>` : '<p class="muted">Tu usuario no tiene permiso para crear demos.</p>'}</form>
+    <div class="panel pad"><h3 style="margin-top:0">👥 Clientes en tu bot <span class="muted small">${d.clients.filter((c) => !c.demo).length} de ${d.total}</span></h3>${rbCliRows(d.clients)}</div>`;
+}
+function vRbots() {
+  const T = '🤖 Bots de revendedores', sub = 'Cada revendedor puede tener su propio bot, con su nombre y sin nada tuyo (sin tu IA). Enciéndeselo a quien tú quieras. Sus clientes siguen siendo suyos y los ves igual en tu panel.';
+  const d = S.rb; if (!d || !d.super) { rbLoad(); return head(T, sub) + '<div class="panel"><div class="empty loading">Cargando…</div></div>'; }
+  if ((!S.rbAt || Date.now() - S.rbAt > 60000) && !S.rbBusy) rbLoad();
+  if (d.error) return head(T, sub) + `<p class="err">${esc(d.error)}</p>`;
+  const L = d.list.slice().sort((a, b) => (b.on - a.on) || String(a.name).localeCompare(String(b.name)));
+  const st = (u) => !u.on ? '<span class="muted">Apagado</span>' : !u.bot ? '<span class="muted">⏳ Encendido · aún no ha conectado su bot</span>' : u.err ? `<span class="gr-warn">⚠️ @${esc(u.bot)} · ${esc(u.err)}</span>` : d.stop ? `<span class="muted">⏸️ @${esc(u.bot)} · parado</span>` : `<span class="ok">✅ @${esc(u.bot)} funcionando</span>`;
+  const card = (u) => `<div class="panel pad" style="margin-bottom:10px${u.disabled ? ';opacity:.55' : ''}"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center">
+      <div><b>${esc(u.name)}</b> <span class="muted small">${u.username ? '(' + esc(u.username) + ') · ' : ''}${u.role === 'sub' ? 'Subreseller' : 'Reseller'}${u.disabled ? ' · desactivado' : ''}</span><br><small>${st(u)}${u.brand ? ` · marca «${esc(u.brand)}»` : ''}</small></div>
+      <label class="gr-sw"><input type="checkbox" data-rbsw="${u.id}"${u.on ? ' checked' : ''}><span class="sw"></span><b>Bot propio</b></label></div>
+    ${u.on ? `<p class="small" style="margin:8px 0 0">👥 <b>${u.clients.filter((c) => !c.demo).length}</b> de ${u.total} clientes en su bot · 🎁 demos ${u.demoOn ? 'encendidas' : 'apagadas'} (hoy ${u.demosToday}, en total ${u.demos})</p>
+      ${u.clients.length ? `<details style="margin-top:6px"><summary class="small">Ver sus clientes del bot (${u.clients.length})</summary>${rbCliRows(u.clients)}</details>` : ''}` : ''}</div>`;
+  return head(T, sub) + `<div class="panel pad" style="margin-bottom:14px"><h3 style="margin-top:0">🔑 Tu llave maestra</h3>
+      <label class="gr-sw"><input type="checkbox" data-rbstop="1"${d.stop ? '' : ' checked'}><span class="sw"></span><b>${d.stop ? '⛔ Todos los bots de revendedores PARADOS' : 'Todos los bots de revendedores funcionando'}</b></label>
+      <p class="muted small">Si lo apagas, todos se paran al momento (no contestan ni avisan). Los datos no se borran.</p>
+      <details style="margin-top:8px"><summary><b>📣 Mandar un aviso a TODOS sus clientes</b> <span class="muted small">(por ejemplo, si cambia la dirección del servidor)</span></summary>
+        <p class="muted small">Les llega por el bot de cada revendedor, sin tu nombre.</p><textarea id="rbSay" rows="4" maxlength="1500" style="width:100%" placeholder="Hemos cambiado la dirección del servidor: ahora es …"></textarea>
+        <p><button type="button" class="btn primary sm" data-act="rb-say">📣 Mandar el aviso</button></p></details></div>
+    <p class="muted small">🔒 El token de cada bot se guarda cifrado y nadie lo puede ver, ni tú. Cada bot solo ve los clientes de su revendedor. Las demos de su bot siguen tus reglas (máximo a la vez, una por persona) y además hay un freno: más de 30 en una hora entre todos y se paran solas.</p>
+    ${L.length ? L.map(card).join('') : '<div class="empty">No tienes revendedores todavía.</div>'}`;
+}
+document.addEventListener('change', (e) => { // v590: interruptores de los bots de revendedores
+  const t = e.target; if (!t || !t.dataset) return;
+  if (t.dataset.rbsw) { const on = t.checked; t.disabled = true; rbPost({ action: 'switch', uid: +t.dataset.rbsw, on }, on ? '🤖 Bot propio encendido: le he avisado' : 'Bot propio apagado').catch(() => { t.checked = !on; t.disabled = false; }); }
+  if (t.dataset.rbstop) { const run = t.checked; if (!run && !confirm('¿Parar TODOS los bots de revendedores ahora?')) { t.checked = true; return; } rbPost({ action: 'stop', stop: !run }, run ? '▶️ Bots funcionando otra vez' : '⛔ Todos parados').catch(() => { t.checked = !run; }); }
+});
+function rbAct(a, el) {
+  if (a === 'rb-copy') return copyText(el.dataset.link, el, true).then(() => toast('🔗 Enlace copiado'));
+  if (a === 'rb-token') { const v = ($('#rbTok') || {}).value || ''; if (!v.trim()) return toast('Pega primero el token de BotFather', true); el.disabled = true; return rbPost({ action: 'token', token: v.trim() }, (r) => `✅ Conectado: @${r.bot}`).catch(() => {}).finally(() => { el.disabled = false; const i = $('#rbTok'); if (i) i.value = ''; }); }
+  if (a === 'rb-off') { if (!confirm('¿Desconectar tu bot? Tus clientes dejarán de recibir avisos por él.')) return; return rbPost({ action: 'off' }, 'Bot desconectado').catch(() => {}); }
+  if (a === 'rb-cfg') { const f = $('#rbCfg'), v = (k) => f.querySelector(`[name=${k}]`).value; return rbPost({ action: 'cfg', brand: v('brand'), hello: v('hello'), contact: v('contact') }, '✅ Guardado').catch(() => {}); }
+  if (a === 'rb-demo') { const f = $('#rbDemo'), v = (k) => f.querySelector(`[name=${k}]`); return rbPost({ action: 'cfg', demo: { on: v('on').checked, serverId: +v('serverId').value, hours: +v('hours').value, perDay: +v('perDay').value } }, '✅ Pruebas gratis guardadas').catch(() => {}); }
+  if (a === 'rb-unlinkc') { if (!confirm('¿Quitar esta cuenta del bot? Dejará de recibir avisos por él (la cuenta no se toca).')) return; return rbPost({ action: 'unlinkc', cid: +el.dataset.cid }, 'Quitada del bot').catch(() => {}); }
+  if (a === 'rb-say') { const t = ($('#rbSay') || {}).value || ''; if (t.trim().length < 3) return toast('Escribe el aviso', true); if (!confirm('¿Mandar este aviso a todos los clientes de los bots de revendedores?')) return; el.disabled = true; return rbPost({ action: 'say', text: t }, (r) => `📣 Mandándolo a ${r.sent} ${r.sent === 1 ? 'chat' : 'chats'}`).then(() => { const i = $('#rbSay'); if (i) i.value = ''; }).catch(() => {}).finally(() => { el.disabled = false; }); }
+}
 /* v582: ☁️ Clientes de la nube (cuota fija al mes en USDC) */
 function nubeLoad() { if (S.nubeBusy) return; S.nubeBusy = true; api('GET', '/api/nube').then((r) => { S.nube = r; S.nubeBusy = false; if (S.view === 'nube') { const y = window.scrollY; render(); window.scrollTo(0, y); } }, (e) => { S.nubeBusy = false; toast(e.message, true); }); }
 function nubeEur(v) { return Number(v).toFixed(2).replace('.', ',').replace(',00', '') + ' €'; }
@@ -7004,7 +7082,7 @@ const QS_KEYS = {
   movimientos: 'historial registro cambios', papelera: 'borrados eliminados baja desactivados', demosvencidas: 'papelera demos terminadas caducadas vencidas', movdemos: 'historial demos',
   servidores: 'servidor emby api key bibliotecas paquetes basico 4k conectar',
   canales: 'canal contenidos telegram novedades peliculas series nuevas publicar',
-  bot: 'bot telegram clientes enlazados avisos novedades', nube: 'nube token alquiler cuota mensual usdc zapin mendez', iabot: 'ia inteligencia artificial examen haiku sonnet asistente', iapriv: 'chat privado telegram business asistente', ianims: 'animaciones videos gif bienvenida moonfin', iafix: 'respuestas fijas ia', botcfg: 'bot telegram token botfather bienvenida conectar', plantillas: 'mensajes plantillas textos whatsapp', apibot: 'api clave bot inteligencia artificial ia programador whatsapp desarrollador token', iabot: 'ia inteligencia artificial bot chatgpt claude deepseek gemini nvidia groq openrouter hablar natural', calendario: 'fechas calendario vencimientos',
+  bot: 'bot telegram clientes enlazados avisos novedades', nube: 'nube token alquiler cuota mensual usdc zapin mendez', rbots: 'bot propio revendedores reseller marca token botfather demos automaticas', mibot: 'mi bot propio telegram marca botfather token demos automaticas clientes', iabot: 'ia inteligencia artificial examen haiku sonnet asistente', iapriv: 'chat privado telegram business asistente', ianims: 'animaciones videos gif bienvenida moonfin', iafix: 'respuestas fijas ia', botcfg: 'bot telegram token botfather bienvenida conectar', plantillas: 'mensajes plantillas textos whatsapp', apibot: 'api clave bot inteligencia artificial ia programador whatsapp desarrollador token', iabot: 'ia inteligencia artificial bot chatgpt claude deepseek gemini nvidia groq openrouter hablar natural', calendario: 'fechas calendario vencimientos',
   directo: 'en directo viendo ahora reproduciendo', monitor: 'monitor sesiones reproducciones viendo transcode detener caratulas mensaje pantalla', inactivos: 'inactivos no ven sin conexion ultima conexion',
   uso: 'estadisticas lo mas visto horas punta peliculas series', altrans: 'transcode alertas conversion', alses: 'sesiones excedidas pantallas compartir cuenta limite', alhist: 'historial alertas',
   equipo: 'vendedores resellers subresellers revendedores', equipooff: 'vendedores desactivados bloqueados', equipodel: 'eliminados papelera vendedores borrados restaurar administradores', stats: 'estadisticas ventas vendedores ranking', venajustes: 'ajustes vendedores',
@@ -9321,6 +9399,10 @@ document.addEventListener('submit', async (e) => {
 /* ---------- Novedades: lo que ha ido cambiando en el panel (lo más nuevo arriba) ---------- */
 let MAIN_PANEL = true; /* v404: false en los paneles alquilados */
 const NEWS = [
+  { v: 590, d: '2026-12-27', items: ['🤖 Mi bot: si tu proveedor te lo activa, puedes tener tu propio bot de Telegram con tu nombre. Tus clientes ven sus datos, reciben los avisos y renuevan pagándote a ti, y puedes dar pruebas gratis automáticas.'], own: ['🤖 Nuevo: Bot › Bots de revendedores. Enciende a quien quieras su propio bot, con su nombre y sin nada tuyo (sin tu IA). Tienes la llave maestra: parar todos con un toque y mandar un aviso a todos sus clientes. El token se guarda cifrado y cada bot solo ve los clientes de su revendedor. Sus demos siguen tus reglas y hay freno contra abusos.', '📒 La IA sabe que existe el bot propio: si un revendedor lo pregunta, dice que sí y te lo pasa a ti (no da precio).'] },
+  { v: 589, d: '2026-12-27', items: [], own: ['📒 La IA tiene ahora tu conversación entera con el futuro revendedor como ejemplo, en orden: de «¿Emby o Plex?» a «el bot es espectacular». Así imita cómo lo llevas tú: poco a poco, mensajes cortos, tranquilo y de confianza.'] },
+  { v: 588, d: '2026-12-27', items: [], own: ['🎓 La IA sigue aprendiendo de tu charla con el futuro revendedor: no hay Plex (se quitó por los baneos); Emby es súper estable y el soporte de los mejores; sois un gran equipo (2 socios, soporte informático y otro que actualiza el contenido a diario); más de 1.000 clientes y unos 16 revendedores; contenido siempre en castellano y actualizado cada día; y que los créditos se compran solos desde el panel cuando quiera.'] },
+  { v: 587, d: '2026-12-27', items: [], own: ['🎓 La IA ha aprendido tu conversación con un futuro revendedor: «el panel en estos momentos es de Emby»; demos de hasta 4 horas; el mínimo de 12 créditos al mes es para el que empieza con 30, pero con un pack grande (por ejemplo 100) no hay prisa, 2 o 3 meses sin recargar; el porqué del mínimo (gente que venda de verdad); y terminar con «¿Eres nuevo o ya tienes clientes ahora?».'] },
   { v: 586, d: '2026-12-27', items: [], own: ['🔥 Fire TV (también los nuevos de 2026 con Vega OS) y el error «Your Emby Premiere device limit has been exceeded»: el panel y la IA ya lo saben. Le explican que en Fire TV la app de Emby es de pago; si tiene tele LG, Samsung o Hisense, que ahí Emby es gratis y no necesita el Fire Stick; y si aun así quiere el Fire Stick, Moonfin (gratis), con el vídeo de los pasos y la guía.'] },
   { v: 585, d: '2026-12-26', items: [], own: ['🙋 «Clientes que quieren volver»: en el Resumen, el botón «Ver quién» te enseña quiénes son (su cuenta caducó, el bot les escribió para recuperarlos y pulsaron que quieren volver), con botones para ver su ficha, renovar o marcar «Ya hablé con él».'] },
   { v: 584, d: '2026-12-26', items: [], own: ['☁️ Clientes de la nube: añadido Kenbo (@Kenbo3108), nube de 2 servidores, 250 € al mes, día 8.'] },
@@ -12577,6 +12659,7 @@ document.addEventListener('click', (e) => {
   if (a === 'aig-del') { if (confirm('¿Borrar esta guía y sus fotos?')) aigPost({ id: el.dataset.id, del: true }); return; }
   if (a === 'aig-test') { el.disabled = true; api('POST', `/api/ai/guides/${el.dataset.id}/test`, {}).then(() => toast('Mira tu Telegram 📸'), (e) => toast(e.message, true)).finally(() => { el.disabled = false; }); return; }
   if (a === 'ai-test') { aiTest(el); return; }
+  if (a && a.startsWith('rb-')) return rbAct(a, el); // v590
   if (a && a.startsWith('nb-')) { // v582: clientes de la nube
     const id = el.dataset.id, post = (b, msg) => api('POST', '/api/nube', b).then((r) => { S.nube = r; render(); if (msg) toast(typeof msg === 'function' ? msg(r) : msg); }, (e) => toast(e.message, true));
     if (a === 'nb-edit') return nubeEdit(id);

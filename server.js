@@ -2763,7 +2763,7 @@ const pubUser = (u) => ({
   canCreateSubs: u.canCreateSubs !== false, subCost: u.subCost || 0,
   twoFa: !!(u.totp && u.totp.on), tgLinked: !!u.tgChat, home: u.home || '',
   perms: permsOf(u), owner: isOwner(u), payTo: u.payTo || null, useCredits: u.role === 'admin' && !!u.useCredits, tech: !!u.tech, email: u.email || '', currency: u.currency || 'EUR', xtreme: u.xtreme || null,
-  partner: !!u.partner, partnerPay: u.partner ? ptPayOut(u) : null, noticeMine: !!u.noticeMine, /* v399 */
+  partner: !!u.partner, partnerPay: u.partner ? ptPayOut(u) : null, noticeMine: !!u.noticeMine, /* v399 */ rbOn: !!(u.rb && u.rb.on), /* v590 */
 });
 /* v399: estado del Stripe del socio (nunca la clave) */
 function ptPayOut(u) { const p = u.partnerPay || {}; return { on: p.on !== false, hasKey: !!p.key, hasWh: !!p.whsec, secret: /^sk_/.test(p.key || ''), hookAuto: !!p.whId, hookErr: p.hookErr || '', testOk: p.testOk || null, testHook: p.testHook || null, testPending: !!p.testSid && !p.testOk, twoFa: !!(u.totp && u.totp.on), live: /_live_/.test(p.key || ''), acct: p.acct || '', checkedAt: p.checkedAt || null, err: p.err || '', webhook: siteBase() ? `${siteBase()}/api/pay/stripe/webhook/p${u.id}` : '', clients: db.clients.filter((c) => c.ownerId === u.id && c.status !== 'trash').length, active: !!partnerOf(u) }; }
@@ -13148,10 +13148,11 @@ function receiptTg(c, o, biz) { // v563: biz = tu chat privado donde está renov
 const RC_JS = "document.getElementById('pr').onclick=function(){window.print()}";
 const RC_HASH = crypto.createHash('sha256').update(RC_JS).digest('base64');
 function receiptPage(res, c, o) {
-  const s = db.servers.find((x) => x.id === c.serverId) || {}, brand = H(db.settings.brand.name || 'Panel'), sp = db.settings.support || {};
+  const rbB = rbBrandAls.getStore(); // v590: con el nombre de su vendedor si tiene bot propio
+  const s = db.servers.find((x) => x.id === c.serverId) || {}, brand = H(rbB ? rbB.brand : db.settings.brand.name || 'Panel'), sp = db.settings.support || {};
   const row = (k, v) => `<div class="r"><span>${k}</span><b>${v}</b></div>`;
   const tgu = String(sp.telegram || '').replace(/^@/, '');
-  const contact = [sp.whatsapp ? 'WhatsApp ' + H(sp.whatsapp) : '', tgu ? 'Telegram @' + H(tgu) : '', sp.email ? H(sp.email) : ''].filter(Boolean).join(' · ');
+  const contact = rbB ? H(rbB.contact || '') : [sp.whatsapp ? 'WhatsApp ' + H(sp.whatsapp) : '', tgu ? 'Telegram @' + H(tgu) : '', sp.email ? H(sp.email) : ''].filter(Boolean).join(' · ');
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex', 'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${RC_HASH}'; frame-ancestors 'none'` });
   res.end(`<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Recibo ${H(o.num || o.id)} · ${brand}</title>
 <style>*{box-sizing:border-box}body{margin:0;min-height:100vh;font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#0f172a;background:radial-gradient(70% 60% at 10% 0%,#0e4a6b,transparent),radial-gradient(60% 60% at 100% 100%,#4c1d95,transparent),#060b18;display:grid;place-items:center;padding:18px}
@@ -13181,7 +13182,7 @@ ${s.publicUrl || db.servers.some((x) => x.kind === 'jellyfin' || x.kind === 'ple
 }
 const H = (x) => String(x == null ? '' : x).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 function cpPage(res, code, title, body) {
-  const brand = H(db.settings.brand.name || 'Panel');
+  const rbB = rbBrandAls.getStore(), brand = H(rbB ? rbB.brand : db.settings.brand.name || 'Panel'); // v590
   res.writeHead(code, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; font-src 'self'; form-action 'self' https://checkout.stripe.com; frame-ancestors 'none'" });
   res.end(`<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${H(title)} · ${brand}</title>
 <style>*{box-sizing:border-box}body{margin:0;min-height:100vh;font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#eef4f8;background:radial-gradient(70% 60% at 10% 0%,#0e4a6b,transparent),radial-gradient(60% 60% at 100% 100%,#4c1d95,transparent),#060b18;display:grid;place-items:center;padding:18px}
@@ -13202,7 +13203,7 @@ details{margin-top:18px;padding:12px 14px;border-radius:14px;background:rgba(255
 .tab.on{border:0;background:linear-gradient(135deg,#0ea5e9,#8b5cf6,#ec4899);box-shadow:0 8px 20px rgba(139,92,246,.35)}.tab.on small{color:#fff}
 .note{margin:10px 0 0;padding:10px 12px;border-radius:12px;background:rgba(251,191,36,.12);border:1px solid rgba(251,191,36,.35);font-size:13.5px;color:#fde68a}
 .big{font-size:56px;text-align:center;margin:4px 0 8px}.ok{color:#4ade80}.foot{margin-top:16px;font-size:12px;color:#7f93a1;text-align:center;line-height:1.5}${payLook()}</style>
-<body><main class="card"><div class="brand">${payLogo()}${brand}</div>${body}<p class="foot" style="margin-top:18px"><a href="/condiciones" style="color:#9fb6c2">Condiciones y privacidad</a></p></main></body></html>`);
+<body><main class="card"><div class="brand">${rbB ? '' : payLogo()}${brand}</div>${body}${rbB ? '' : '<p class="foot" style="margin-top:18px"><a href="/condiciones" style="color:#9fb6c2">Condiciones y privacidad</a></p>'}</main></body></html>`);
 }
 /* v368: página de «Condiciones y privacidad» (pública, con el estilo de la página de pago) */
 function condPage(res) {
@@ -13492,6 +13493,304 @@ route('POST', '/api/nube', SUPER, ({ me, body }) => lock(async () => {
   if (a === 'remind') { const p = n.pays[mk] || (n.pays[mk] = {}); const via = await nubeRemind(n, mk, !!p.r1); if (!p.r1 && nubeMonth() >= mk) p.r1 = new Date().toISOString(); if (nubeMonth() < mk) p.early = new Date().toISOString(); /* si se lo mandas antes de tiempo, el del día 1 sale igual */ saveDb(); return { ...nubeView(), sent: via }; }
   throw new HttpError(400, 'Acción no válida');
 }));
+/* ===================== v590: 🤖 Bot propio de cada revendedor =====================
+   El dueño lo enciende a quien quiere. Sale con el nombre del revendedor (nada de Serviparte),
+   sin la IA. Sus clientes: ver sus datos, avisos antes de caducar, renovar pagándole a él y demos automáticas.
+   Seguridad: el token se guarda cifrado y nunca se enseña; cada bot solo ve los clientes de su dueño. */
+const RB_ROLES = new Set(['reseller', 'sub']);
+const RB_DEMO_DAY_MAX = 20; // tope de demos al día por bot (el revendedor elige hasta aquí)
+const RB_DEMO_HOUR_ALL = Number(process.env.RB_DEMO_HOUR_ALL) || 30; // freno: demos en una hora entre TODOS los bots de revendedores
+function rbG() { if (!db.rbCfg || typeof db.rbCfg !== 'object') db.rbCfg = { stop: false }; if (!db.rbDemoUsed || typeof db.rbDemoUsed !== 'object') db.rbDemoUsed = {}; return db.rbCfg; }
+function rbOf(u) { if (!u.rb || typeof u.rb !== 'object') u.rb = {}; const r = u.rb; if (!r.demo || typeof r.demo !== 'object') r.demo = { on: false, hours: 0, perDay: 5, serverId: 0 }; return r; }
+const rbLive = (u) => !!(u && RB_ROLES.has(u.role) && !u.disabled && u.rb && u.rb.on && u.rb.tokEnc && u.rb.botId && !u.rb.bad && !rbG().stop);
+function rbTok(u) { try { return u && u.rb && u.rb.tokEnc ? decApiKey(u.rb.tokEnc, 'rb' + u.id) : ''; } catch { return ''; } }
+/** OJO: siempre con el token del revendedor; si no hay token, NO se manda nada (nunca por tu bot) */
+function rbTg(u, method, body, ms) { const t = rbTok(u); if (!t) return Promise.reject(new Error('Bot sin token')); return tg(method, body, t, ms); }
+const rbBrand = (u) => String((u.rb && u.rb.brand) || u.name || u.username || 'Tu servicio').slice(0, 40);
+const rbContact = (u) => String((u.rb && u.rb.contact) || '').trim().slice(0, 200);
+const rbFmt = (d) => String(d || '').split('-').reverse().join('/');
+const rbMine = (u, chat) => db.clients.filter((c) => c.ownerId === u.id && c.rbBot === u.rb.botId && c.rbChat != null && String(c.rbChat) === String(chat) && c.status !== 'trash' && !c.buyPend);
+function rbSend(u, chat, text, kb) { return rbTg(u, 'sendMessage', { chat_id: chat, parse_mode: 'HTML', disable_web_page_preview: true, text, ...(kb ? { reply_markup: { inline_keyboard: kb } } : {}) }).catch((e) => { if (/blocked by the user|user is deactivated|chat not found/i.test(e.message)) rbGone(u, chat); return null; }); }
+function rbGone(u, chat) { lock(async () => { let n = 0; for (const c of db.clients) if (c.ownerId === u.id && c.rbChat != null && String(c.rbChat) === String(chat)) { delete c.rbChat; n++; if (!c.demo) addLog('aviso', c, `👋 Ha bloqueado el bot de ${u.name || u.username}`, null); } if (n) saveDb(); }).catch(() => {}); }
+const rbBack = () => [[{ text: '🏠 Menú', callback_data: 'rb:menu' }]];
+/** ¿Puede dar demos automáticas ahora? */
+function rbDemoSrv(u) { const d = rbOf(u).demo, s = db.servers.find((x) => x.id === Number(d.serverId)); return s && !s.off && kindOf(s) !== 'plex' && serverAllowed(u, s) ? s : null; }
+const rbDemoOn = (u) => { const d = rbOf(u).demo; return !!(d.on && u.allowDemos !== false && (db.settings.demoHours || []).includes(Number(d.hours)) && rbDemoSrv(u)); };
+function rbKb(u, chat) {
+  const mine = rbMine(u, chat), kb = [];
+  if (mine.length) { kb.push([{ text: mine.length > 1 ? '📺 Mis cuentas' : '📺 Mi cuenta', callback_data: 'rb:acc' }]); kb.push([{ text: '🔄 Renovar', callback_data: 'rb:ren' }, { text: '📲 Instalar la app', callback_data: 'rb:app' }]); kb.push([{ text: '🔑 Añadir otra cuenta', callback_data: 'rb:link' }]); }
+  else { kb.push([{ text: '🔑 Ya soy cliente', callback_data: 'rb:link' }]); if (rbDemoOn(u)) kb.push([{ text: '🎁 Probar gratis', callback_data: 'rb:demo' }]); kb.push([{ text: '📲 Instalar la app', callback_data: 'rb:app' }]); }
+  if (rbContact(u)) kb.push([{ text: '💬 Hablar con nosotros', callback_data: 'rb:help' }]);
+  return kb;
+}
+function rbHome(u, chat, from, short) {
+  const mine = rbMine(u, chat), nm = hEsc(String((from && from.first_name) || '').split(' ')[0].slice(0, 30)), b = hEsc(rbBrand(u)), hello = String(rbOf(u).hello || '').trim();
+  const t = short ? '😊 Elige una opción 👇' : mine.length ? `👋 ¡Hola${nm ? ', ' + nm : ''}! Bienvenido a <b>${b}</b>.\n\nAquí tienes tus datos, renuevas en un momento y te aviso antes de que caduque tu cuenta 🔔`
+    : `👋 ¡Hola${nm ? ', ' + nm : ''}! Bienvenido a <b>${b}</b>.${hello ? '\n\n' + hEsc(hello) : ''}\n\n¿Ya eres cliente? Toca <b>«🔑 Ya soy cliente»</b> para ver tus datos y recibir los avisos.`;
+  return rbSend(u, chat, t, rbKb(u, chat));
+}
+function rbCard(c) {
+  const s = db.servers.find((x) => x.id === c.serverId) || {}, d = diffDays(c.expires, today());
+  const st = c.status === 'active' && d >= 0 ? `📅 Válida hasta el <b>${rbFmt(c.expires)}</b> (${d === 0 ? 'caduca hoy' : d === 1 ? 'queda 1 día' : `quedan ${d} días`})` : `⛔ Caducada el <b>${rbFmt(c.expires)}</b>`;
+  return [`📺 <b>${hEsc(c.panelName)}</b>${c.demo ? ' · 🎁 prueba' : ''}`, '', ...(s.publicUrl ? [`🌐 Servidor: <code>${hEsc(s.publicUrl)}</code>`] : []), `👤 Usuario: <code>${hEsc(c.embyName)}</code>`, st, `📱 Pantallas: <b>${c.screens || 1}</b>`, '', '<i>¿Has olvidado la contraseña? Pídenosla en «💬 Hablar con nosotros».</i>'].join('\n');
+}
+function rbAppTxt(u, chat) {
+  const c = rbMine(u, chat)[0], s = (c && db.servers.find((x) => x.id === c.serverId)) || rbDemoSrv(u) || {};
+  return ['📲 <b>Cómo empezar a ver</b>', '', '1️⃣ Instala la app <b>Emby</b> en tu tele, móvil o tablet.', '   📺 En <b>Fire TV</b> o <b>Android TV</b>: mejor la app <b>Moonfin</b> (gratis en la tienda).', `2️⃣ Pon ${s.publicUrl ? `el servidor <code>${hEsc(s.publicUrl)}</code>, ` : 'el servidor, '}tu usuario y tu contraseña.`, '3️⃣ El puerto, déjalo vacío. ¡Y a disfrutar! 🍿'].join('\n');
+}
+const rbFails = new Map(), rbWait = new Map(), rbRate = new Map(), rbBusy = new Set();
+const rbFailN = (k) => (rbFails.get(k) || []).filter((t) => Date.now() - t < 86400000).length;
+const rbFail = (k) => rbFails.set(k, [...(rbFails.get(k) || []), Date.now()].slice(-20));
+function rbTooFast(k) { const now = Date.now(), a = (rbRate.get(k) || []).filter((t) => now - t < 60000); a.push(now); rbRate.set(k, a); return a.length > 20; }
+const rbEq = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
+/** Le enlazamos la cuenta a este chat (si no está ya en otro Telegram) */
+async function rbJoin(u, chat, from, c, how) {
+  if (c.rbChat != null && c.rbBot === u.rb.botId && String(c.rbChat) !== String(chat)) {
+    notifyUser(u, `🔐 Alguien ha intentado añadir la cuenta ${c.panelName} (@${c.embyName}) a tu bot desde otro Telegram${from && from.username ? ' (@' + from.username + ')' : ''}. Ya estaba en otro Telegram, así que no la he movido. Si es él, quítasela del bot anterior desde Mi bot.`);
+    return rbSend(u, chat, `🔐 Esa cuenta ya está en otro Telegram.\n\nPor seguridad no la he movido: <b>habla con ${hEsc(rbBrand(u))}</b> y te lo arreglamos.`, rbKb(u, chat));
+  }
+  const fresh = !(c.rbChat != null && c.rbBot === u.rb.botId);
+  await lock(async () => { c.rbChat = chat; c.rbBot = u.rb.botId; c.rbAt = new Date().toISOString(); c.rbExp = c.expires; if (from && from.username) c.rbUser = String(from.username).slice(0, 40); if (fresh) addLog('aviso', c, `🤖 Se ha unido al bot de su vendedor ${u.name || u.username} (@${u.rb.botUser}) ${how}`, null); saveDb(); });
+  if (fresh) notifyUser(u, `🤖 ${c.panelName} (@${c.embyName}) se ha unido a tu bot @${u.rb.botUser}.`);
+  await rbSend(u, chat, `✅ <b>¡Listo! Ya te he reconocido</b> 🙌\n\nTe avisaré por aquí antes de que caduque tu cuenta.\n\n${rbCard(c)}`);
+  return rbHome(u, chat, from, true);
+}
+async function rbLinkCred(u, chat, from, text, mid) {
+  const k = u.id + ':' + chat, w = rbWait.get(k);
+  if (mid) rbTg(u, 'deleteMessage', { chat_id: chat, message_id: mid }).catch(() => {}); // su contraseña no se queda en el chat
+  const p = text.replace(/[«»"'`]/g, ' ').trim().split(/\s+/);
+  if (p.length !== 2) return rbSend(u, chat, '✍️ Escríbelo así, con un espacio en medio:\n\n<code>usuario contraseña</code>', rbBack());
+  const [nm, pw] = p, low = (v) => String(v || '').toLowerCase().replace(/^@/, '');
+  const hit = db.clients.find((c) => c.ownerId === u.id && c.status !== 'trash' && !c.buyPend && !c.demo && c.password && [c.embyName, c.email].filter(Boolean).map(low).includes(low(nm)) && rbEq(c.password, pw));
+  if (!hit) {
+    rbFail(k); if (w) w.tries = (w.tries || 0) + 1;
+    if ((w && w.tries >= 3) || rbFailN(k) >= 5) { rbWait.delete(k); return rbSend(u, chat, `🤔 No encuentro esa cuenta.${rbContact(u) ? ' Habla con nosotros y te ayudamos 👇' : ''}`, rbKb(u, chat)); }
+    return rbSend(u, chat, '🤔 No encuentro esa cuenta. Revisa el <b>usuario</b> y la <b>contraseña</b> (las mayúsculas cuentan) y escríbelos otra vez:\n\n<code>usuario contraseña</code>', rbBack());
+  }
+  rbWait.delete(k);
+  return rbJoin(u, chat, from, hit, '(con su usuario y contraseña)');
+}
+async function rbLinkKey(u, chat, from, arg) {
+  const k = u.id + ':' + chat, m = /^p(\d+)_([0-9a-f]{12})$/.exec(arg);
+  if (rbFailN(k) >= 5) return rbHome(u, chat, from);
+  const c = m && db.clients.find((x) => x.id === Number(m[1]) && x.ownerId === u.id && x.status !== 'trash' && x.rbKey && rbEq(x.rbKey, m[2]));
+  if (!c) { rbFail(k); return rbHome(u, chat, from); }
+  return rbJoin(u, chat, from, c, '(desde su página de pago)');
+}
+function rbKeyOf(c) { if (!c.rbKey) c.rbKey = crypto.randomBytes(6).toString('hex'); return c.rbKey; }
+async function rbRenew(u, chat, c) {
+  if (cpEligible(c) && siteBase()) { const ctx = cpCtx(c); if (ctx && ctx.vendor && ctx.vendor.id === u.id) return rbSend(u, chat, `🔄 <b>Renovar ${hEsc(c.panelName)}</b>\n\nToca el botón, elige el tiempo y paga. Se renueva sola en cuanto llega el pago ⚡`, [[{ text: '💳 Renovar ahora', url: cpLink(c) }], [{ text: '🏠 Menú', callback_data: 'rb:menu' }]]); }
+  const ask = c.rbAskAt && Date.now() - Date.parse(c.rbAskAt) < 6 * 3600000;
+  if (!ask) { await lock(async () => { c.rbAskAt = new Date().toISOString(); saveDb(); }); notifyUser(u, `🔄 ${c.panelName} (@${c.embyName}) quiere renovar. Te lo ha pedido desde tu bot @${u.rb.botUser}: escríbele${c.rbUser ? ' (@' + c.rbUser + ')' : ''}.`); }
+  return rbSend(u, chat, `✅ ${ask ? 'Ya lo tenemos apuntado' : 'Apuntado'}: te escribimos enseguida para renovar <b>${hEsc(c.panelName)}</b> 😊${rbContact(u) ? `\n\nSi tienes prisa:\n${hEsc(rbContact(u))}` : ''}`, rbBack());
+}
+async function rbDemo(u, chat, from) {
+  if (rbMine(u, chat).length) return rbHome(u, chat, from);
+  const no = (t) => rbSend(u, chat, t + (rbContact(u) ? `\n\n💬 ${hEsc(rbContact(u))}` : ''), rbBack());
+  if (!rbDemoOn(u)) return no('😕 Ahora mismo no hay pruebas gratis.');
+  const uid = String((from && from.id) || chat), g = rbG(), d = rbOf(u).demo, t0 = today();
+  if (rbBusy.has(uid)) return;
+  if (db.rbDemoUsed[uid] || (db.selfDemoUsed || {})[uid]) return no('✋ Ya hiciste tu prueba gratis con este Telegram.\n\n¿Te gustó? 😊 Hazte cliente: escríbenos.');
+  const max = Number(db.settings.demoMax) || 0;
+  if (max > 0 && db.clients.filter((c) => c.demo && c.status === 'active' && c.ownerId === u.id).length >= max) return no('😕 Ahora mismo hay muchas pruebas en marcha. Vuelve en un rato.');
+  const used = Object.values(db.rbDemoUsed);
+  if (used.filter((x) => x.by === u.id && x.day === t0).length >= Math.min(RB_DEMO_DAY_MAX, Number(d.perDay) || 5)) return no('😕 Por hoy ya no quedan pruebas gratis. Vuelve mañana.');
+  if (used.filter((x) => Date.now() - Date.parse(x.at) < 3600000).length >= RB_DEMO_HOUR_ALL) { if (!g.hourWarn || Date.now() - Date.parse(g.hourWarn) > 3600000) { g.hourWarn = new Date().toISOString(); notifyStaff('servers', `🛑 Bots de revendedores: ya van ${RB_DEMO_HOUR_ALL} demos automáticas en la última hora. Las paro hasta que pase la hora, por si alguien está abusando.`); } return no('😕 Ahora mismo hay muchas pruebas en marcha. Vuelve en un rato.'); }
+  const s = rbDemoSrv(u); try { assertRoom(s); } catch { return no('😕 Ahora mismo no quedan plazas libres para pruebas.'); }
+  rbBusy.add(uid);
+  try {
+    await rbSend(u, chat, '⏳ Preparando tu acceso… un momento 🍿');
+    const A = 'abcdefghjkmnpqrstuvwxyz', N = '23456789', pick = (x, n) => Array.from({ length: n }, () => x[crypto.randomInt(x.length)]).join('');
+    const hours = Number(d.hours), end = new Date(Date.now() + hours * 3600000), password = pick(A, 4) + pick(N, 4);
+    const full = [from && from.first_name, from && from.last_name].filter(Boolean).join(' ').slice(0, 60) || 'Prueba Telegram';
+    let c = null;
+    await lock(async () => {
+      if (db.rbDemoUsed[uid]) return;
+      let embyName = ''; for (let i = 0; i < 25 && !embyName; i++) { const n = 'prueba' + pick(N, i < 15 ? 4 : 6); try { assertEmbyNameFree(s, n); embyName = n; } catch { /* ocupado */ } }
+      if (!embyName) throw new Error('No he encontrado un usuario libre');
+      c = { id: newId(), serverId: s.id, ownerId: u.id, embyId: '', embyName, panelName: full, note: `Demo automática desde su bot @${u.rb.botUser}${from && from.username ? ' (@' + from.username + ')' : ''}`,
+        createdAt: today(), expires: localDate(end), expiresAt: end.toISOString(), status: 'active', demo: true, screens: 1, quality: 'basico', paid: true,
+        rbDemo: true, rbChat: chat, rbBot: u.rb.botId, rbAt: new Date().toISOString(), rbExp: localDate(end), ...(from && from.username ? { telegram: '@' + String(from.username).slice(0, 40), rbUser: String(from.username).slice(0, 40) } : {}) };
+      await createInEmby(c, password);
+      c.password = password; db.clients.push(c);
+      db.rbDemoUsed[uid] = { at: new Date().toISOString(), day: t0, by: u.id, clientId: c.id };
+      const ks = Object.keys(db.rbDemoUsed); if (ks.length > 5000) for (const x of ks.slice(0, ks.length - 5000)) delete db.rbDemoUsed[x];
+      if (demoKeys(c).length) db.demoSeen = (db.demoSeen || []).concat({ k: demoKeys(c), at: c.createdAt, by: u.id, name: c.panelName }).slice(-3000);
+      addLog('demo', c, `🤖 Demo automática de ${sdHoursText(hours)} desde el bot de ${u.name || u.username} (@${u.rb.botUser}) · ${s.name}`, null);
+      libCheckLater(c); saveDb();
+    });
+    if (!c) return no('✋ Ya hiciste tu prueba gratis con este Telegram.');
+    const until = end.toLocaleString('es-ES', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: process.env.TZ || 'Europe/Madrid' });
+    await rbSend(u, chat, [`🎉 <b>¡Tu prueba gratis está lista, ${hEsc(full.split(' ')[0])}!</b>`, '', `⏳ Válida <b>${sdHoursText(hours)}</b>, hasta el <b>${hEsc(until)}</b>.`, '', '🔐 <b>TUS DATOS</b>', ...(s.publicUrl ? [`🌐 Servidor: <code>${hEsc(s.publicUrl)}</code>`] : []), `👤 Usuario: <code>${hEsc(c.embyName)}</code>`, `🔑 Contraseña: <code>${hEsc(password)}</code>`, '📌 Puerto: déjalo vacío', '<i>👆 Toca cada dato para copiarlo</i>', '', `❤️ ¡Gracias por probar ${hEsc(rbBrand(u))}!`].join('\n'), [[{ text: '📲 Cómo instalar la app', callback_data: 'rb:app' }], ...(rbContact(u) ? [[{ text: '💬 Hablar con nosotros', callback_data: 'rb:help' }]] : [])]);
+    notifyUser(u, `🎁 Demo automática en tu bot @${u.rb.botUser}: ${full}${from && from.username ? ' (@' + from.username + ')' : ''} · ${sdHoursText(hours)} · usuario ${c.embyName}`);
+  } catch (e) {
+    console.error('Bot revendedor (demo):', e.message);
+    no('😕 Vaya, no he podido crear tu prueba ahora mismo. Inténtalo en un rato.');
+    notifyStaff('servers', `⚠️ No se pudo crear una demo desde el bot de ${u.name || u.username}: ${e.message}`);
+  } finally { rbBusy.delete(uid); }
+}
+async function rbBtn(u, chat, from, data) {
+  const k = u.id + ':' + chat, mine = rbMine(u, chat);
+  if (data === 'rb:menu') return rbHome(u, chat, from);
+  if (data === 'rb:link') {
+    if (rbFailN(k) >= 5) return rbSend(u, chat, '🔒 Demasiados intentos por hoy. Prueba mañana o habla con nosotros.', rbKb(u, chat));
+    rbWait.set(k, { k: 'link', at: Date.now(), tries: 0 });
+    return rbSend(u, chat, '🔑 Escríbeme tu <b>usuario</b> y tu <b>contraseña</b> de la cuenta, con un espacio en medio:\n\n<code>usuario contraseña</code>\n\n🔒 <i>Borro tu mensaje al momento, por seguridad.</i>', rbBack());
+  }
+  if (data === 'rb:acc') { if (!mine.length) return rbHome(u, chat, from); for (const c of mine.slice(0, 10)) await rbSend(u, chat, rbCard(c), [[{ text: '🔄 Renovar', callback_data: 'rb:r:' + c.id }]]); return rbSend(u, chat, '👇 ¿Algo más?', rbKb(u, chat)); }
+  if (data === 'rb:ren') { if (!mine.length) return rbHome(u, chat, from); if (mine.length === 1) return rbRenew(u, chat, mine[0]); return rbSend(u, chat, '🔄 ¿Qué cuenta quieres renovar?', [...mine.slice(0, 10).map((c) => [{ text: `${String(c.panelName).slice(0, 30)} · ${rbFmt(c.expires)}`, callback_data: 'rb:r:' + c.id }]), ...rbBack()]); }
+  const r = /^rb:r:(\d+)$/.exec(data); if (r) { const c = mine.find((x) => String(x.id) === r[1]); return c ? rbRenew(u, chat, c) : rbHome(u, chat, from); }
+  if (data === 'rb:app') return rbSend(u, chat, rbAppTxt(u, chat), rbBack());
+  if (data === 'rb:help') return rbSend(u, chat, rbContact(u) ? `💬 <b>Habla con nosotros</b>\n\n${hEsc(rbContact(u))}` : '💬 Escríbenos por aquí y te contestamos 😊', rbBack());
+  if (data === 'rb:demo') return rbDemo(u, chat, from);
+  return rbHome(u, chat, from);
+}
+async function rbUpdate(u, up) {
+  const cq = up.callback_query, m = up.message, ch = cq ? cq.message && cq.message.chat : m && m.chat;
+  if (!ch || ch.type !== 'private') return; // solo chats privados: nada de grupos
+  const chat = ch.id, from = (cq || m).from || {}, k = u.id + ':' + chat;
+  if (from.is_bot || rbTooFast(k)) return;
+  { const dt = Number((m || (cq && cq.message) || {}).date) || 0; if (m && dt && Date.now() - dt * 1000 > 10 * 60000) return; } // mensajes viejos (el bot estaba parado): no contestamos tarde
+  if (cq) { rbTg(u, 'answerCallbackQuery', { callback_query_id: cq.id }).catch(() => {}); return rbBtn(u, chat, from, String(cq.data || '').slice(0, 64)); }
+  if (typeof m.text !== 'string') return rbSend(u, chat, '😊 Escríbeme con texto o usa los botones 👇', rbKb(u, chat));
+  const text = m.text.trim().slice(0, 300), st = /^\/start(?:@\w+)?(?:\s+(\S+))?$/i.exec(text);
+  if (st) { rbWait.delete(k); const arg = st[1] || ''; if (/^p\d+_[0-9a-f]{12}$/.test(arg)) return rbLinkKey(u, chat, from, arg); if (arg === 'demo') return rbDemo(u, chat, from); return rbHome(u, chat, from); }
+  const w = rbWait.get(k);
+  if (w && w.k === 'link' && Date.now() - w.at < 15 * 60000) return rbLinkCred(u, chat, from, text, m.message_id);
+  if (rbMine(u, chat).length) notifyUser(u, `💬 Mensaje en tu bot @${u.rb.botUser} de ${rbMine(u, chat)[0].panelName}${from.username ? ' (@' + from.username + ')' : ''}:\n\n${text}`);
+  return rbHome(u, chat, from, /^\/\w+/.test(text) ? false : true);
+}
+/** Una escucha por bot encendido; se para sola si lo apagas, si se desactiva el vendedor o si cambia el token */
+const rbRun = new Map();
+function rbManage() {
+  if (SUPERSEDED) return;
+  for (const u of db.users) { const live = rbLive(u), cur = rbRun.get(u.id);
+    if (live && (!cur || cur.botId !== u.rb.botId)) { if (cur) cur.stop = true; const h = { botId: u.rb.botId, stop: false }; rbRun.set(u.id, h); rbLoop(u.id, h); }
+    else if (!live && cur) { cur.stop = true; rbRun.delete(u.id); } }
+  for (const [id, h] of rbRun) if (!db.users.some((x) => x.id === id)) { h.stop = true; rbRun.delete(id); }
+}
+async function rbLoop(uid, h) {
+  let fails = 0; const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+  while (!h.stop && !SUPERSEDED) {
+    const u = db.users.find((x) => x.id === uid); if (!rbLive(u) || u.rb.botId !== h.botId) break;
+    try {
+      const ups = await rbTg(u, 'getUpdates', { offset: u.rb.offset || 0, timeout: TG_WAIT, allowed_updates: ['message', 'callback_query'] }, (TG_WAIT + 10) * 1000);
+      fails = 0; if (u.rb.err) await lock(async () => { u.rb.err = ''; saveDb(); });
+      if (h.stop) break;
+      if (Array.isArray(ups) && ups.length) {
+        await lock(async () => { u.rb.offset = ups[ups.length - 1].update_id + 1; saveDb(); });
+        for (const up of ups) { if (h.stop || !rbLive(u)) break; try { await rbUpdate(u, up); } catch (e) { console.error('Bot revendedor:', e.message); } }
+      } else if (TG_WAIT < 5) await nap(700);
+    } catch (e) {
+      fails++; const bad = /no reconoce ese token|Unauthorized/i.test(e.message);
+      await lock(async () => { u.rb.err = /409|Conflict|terminated by other/i.test(e.message) ? 'Este bot lo está usando otro programa a la vez. Ciérralo o crea un bot nuevo.' : bad ? 'Telegram ya no reconoce el token: vuelve a pegarlo.' : 'No se pudo conectar con Telegram (lo vuelvo a intentar solo).'; u.rb.errAt = new Date().toISOString(); if (bad) u.rb.bad = true; saveDb(); });
+      if (bad) break;
+      await nap(Math.min(300000, 15000 * fails));
+    }
+  }
+  if (rbRun.get(uid) === h) rbRun.delete(uid);
+}
+/** Avisos antes de caducar, fin de la demo y «ya está renovada» */
+async function rbTick() {
+  if (SUPERSEDED) return;
+  const hr = Number(new Date().toLocaleString('en-GB', { hour: '2-digit', hour12: false, timeZone: process.env.TZ || 'Europe/Madrid' })), day = process.env.TG_ANYTIME || (hr >= 10 && hr < 22);
+  const wd = Number(db.settings.warnDays) || 7, t0 = today(), out = [];
+  await lock(async () => {
+    for (const u of db.users) { if (!rbLive(u)) continue;
+      for (const c of db.clients) {
+        if (c.ownerId !== u.id || c.rbBot !== u.rb.botId || c.rbChat == null || c.status === 'trash') continue;
+        if (c.rbExp && c.expires > c.rbExp && !c.demo) { c.rbExp = c.expires; c.rbWarn = []; out.push([u, c, `✅ <b>¡Tu cuenta ya está renovada!</b> 🙌\n\n📺 ${hEsc(c.panelName)}\n📅 Válida hasta el <b>${rbFmt(c.expires)}</b>\n\n¡Gracias por seguir con nosotros! ❤️`, null]); continue; }
+        if (!c.rbExp) c.rbExp = c.expires;
+        if (!day) continue;
+        if (c.demo) { if (c.expiresAt && Date.parse(c.expiresAt) < Date.now() && c.rbEnd !== c.expiresAt) { c.rbEnd = c.expiresAt; out.push([u, c, `⏰ <b>Tu prueba gratis ha terminado</b>\n\n¿Te ha gustado? 😊 Hazte cliente y sigue disfrutando.${rbContact(u) ? `\n\n💬 ${hEsc(rbContact(u))}` : ''}`, rbContact(u) ? [[{ text: '💬 Hablar con nosotros', callback_data: 'rb:help' }]] : null]); } continue; }
+        const d = diffDays(c.expires, t0), stg = d < 0 && d >= -2 ? 'x' : d === 0 ? '0' : d === 1 ? '1' : d > 1 && d <= wd ? 'w' : '';
+        if (!stg) continue; const key = c.expires + '|' + stg; if ((c.rbWarn || []).includes(key)) continue;
+        c.rbWarn = [...(c.rbWarn || []), key].slice(-6);
+        const txt = stg === 'x' ? `⛔ <b>Tu cuenta ha caducado</b>\n\n📺 ${hEsc(c.panelName)} caducó el ${rbFmt(c.expires)}.\nRenuévala y vuelves a ver al momento 😉` : `🔔 <b>Tu cuenta ${stg === '0' ? 'caduca hoy' : stg === '1' ? 'caduca mañana' : `caduca en ${d} días`}</b>\n\n📺 ${hEsc(c.panelName)} · hasta el <b>${rbFmt(c.expires)}</b>\nRenuévala para no quedarte sin ver 😉`;
+        out.push([u, c, txt, [[{ text: '🔄 Renovar', callback_data: 'rb:r:' + c.id }]]]);
+      } }
+    if (out.length) saveDb();
+  });
+  for (const [u, c, t, kb] of out) { await rbSend(u, c.rbChat, t, kb); await new Promise((r) => setTimeout(r, 60)); }
+}
+/** Para la página de pago: si su vendedor tiene bot propio, la página sale con SU nombre */
+const rbBrandAls = new (require('async_hooks').AsyncLocalStorage)();
+function rbPayBrand(c) { const u = c && db.users.find((x) => x.id === c.ownerId); return rbLive(u) && u.rb.botUser ? { brand: rbBrand(u), contact: rbContact(u), bot: u.rb.botUser, start: `p${c.id}_${rbKeyOf(c)}`, linked: c.rbChat != null && c.rbBot === u.rb.botId } : null; }
+/** Lo que ve cada uno en el panel */
+function rbView(me) {
+  const g = rbG();
+  if (me.role === 'super') {
+    const t0 = today(), used = Object.values(db.rbDemoUsed);
+    return { super: true, stop: !!g.stop, list: db.users.filter((u) => RB_ROLES.has(u.role) && !u.deleted).map((u) => { const r = u.rb || {}, cl = db.clients.filter((c) => c.ownerId === u.id && r.botId && c.rbBot === r.botId && c.rbChat != null && c.status !== 'trash');
+      return { id: u.id, name: u.name || u.username, username: u.username || '', role: u.role, disabled: !!u.disabled, on: !!r.on, bot: r.botUser || '', live: rbLive(u), running: rbRun.has(u.id), err: r.err || '', brand: r.brand || '', demoOn: rbDemoOn(u), demosToday: used.filter((x) => x.by === u.id && x.day === t0).length, demos: used.filter((x) => x.by === u.id).length,
+        clients: cl.map((c) => ({ id: c.id, name: c.panelName, user: c.embyName, demo: !!c.demo, expires: c.expires, at: c.rbAt || '' })).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 300), total: db.clients.filter((c) => c.ownerId === u.id && !c.demo && c.status !== 'trash').length }; }) };
+  }
+  const r = rbOf(me), cl = db.clients.filter((c) => c.ownerId === me.id && r.botId && c.rbBot === r.botId && c.rbChat != null && c.status !== 'trash');
+  return { on: !!r.on, stop: !!g.stop, bot: r.botUser || '', connected: !!(r.tokEnc && r.botId), live: rbLive(me), err: r.err || '', brand: r.brand || '', hello: r.hello || '', contact: r.contact || '',
+    demo: { on: !!r.demo.on, hours: Number(r.demo.hours) || 0, perDay: Number(r.demo.perDay) || 5, serverId: Number(r.demo.serverId) || 0 }, demoOk: rbDemoOn(me), allowDemos: me.allowDemos !== false, hoursList: db.settings.demoHours || [], perDayMax: RB_DEMO_DAY_MAX,
+    servers: db.servers.filter((s) => !s.off && kindOf(s) !== 'plex' && serverAllowed(me, s)).map((s) => ({ id: s.id, name: s.name })),
+    demosToday: Object.values(db.rbDemoUsed).filter((x) => x.by === me.id && x.day === today()).length,
+    clients: cl.map((c) => ({ id: c.id, name: c.panelName, user: c.embyName, demo: !!c.demo, expires: c.expires, at: c.rbAt || '' })).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 300),
+    total: db.clients.filter((c) => c.ownerId === me.id && !c.demo && c.status !== 'trash').length };
+}
+route('GET', '/api/rb', '*', ({ me }) => { if (me.role !== 'super' && !RB_ROLES.has(me.role)) throw new HttpError(403, 'Esto es para revendedores.'); return rbView(me); });
+route('POST', '/api/rb', '*', ({ me, body }) => lock(async () => {
+  const a = String(body.action || '');
+  if (me.role === 'super') {
+    if (a === 'switch') { const u = db.users.find((x) => x.id === Number(body.uid) && RB_ROLES.has(x.role)); if (!u) throw new HttpError(404, 'No encuentro ese vendedor.'); rbOf(u).on = !!body.on; addLog('seguridad', null, `🤖 Bot propio de ${u.name || u.username}: ${u.rb.on ? 'ENCENDIDO' : 'apagado'}`, me); saveDb(); setImmediate(rbManage); if (u.rb.on) notifyUser(u, '🤖 ¡Ya puedes tener tu propio bot de Telegram, con tu nombre! Entra en el panel › Bot › Mi bot y sigue los pasos.'); return rbView(me); }
+    if (a === 'stop') { rbG().stop = !!body.stop; addLog('seguridad', null, `🤖 Bots de revendedores: ${rbG().stop ? '⛔ TODOS PARADOS' : '▶️ funcionando otra vez'}`, me); saveDb(); setImmediate(rbManage); return rbView(me); }
+    if (a === 'unlinkc') { const c = db.clients.find((x) => x.id === Number(body.cid)); if (!c || c.rbChat == null) throw new HttpError(404, 'No encuentro esa cuenta.'); delete c.rbChat; addLog('aviso', c, '🤖 Quitada del bot de su vendedor (lo has hecho tú)', me); saveDb(); return rbView(me); }
+    if (a === 'say') {
+      const text = String(body.text || '').trim().slice(0, 1500); if (text.length < 3) throw new HttpError(400, 'Escribe el aviso.');
+      const who = db.users.filter((u) => rbLive(u) && (!body.uid || u.id === Number(body.uid))), jobs = [];
+      for (const u of who) { const seen = new Set(); for (const c of db.clients) if (c.ownerId === u.id && c.rbBot === u.rb.botId && c.rbChat != null && c.status !== 'trash' && !seen.has(String(c.rbChat))) { seen.add(String(c.rbChat)); jobs.push([u, c.rbChat]); } }
+      addLog('seguridad', null, `📣 Aviso a los clientes de los bots de revendedores (${jobs.length} chats): ${text.slice(0, 120)}`, me); saveDb();
+      setImmediate(async () => { for (const [u, ch] of jobs) { await rbSend(u, ch, `📣 <b>Aviso importante</b>\n\n${hEsc(text)}`); await new Promise((r) => setTimeout(r, 60)); } });
+      return { ...rbView(me), sent: jobs.length };
+    }
+    throw new HttpError(400, 'Acción no válida.');
+  }
+  if (!RB_ROLES.has(me.role)) throw new HttpError(403, 'Esto es para revendedores.');
+  const r = rbOf(me);
+  if (!r.on) throw new HttpError(403, 'Tu bot propio no está activado. Pídeselo a tu proveedor.');
+  if (a === 'token') {
+    r.tokTries = (r.tokTries || []).filter((t) => Date.now() - t < 3600000); if (r.tokTries.length >= 5) throw new HttpError(429, 'Demasiados intentos. Espera una hora.'); r.tokTries.push(Date.now());
+    const tok = String(body.token || '').trim();
+    if (!/^\d{5,15}:[A-Za-z0-9_-]{30,60}$/.test(tok)) throw new HttpError(400, 'Eso no parece un token de BotFather. Cópialo entero (números, dos puntos y letras).');
+    const main = String(db.settings.notices.telegram.token || '');
+    if (main && tok.split(':')[0] === main.split(':')[0]) throw new HttpError(400, 'Ese es el bot principal del panel: crea uno tuyo en BotFather.');
+    let bm = null; try { bm = await tg('getMe', {}, tok, 10000); } catch (e) { throw new HttpError(400, /conectar/i.test(e.message) ? 'No he podido hablar con Telegram. Prueba otra vez en un momento.' : 'Telegram no reconoce ese token. Cópialo de nuevo desde BotFather (entero).'); }
+    if (!bm || !bm.is_bot) throw new HttpError(400, 'Telegram no reconoce ese token.');
+    const bid = String(bm.id);
+    if (db.users.some((x) => x.id !== me.id && x.rb && x.rb.botId === bid)) throw new HttpError(400, 'Ese bot ya lo usa otro vendedor. Crea uno nuevo en BotFather.');
+    await tg('deleteWebhook', {}, tok, 10000).catch(() => {});
+    tg('setMyCommands', { commands: [{ command: 'start', description: 'Menú' }] }, tok, 10000).catch(() => {});
+    const changed = r.botId && r.botId !== bid;
+    r.tokEnc = encApiKey(tok, 'rb' + me.id); r.botId = bid; r.botUser = String(bm.username || ''); r.offset = 0; r.err = ''; r.bad = false; r.at = new Date().toISOString();
+    if (!r.brand) r.brand = String(bm.first_name || me.name || '').slice(0, 40);
+    addLog('seguridad', null, `🤖 ${me.name || me.username} ha ${changed ? 'cambiado' : 'conectado'} su bot propio @${r.botUser}`, me);
+    saveDb(); setImmediate(rbManage); return rbView(me);
+  }
+  if (a === 'cfg') {
+    if (body.brand !== undefined) r.brand = String(body.brand || '').replace(/[<>]/g, '').trim().slice(0, 40);
+    if (body.hello !== undefined) r.hello = String(body.hello || '').trim().slice(0, 500);
+    if (body.contact !== undefined) r.contact = String(body.contact || '').trim().slice(0, 200);
+    if (body.demo && typeof body.demo === 'object') {
+      const d = r.demo, b = body.demo;
+      if (b.on !== undefined) { if (b.on && me.allowDemos === false) throw new HttpError(403, 'Tu usuario no tiene permiso para crear demos.'); d.on = !!b.on; }
+      if (b.hours !== undefined) { const h = Number(b.hours); if (h && !(db.settings.demoHours || []).includes(h)) throw new HttpError(400, 'Elige una duración de demo válida.'); d.hours = h; }
+      if (b.perDay !== undefined) d.perDay = Math.max(1, Math.min(RB_DEMO_DAY_MAX, Math.round(Number(b.perDay) || 1)));
+      if (b.serverId !== undefined) { const s = db.servers.find((x) => x.id === Number(b.serverId)); if (b.serverId && (!s || !serverAllowed(me, s) || kindOf(s) === 'plex')) throw new HttpError(400, 'Ese servidor no está disponible para ti.'); d.serverId = s ? s.id : 0; }
+      if (d.on && !rbDemoOn(me)) throw new HttpError(400, 'Para las demos automáticas elige el servidor y cuántas horas duran.');
+    }
+    saveDb(); return rbView(me);
+  }
+  if (a === 'unlinkc') { const c = db.clients.find((x) => x.id === Number(body.cid) && x.ownerId === me.id); if (!c || c.rbChat == null) throw new HttpError(404, 'No encuentro esa cuenta.'); delete c.rbChat; addLog('aviso', c, '🤖 Quitada de tu bot', me); saveDb(); return rbView(me); }
+  if (a === 'off') { const was = r.botUser; delete r.tokEnc; delete r.botId; delete r.botUser; r.offset = 0; r.err = ''; addLog('seguridad', null, `🤖 ${me.name || me.username} ha desconectado su bot propio${was ? ' @' + was : ''}`, me); saveDb(); setImmediate(rbManage); return rbView(me); }
+  throw new HttpError(400, 'Acción no válida.');
+}));
+/* ===================== fin v590 ===================== */
+
 /** v315: página para pagar créditos con USDC (la de los revendedores); se actualiza sola hasta que llega */
 function usdcCreditPage(res, pathname) {
   const m = /^\/cripto\/([A-Z0-9]+)-([a-f0-9]{18})$/.exec(pathname), o = m && db.orders.find((x) => x.id === m[1] && x.usdc && x.payKey && x.payKey.length === m[2].length && crypto.timingSafeEqual(Buffer.from(x.payKey), Buffer.from(m[2])));
@@ -13513,7 +13812,11 @@ function usdcCreditPage(res, pathname) {
     <p class="foot">⏳ Tienes ${mins} min para enviarlo con este precio · Pedido ${H(o.id.slice(-6))}</p><meta http-equiv="refresh" content="20">${back}`);
 }
 /** Las páginas públicas /pagar/… (sin sesión: el enlace secreto de cada cliente es la llave) */
-async function cpRoute(req, res, pathname) {
+async function cpRoute(req, res, pathname) { // v590: si su vendedor tiene bot propio, la página sale con SU nombre
+  const mm = /^\/pagar\/([\w-]+)/.exec(pathname), c0 = mm && cpFind(mm[1].replace(/\/.*$/, '')), rb = c0 ? rbPayBrand(c0) : null;
+  return rb ? rbBrandAls.run(rb, () => cpRoute0(req, res, pathname)) : cpRoute0(req, res, pathname);
+}
+async function cpRoute0(req, res, pathname) {
   const rm = /^\/pagar\/(\d+-[0-9a-f]{18})\/recibo\/([A-Z0-9]{4,40})$/.exec(pathname);
   if (rm && req.method === 'GET') { // el recibo de un pago (mismo enlace secreto del cliente)
     const c0 = cpFind(rm[1]), o0 = c0 && db.orders.find((x) => x.id === rm[2] && x.clientId === c0.id && x.status === 'paid');
@@ -13596,7 +13899,7 @@ async function cpRoute(req, res, pathname) {
       let ord;
       try {
         ord = await ppCall(ctx.pp, 'POST', '/v2/checkout/orders', { intent: 'CAPTURE', purchase_units: [{ reference_id: o.id, custom_id: o.id, description: `${String(ctx.cfg.desc || 'Suscripción').slice(0, 60)} · ${o.pack}`, amount: { currency_code: cur, value: (Math.round(op.price * 100) / 100).toFixed(2) } }],
-          payment_source: { paypal: { experience_context: { brand_name: String(db.settings.brand.name || 'Panel').slice(0, 120), user_action: 'PAY_NOW', shipping_preference: 'NO_SHIPPING', landing_page: 'NO_PREFERENCE', return_url: `${base}/pagar/${c.id}-${c.payKey}?o=${o.id}`, cancel_url: `${base}/pagar/${c.id}-${c.payKey}?cancelado=1` } } } });
+          payment_source: { paypal: { experience_context: { brand_name: String((rbBrandAls.getStore() || {}).brand || db.settings.brand.name || 'Panel').slice(0, 120), user_action: 'PAY_NOW', shipping_preference: 'NO_SHIPPING', landing_page: 'NO_PREFERENCE', return_url: `${base}/pagar/${c.id}-${c.payKey}?o=${o.id}`, cancel_url: `${base}/pagar/${c.id}-${c.payKey}?cancelado=1` } } } });
       } catch (e) { console.error('PayPal (cobro a clientes):', e.message); return cpPage(res, 502, 'Error', '<h1>No se pudo abrir PayPal</h1><p class="sub">Inténtalo de nuevo en un momento o elige otra forma de pago.</p>'); }
       const go = (ord.links || []).find((l) => l.rel === 'payer-action' || l.rel === 'approve');
       if (!ord.id || !go) return cpPage(res, 502, 'Error', '<h1>No se pudo abrir PayPal</h1><p class="sub">Inténtalo de nuevo en un momento o elige otra forma de pago.</p>');
@@ -13694,14 +13997,15 @@ async function cpRoute(req, res, pathname) {
     renew = `<h2>${c.buyPend ? '🛒 Elige tu plan' : c.demo ? '🚀 Activa tu cuenta' : '💳 Renovar'}</h2>${subBox}${tabs}${change}<form method="post" action="/pagar/${c.id}-${H(c.payKey)}/checkout">${list}</form><p class="foot">🔒 ${[ctx.key ? 'Tarjeta, Apple Pay, Google Pay' : '', ctx.pp ? 'PayPal' : '', ctx.usdc ? 'USDC (Polygon)' : '', ...cpManual(ctx.cfg).filter((k) => !(k === 'paypal' && ctx.pp)).map((k) => MANUAL[k].t)].filter(Boolean).join(' · ')}<br>Tu cuenta se ${c.demo ? 'activa' : 'renueva'} sola en cuanto se confirma el pago.</p>`;
   } else renew = `<p class="sub">${c.demo ? 'Para activar tu cuenta' : 'Para renovar'}, habla con tu proveedor.</p>`;
   const owner = db.users.find((u) => u.id === c.ownerId), ap = db.settings.app || {};
-  const appOk = ap.file && (ap.public || !owner || owner.role === 'super' || owner.role === 'admin');
+  const appOk = !rbBrandAls.getStore() && ap.file && (ap.public || !owner || owner.role === 'super' || owner.role === 'admin'); // v590: con bot propio, nada de tu app
   const app = appOk ? `<h2>📲 Nuestra app</h2><p class="sub">La app ${H(ap.name || '')} para móviles Android, Fire Stick y TV Box.</p><a class="btn2" href="/app">⬇️ Descargar la app</a>${ap.dlCode ? `<p class="sub" style="margin-top:10px">📺 En Fire Stick: abre <b>Downloader</b> y escribe el código <b class="code">${H(ap.dlCode)}</b></p>` : ''}` : '';
   const guide = `<details><summary>📺 Ver con la mejor calidad</summary><p class="pre">${H(fillText(tplFor(c.ownerId, 'quality'), c))}</p></details>`;
   const sp = db.settings.support || {}, wa = String(sp.whatsapp || '').replace(/\D/g, ''), tgu = String(sp.telegram || '').replace(/^@/, '');
-  const help = (wa || tgu || sp.email || sp.text) ? `<h2>💬 ¿Necesitas ayuda?</h2>${sp.text ? `<p class="sub">${H(sp.text)}</p>` : ''}<div class="hl">${wa ? `<a href="https://wa.me/${wa}">🟢 WhatsApp</a>` : ''}${/^[A-Za-z0-9_]{3,40}$/.test(tgu) ? `<a href="https://t.me/${tgu}">✈️ Telegram</a>` : ''}${sp.email ? `<a href="mailto:${H(sp.email)}">✉️ Email</a>` : ''}</div>` : '';
+  const rbB = rbBrandAls.getStore(); // v590
+  const help = rbB ? (rbB.contact ? `<h2>💬 ¿Necesitas ayuda?</h2><p class="sub">${H(rbB.contact)}</p>` : '') : (wa || tgu || sp.email || sp.text) ? `<h2>💬 ¿Necesitas ayuda?</h2>${sp.text ? `<p class="sub">${H(sp.text)}</p>` : ''}<div class="hl">${wa ? `<a href="https://wa.me/${wa}">🟢 WhatsApp</a>` : ''}${/^[A-Za-z0-9_]{3,40}$/.test(tgu) ? `<a href="https://t.me/${tgu}">✈️ Telegram</a>` : ''}${sp.email ? `<a href="mailto:${H(sp.email)}">✉️ Email</a>` : ''}</div>` : '';
   const flash = q.get('cancelado') ? '<p class="note">No se ha cobrado nada. Puedes elegir otra vez cuando quieras.</p>' : q.get('cancelada') ? '<p class="note">Renovación automática cancelada. No se te cobrará más.</p>' : '';
   const tcfg = db.settings.notices.telegram, tgOk = tcfg.on !== false && tcfg.token && /^[A-Za-z0-9_]{3,40}$/.test(String(tcfg.bot || ''));
-  const tgBox = tgOk ? (c.tgChat ? '<p class="note">🔔 Tienes los avisos de Telegram activados.</p>' : `<h2>🔔 Avisos gratis por Telegram</h2><p class="sub">Te avisamos antes de que caduque tu cuenta y te llega tu recibo al pagar.</p><a class="btn2" href="tg://resolve?domain=${H(tcfg.bot)}&amp;start=${H(tgCode(c))}">✈️ Activar avisos en Telegram</a><p class="sub" style="margin-top:8px">Se abre Telegram: pulsa «INICIAR».</p><p class="sub" style="margin-top:4px;font-size:13px">¿No se abre? <a href="https://t.me/${H(tcfg.bot)}?start=${H(tgCode(c))}" style="color:#7dd3fc">Prueba con este otro enlace</a> o busca <b>@${H(tcfg.bot)}</b> en Telegram y escríbele <b>/start ${H(tgCode(c))}</b>.</p>`) : '';
+  const tgBox = rbB ? (rbB.linked ? '<p class="note">🔔 Tienes los avisos de Telegram activados.</p>' : `<h2>🔔 Avisos gratis por Telegram</h2><p class="sub">Te avisamos antes de que caduque tu cuenta y ves tus datos cuando quieras.</p><a class="btn2" href="tg://resolve?domain=${H(rbB.bot)}&amp;start=${H(rbB.start)}">✈️ Activar avisos en Telegram</a>`) : tgOk ? (c.tgChat ? '<p class="note">🔔 Tienes los avisos de Telegram activados.</p>' : `<h2>🔔 Avisos gratis por Telegram</h2><p class="sub">Te avisamos antes de que caduque tu cuenta y te llega tu recibo al pagar.</p><a class="btn2" href="tg://resolve?domain=${H(tcfg.bot)}&amp;start=${H(tgCode(c))}">✈️ Activar avisos en Telegram</a><p class="sub" style="margin-top:8px">Se abre Telegram: pulsa «INICIAR».</p><p class="sub" style="margin-top:4px;font-size:13px">¿No se abre? <a href="https://t.me/${H(tcfg.bot)}?start=${H(tgCode(c))}" style="color:#7dd3fc">Prueba con este otro enlace</a> o busca <b>@${H(tcfg.bot)}</b> en Telegram y escríbele <b>/start ${H(tgCode(c))}</b>.</p>`) : '';
   /* v245: el botón abre directamente la app de Telegram (tg://). Así funciona también dentro del navegador de Telegram, donde el enlace t.me a veces da error */
   // v576: «Renovar todas mis cuentas» (un solo pago). Sin JavaScript: marcas, «Actualizar» y eliges el tiempo con el total ya calculado
   const sib = ctx && !c.buyPend && !c.demo ? cpSiblings(c) : [];
@@ -13720,7 +14024,7 @@ async function cpRoute(req, res, pathname) {
       ${pick}<p class="foot"><a href="/pagar/${c.id}-${H(c.payKey)}" style="color:#7dd3fc">← Renovar solo esta cuenta</a></p>`);
   }
   const allBox = sib.length >= 2 ? `<a class="btn2" href="/pagar/${c.id}-${H(c.payKey)}?todas=1" style="display:block;text-align:center;margin:10px 0">👥 Renovar mis ${sib.length} cuentas juntas · un solo pago</a>` : '';
-  return cpPage(res, 200, 'Mi cuenta', `<h1>Hola, ${H(c.panelName)} 👋</h1><p class="sub">${state}</p>${flash}${c.buyPend ? '' : card}${allBox}${renew}${renew ? '<p class="foot" style="margin-top:10px">Al pagar aceptas las <a href="/condiciones" style="color:#9fb6c2">condiciones</a>: tu cuenta se activa al momento y <b>no admite devoluciones</b>.</p>' : ''}${c.demo || c.buyPend ? revHtml() : ''}${c.buyPend ? '' : tgBox + app + guide}${help}`); // v358: al comprar desde el bot, solo el plan (Telegram ya lo tiene)
+  return cpPage(res, 200, 'Mi cuenta', `<h1>Hola, ${H(c.panelName)} 👋</h1><p class="sub">${state}</p>${flash}${c.buyPend ? '' : card}${allBox}${renew}${renew ? (rbB ? '<p class="foot" style="margin-top:10px">Al pagar, tu cuenta se activa al momento y <b>no admite devoluciones</b>.</p>' : '<p class="foot" style="margin-top:10px">Al pagar aceptas las <a href="/condiciones" style="color:#9fb6c2">condiciones</a>: tu cuenta se activa al momento y <b>no admite devoluciones</b>.</p>') : ''}${c.demo || c.buyPend ? revHtml() : ''}${c.buyPend ? '' : tgBox + app + guide}${help}`); // v358: al comprar desde el bot, solo el plan (Telegram ya lo tiene)
 }
 /* Cobro a clientes de cada reseller o subreseller: sus precios y su propio Stripe */
 const myCp = (me) => (me.clientPay = { on: false, desc: 'Suscripción', prices: {}, key: '', whsec: '', ...(me.clientPay || {}) });
@@ -17125,7 +17429,7 @@ const AI_HINTS = [
   [/\b(no carga|no cargan|se queda (pensando|cargando|colgad[oa]|en negro)|cargando|no arranca|no arrancan|no empieza|no se reproduce)\b/, 'Primero ver_cuenta. Si dice que su servidor estrenó dirección nueva, cambio_direccion (está bien). Si no, reparar_cuenta (se la reseteas tú); si usa Fire TV/Fire Stick/Android, además Moonfin. No lo pases al equipo de primeras.'],
   [/\btoken\b/, 'ESCRIBE en tu texto el precio: el token son 300 € al mes y da igual cuántos clientes tenga (para 1 a 4 servidores; cada plataforma cuenta como un servidor; con 5 o más el precio lo hace el dueño). Pregúntale en cuántos servidores lo pondrá (con botones). Ofrécele también el panel monitor como segunda opción (25 €/mes, +15 € por plataforma más). Lo recomendable es pagar con USDC.'],
   [/\b(alquil\w*|pocos clientes)\b/, 'El servicio es NUESTRO. ESCRIBE en tu texto los 2 caminos CON PRECIO (los botones son solo para elegir, no sustituyen al texto): 1) revender nuestras cuentas con tu propio panel: 30 créditos para empezar y luego mínimo 12 al mes; 2) montar tu propio servidor con nosotros: nube 100 € al mes por servidor, montaje 60 € (una vez) y mantenimiento 30 €/mes. Tenemos unos 450 TB en español que se actualizan cada día.'],
-  [/\b(minimo|recargar|recarga)\b.*\bcreditos?\b|\bcreditos?\b.*\b(minimo|al mes)\b/, 'Sí: la primera recarga para abrir el panel son 30 créditos y después un mínimo de 12 créditos al mes (como vender una cuenta anual al mes). Lo recomendable es pagar con USDC; tarjeta también vale. No digas qué pasa si un mes no recarga.'],
+  [/\b(minimo|recargar|recarga)\b.*\bcreditos?\b|\bcreditos?\b.*\b(minimo|al mes)\b/, 'Si empieza con 30 créditos, después mínimo 12 al mes. Pero si compra un pack grande (por ejemplo 100), tranquilo: no somos tan estrictos, puede estar 2 o 3 meses sin recargar. El mínimo es porque queremos gente que venda de verdad (quien saca cuentas solo para la familia se nota y se le cierra el panel). USDC lo recomendable; tarjeta también vale. Termina preguntando si es nuevo o ya tiene clientes.'],
   [/\bpantallas\b.*\b(clientes|revend\w*|dar)\b|\b(clientes|revend\w*)\b.*\bpantallas\b/, 'Es un revendedor: funciona con créditos. 1 crédito = 1 mes de 1 pantalla y la segunda pantalla la regala Serviparte (con 1 crédito su cliente tiene 2 pantallas). Con 4 pantallas son 2 créditos al mes. No le expliques los planes de cliente.'],
   [/\b(ser|hacerme|quiero ser|como ser) (revendedor|reseller|distribuidor)\b|\brevender\b/, 'Dile primero, con ganas, que SÍ puede ser revendedor 🙌, y después pregúntale con botones si es nuevo o ya ha vendido antes. No sueltes mínimos ni le pases al equipo todavía.'],
   [/\brenovar\b.*\b(\d{1,2}|un|uno|dos|tres|seis|doce) (mes|meses|ano)\b|\b(\d{1,2}|tres|seis|doce) meses\b/, 'boton_pago con esos meses y ESCRIBE el precio que te devuelve la herramienta; recuerda que lo recomendable es pagar con USDC y que con tarjeta también vale.'],
@@ -17144,7 +17448,7 @@ const AI_FIXED = [
   { re: /\b(alquil\w*|pocos clientes)\b/, ok: (r) => /100/.test(r) && /30/.test(r),
     t: '😊 ¡Sí! El servicio es **nuestro**: unos **450 TB** en español que se actualizan cada día 🎬 Con pocos clientes tienes **2 caminos** 👇\n\n1️⃣ **Revender nuestras cuentas** con tu propio panel: **30 créditos** para empezar y luego un mínimo de **12 créditos al mes**.\n\n2️⃣ **Montar tu propio servidor** con nosotros: nube **100 € al mes** por servidor, montaje **60 €** (una vez) y mantenimiento **30 € al mes**.\n\n¿Cuál te encaja más? 👇' },
   { re: /\b(minimo|recargar|recarga)\b.*\bcreditos?\b|\bcreditos?\b.*\b(minimo|al mes)\b/, ok: (r) => /30/.test(r) && /12/.test(r),
-    t: '✅ Sí: la **primera recarga** para abrir tu panel son **30 créditos**, y después un mínimo de **12 créditos al mes** (es como vender una cuenta anual al mes) 📈\n\n💳 Lo recomendable es pagar con **USDC** (cripto); con tarjeta también vale.' },
+    t: '✅ Si empiezas con la **primera recarga de 30 créditos**, después tendrás que recargar un mínimo de **12 créditos al mes** 📈\n\n😊 Pero si compras un pack grande, por ejemplo **100 créditos**, tranquilo: no somos tan estrictos. Puedes estar **2 o 3 meses** sin recargar sin problema mientras los gastas.\n\nLo que queremos es gente que venda de verdad 🙌 (quien saca cuentas solo para su familia se nota enseguida).\n\n💳 Lo recomendable es pagar con **USDC** (cripto); con tarjeta también vale.\n\n¿Eres nuevo o ya tienes clientes ahora? 😊' },
   { re: /\bpantallas\b.*\b(clientes|revend\w*)\b|\b(clientes|revend\w*)\b.*\bpantallas\b/, ok: (r) => /cr[eé]dito/i.test(r) && /regal|gratis/i.test(r),
     t: '📺 Funciona con **créditos**: **1 crédito = 1 mes de 1 pantalla**, y la **segunda pantalla te la regala Serviparte** 🎁 (o sea, con 1 crédito tu cliente tiene 2 pantallas).\n\nSi tu cliente quiere **4 pantallas**, son **2 créditos al mes** 😉' },
 ];
@@ -17244,6 +17548,27 @@ function aiLibro(kind) {
   L.push('- VARIAS CUENTAS DE GOLPE (v576): si un cliente tiene varias cuentas, puede pagarlas TODAS JUNTAS con un solo pago: en su página de pago sale «👥 Renovar mis N cuentas juntas» (marca las que quiere, elige el tiempo y paga una vez; cada cuenta mantiene sus pantallas y le llega el recibo de cada una). Si prefiere, también puede ir de una en una.');
   L.push('- Para pagar varias juntas usa boton_pago con todas: true (sale el botón «Renovar las N juntas»).');
   L.push('- AÑADIR UNA CUENTA AL BOT (v575): si tiene otra cuenta que no le sale en su bot, dile que toque «🔗 Añadir una cuenta que ya tengo» en el menú del bot y escriba su usuario y contraseña (el bot borra ese mensaje). Después de pagar una cuenta, el bot ya le pregunta solo si quiere renovar las otras.');
+  L.push('', '▸ REVENDEDORES: ASÍ LO HACE EL DUEÑO (v587, conversación real con LKS-9K)');
+  L.push('- Si pregunta por panel de Emby o de Plex: «El panel en estos momentos es de Emby».');
+  L.push('- Si pregunta precios, condiciones, cuánto cuesta crear o si hay demos: mándale la hoja de revendedor (info_reseller) y, si pregunta por demos, sí: puede hacer demos de hasta 4 horas.');
+  L.push('- EL MÍNIMO SEGÚN LO QUE COMPRE: el que empieza con 30 créditos tiene que recargar después un mínimo de 12 al mes. Pero si compra un pack grande (por ejemplo 100 créditos), tranquilo: no somos tan estrictos; puede estar 2 o 3 meses sin recargar sin problema mientras los gasta.');
+  L.push('- POR QUÉ HAY MÍNIMO (dilo con naturalidad si sale): queremos que se involucre gente que VENDE de verdad; hay quien saca cuentas para su familia y luego no vende más, eso se nota enseguida y se le cierra el panel.');
+  L.push('- Y al final, pregúntale: «¿Eres nuevo o ya tienes clientes ahora?» (con botones), para seguir según lo que conteste.');
+  L.push('- Tono: cercano y tranquilo, como el dueño: «No, tranquilo…», mensajes cortos, sin agobiar.');
+  L.push('- ¿PLEX? (v588) No tenemos Plex: lo tuvimos que quitar por los baneos que hacía. Ahora solo Emby.');
+  L.push('- ¿ES ESTABLE? ¿QUÉ SOPORTE? (v588) Emby es súper estable y damos uno de los mejores soportes que hay. Somos un gran equipo: 2 socios, un profesional de informática para el soporte y otro que actualiza el contenido todos los días.');
+  L.push('- ¿CUÁNTOS SOIS? (v588) Más de 1.000 clientes y unos 16 revendedores. Llegó a haber 30, pero los que vendían poco se dejaron porque no compensaba (por eso el mínimo).');
+  L.push('- ¿CONTENIDO EN CASTELLANO DE ESPAÑA? ¿SE ACTUALIZA? (v588) Sí: el contenido siempre es en castellano, y se actualiza a diario (unos 450 TB).');
+  L.push('- RECARGAR CRÉDITOS (v588): después del primer pago, los créditos los compra él cuando quiera desde el panel: todo es automático (USDC o tarjeta). El día que quiera recargar, entra al panel y listo.');
+  L.push('- BOT PROPIO PARA REVENDEDORES (v590): si un revendedor (o futuro revendedor) pregunta si puede tener su propio bot, o dice que el bot pone nuestra marca: SÍ, puede tener su propio bot de Telegram con SU nombre y sin nada nuestro. Sus clientes ven sus datos, reciben los avisos antes de caducar, renuevan pagándole a él y, si quiere, piden una prueba gratis automática (como suya). No lleva la IA. Lo activa el dueño a quien él decide: no prometas que se lo activan ni des precio; di que se lo comentas al dueño y usa pasar_a_persona.');
+  L.push('- EJEMPLO COMPLETO (v589, conversación real del dueño con un futuro revendedor; imita el orden y el tono, no lo copies palabra por palabra):',
+    '  Él: «Estoy valorando tener panel de Emby o Plex. ¿Qué precios y condiciones tienes?» → Dueño: «El panel en estos momentos debe de ser de Emby».',
+    '  Él: «¿A qué precio van los créditos? ¿Condiciones? ¿Cuánto cuesta crear? ¿Se pueden hacer demos?» → Dueño: le manda la hoja «HAZTE REVENDEDOR DE EMBY» (info_reseller).',
+    '  Él: «Si pillara 100 créditos dudo que los acabara en un mes; ¿cada mes tendría que pillar 12 mínimo?» → Dueño: «No, tranquilo: si pillas 100 tampoco somos tan estrictos. Si compras 30 al principio tendrás que recargar luego 12 cada mes. Pero si compras 100, tranquilo, 2 o 3 meses sin problema. Lo que queremos es involucrar a gente que venda, porque mucha gente saca cuentas familiares y luego no vende más; esa gente se nota enseguida y se le cierra el panel». Y pregunta: «¿Eres nuevo o ya tienes clientes ahora?».',
+    '  Él: «Tengo IPTV; mucha gente me pide Plex o Emby; quiero un servidor estable y alguien de confianza. ¿Estable? ¿Todo en castellano de España? ¿Actualizáis las novedades? ¿Plex no tienes?» → Dueño, poco a poco y en mensajes cortos: «Plex no tengo; tuvimos que quitarlo por los baneos que hacía» · «Emby es súper estable y doy uno de los mejores soportes que hay» · «Tenemos un gran equipo: somos 2 socios, un profesional de informática para el soporte y otro que actualiza todos los días el contenido» · «Tengo algo más de 1.000 clientes y unos 16 revendedores; tuve hasta 30, pero los que vendían poco los tuve que dejar: para lo que vendían no me rentaba».',
+    '  Él: «Probaré contigo con 30 créditos aunque tenga que ir pillando 12 cada mes; si veo que les interesa, pillaré packs. ¿El contenido es castellano de España?» → Dueño: «El contenido siempre es en castellano, sí» · «Los créditos los puedes ir comprando cuando quieras desde el panel: todo está automatizado (ya has visto que hay un bot). El día que quieras recargar, entras al panel y lo recargas automáticamente».',
+    '  Él: «La verdad es que es espectacular el bot» → dale las gracias con cariño y cierra: el primer pago (30 créditos) por adelantado con USDC (lo recomendable) o tarjeta, y en cuanto llegue se le abre el panel.');
+  L.push('- Si viene del IPTV y ya sabe cómo va el negocio: perfecto, trátale como profesional; puede empezar con 30 créditos (y 12 al mes) y, si ve que sus clientes responden, pasar a packs.');
   L.push('', '▸ FIRE TV (v586, lo dijo el dueño)');
   L.push('- En cualquier Fire TV / Fire Stick (también los nuevos de 2026 con Vega OS) la app de Emby es DE PAGO: por eso sale «error de reproducción» o «Your Emby Premiere device limit has been exceeded». Es normal y no es su cuenta. La única solución fácil: la app Moonfin (gratis, en la tienda de apps). Usa mostrar(moonfin): le llega el vídeo con los pasos y la guía. Si su tele es LG, Samsung o Hisense, díselo PRIMERO: no necesita el Fire Stick, ahí la app de Emby es gratis y no tendrá ningún problema. Y aun así, si quiere verlo en el Fire Stick, Moonfin es gratis y funciona igual de bien o mejor que la app original de Emby.');
   L.push('', '▸ RESPUESTAS DEL DUEÑO (v580)');
@@ -19281,6 +19606,8 @@ server.listen(PORT, HOST, () => {
   const watchLoop = () => { (live() ? watchServers() : Promise.resolve()).catch((e) => console.error('Vigilancia de servidores:', e.message)).finally(() => setTimeout(watchLoop, Number(process.env.WATCH_MS) || 60000)); };
   setTimeout(watchLoop, 5000);
   setInterval(() => live() && telegramPoll(), Number(process.env.TG_POLL_MS) || 5000);
+  setInterval(() => { if (live()) rbManage(); }, Number(process.env.RB_MANAGE_MS) || 15000); setTimeout(() => { if (live()) rbManage(); }, 3000); // v590: bots propios de los revendedores
+  setInterval(() => { if (live()) rbTick().catch((e) => console.error('Bots de revendedores (avisos):', e.message)); }, Number(process.env.RB_TICK_MS) || 3 * 60000);
   setInterval(() => { if (live()) usdcWatch().catch(() => {}); }, Number(process.env.USDC_MS) || 30000); // v311
   setInterval(() => { if (live()) nubeTick().catch((e) => console.error('Nube:', e.message)); }, Number(process.env.NUBE_MS) || 10 * 60000); // v582
   setInterval(() => { if (live()) weeklySend(false).catch((e) => console.error('Resumen semanal:', e.message)); }, Number(process.env.WEEKLY_MS) || 10 * 60000);
