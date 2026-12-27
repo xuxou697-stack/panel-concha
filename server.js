@@ -11101,6 +11101,7 @@ function bizMsg0(m, jobs, again, held) {
   const st = bizSt(), k = String(m.chat.id), x = st[k] || (st[k] = {}), now = Date.now(); x.cid = cn.id; // v336: por qué Telegram (tuyo o de tu socio) ha llegado
   if (m.from && String(m.from.id) === String(cn.user)) { // escribes tú: el asistente se calla en este chat
     x.ownerAt = now; if (x.wait && x.wait.k === 'note') delete x.wait;
+    if (typeof m.text === 'string' && !LIC_CLIENT) { const hh = aiHist.get(k), lm = hh && hh.m && hh.m[hh.m.length - 1]; if (x.lastTxt && now - (x.lastTxtAt || 0) < 10 * 60000 && !(lm && lm.role === 'user' && lm.content.includes(x.lastTxt.slice(0, 40)))) aiHistHuman(k, 'user', x.lastTxt); aiHistHuman(k, 'assistant', m.text); } // v595: la IA recuerda lo que le dijiste tú (y lo que te preguntó)
     const ot = typeof m.text === 'string' ? m.text.trim() : ''; // v491: tu respuesta, para que la IA aprenda de ti
     if (ot && !ot.startsWith('/') && !LIC_CLIENT && aiCfg().on) {
       if (x.sugId && now - (x.sugAt || 0) < 5 * 60000) { const g = (db.aiKnowSug || []).find((y) => y.id === x.sugId); if (g) { g.a = (g.a + ' ' + ot).slice(0, 800); x.sugAt = now; } }
@@ -11110,6 +11111,7 @@ function bizMsg0(m, jobs, again, held) {
   }
   if (!held && typeof m.text === 'string' && m.text.trim() && !m.text.trim().startsWith('/')) { x.lastTxt = (x.lastTxt && now - (x.lastTxtAt || 0) < 120000 ? x.lastTxt + ' ' : '') + m.text.trim().slice(0, 300); x.lastTxtAt = now; } // v491
   if (m.from && m.from.is_bot) return;
+  if (!held && !again && typeof m.text === 'string' && !LIC_CLIENT && ((x.muteUntil && x.muteUntil > now) || (x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000))) aiHistHuman(k, 'user', m.text); // v595: mientras hablas tú, la IA también apunta lo que dice el cliente
   if ((m.voice || m.audio) && !m.text && tkOn() && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000) && aiAudioKey()) { // v475: audio en tu chat privado → texto → como si lo hubiera escrito
     const tb = tkBizClients(m.chat.id, m.from);
     if (tb.list.length && aiFor(tb.list, m.chat.id)) { const m0 = m; jobs.push(async () => { const t = await aiHear(m0.voice || m0.audio, bestAcc(tb.list)); if (!t) return; const j2 = []; await lock(async () => { bizMsg({ ...m0, voice: undefined, audio: undefined, text: t }, j2, false, true); }); for (const f of j2) await f(); }); return; }
@@ -17413,10 +17415,18 @@ const AI_PANEL_LBL = { renovar: 'le mandé cómo renovar (su página de pago)', 
 function aiHistPanel(chat, text, k) {
   try { const key = String(chat), h = aiHist.get(key), old = h && Date.now() - h.at < AI_MEM_MS ? h.m : []; aiHist.set(key, { at: Date.now(), m: [...old, { role: 'user', content: String(text || '').slice(0, 600) }, { role: 'assistant', content: `(Esto lo contestó el panel: ${AI_PANEL_LBL[k] || 'le contesté con el menú del panel (' + k + ')'})` }] }); } catch { /* nada */ }
 }
+const AI_HIST_KEEP = 30, AI_HIST_SEND = 20; // v595: guarda los 30 últimos mensajes de cada chat y la IA lee los 20 últimos (antes 12)
+/** v595: deja la conversación bien ordenada (cliente, respuesta, cliente…): junta seguidos del mismo y empieza siempre por el cliente */
+function aiHistFix(m) { const out = []; for (const x of m || []) { if (!x || !x.role || typeof x.content !== 'string') continue; const l = out[out.length - 1]; if (l && l.role === x.role) l.content = (l.content + '\n' + x.content).slice(-1800); else out.push({ role: x.role, content: x.content }); } if (out.length && out[0].role !== 'user') out.unshift({ role: 'user', content: '(mensajes anteriores del cliente)' }); return out; }
+/** v595: lo que habláis tú y el cliente en tu chat privado (cuando el asistente calla) también se guarda, para que la IA lo sepa después */
+function aiHistHuman(chat, role, text) {
+  try { const t = String(text || '').trim(); if (!t || t.startsWith('/')) return; const key = String(chat), h = aiHist.get(key), old = h && Date.now() - h.at < AI_MEM_MS ? h.m : [];
+    aiHist.set(key, { at: Date.now(), m: [...old, { role, content: role === 'assistant' ? `(Esto lo escribió el dueño en persona): ${t.slice(0, 700)}` : t.slice(0, 700) }] }); } catch { /* nada */ }
+}
 const aiHist = { // v490: chat → { at, m }: lo último que se han dicho; se guarda en la base (no se olvida al actualizar)
   s() { if (!db.aiMem || typeof db.aiMem !== 'object') db.aiMem = {}; return db.aiMem; },
   get(k) { return this.s()[k]; },
-  set(k, v) { const s = this.s(); delete s[k]; s[k] = { at: v.at, m: (v.m || []).slice(-14).map((x) => ({ role: x.role, content: typeof x.content === 'string' ? x.content.slice(0, 900) : '(foto)' })) }; const ks = Object.keys(s); if (ks.length > 1500) for (const o of ks.slice(0, ks.length - 1500)) delete s[o]; },
+  set(k, v) { const s = this.s(), old = s[k] || {}; delete s[k]; s[k] = { at: v.at, ...(old.sumAt ? { sumAt: old.sumAt } : {}), m: aiHistFix((v.m || []).map((x) => ({ role: x.role, content: typeof x.content === 'string' ? x.content.slice(0, 900) : '(foto)' }))).slice(-AI_HIST_KEEP) }; const ks = Object.keys(s); if (ks.length > 1500) for (const o of ks.slice(0, ks.length - 1500)) delete s[o]; },
   get size() { return Object.keys(this.s()).length; },
   delete(k) { delete this.s()[k]; },
   keys() { return Object.keys(this.s())[Symbol.iterator](); },
@@ -17485,9 +17495,14 @@ const AI_HINTS = [
   [/\b(alquil\w*|pocos clientes)\b/, 'El servicio es NUESTRO. ESCRIBE en tu texto los 2 caminos CON PRECIO (los botones son solo para elegir, no sustituyen al texto): 1) revender nuestras cuentas con tu propio panel: 30 créditos para empezar y luego mínimo 12 al mes; 2) montar tu propio servidor con nosotros: nube 100 € al mes por servidor, montaje 60 € (una vez) y mantenimiento 30 €/mes. Tenemos unos 450 TB en español que se actualizan cada día.'],
   [/\b(minimo|recargar|recarga)\b.*\bcreditos?\b|\bcreditos?\b.*\b(minimo|al mes)\b/, 'Si empieza con 30 créditos, después mínimo 12 al mes. Pero si compra un pack grande (por ejemplo 100), tranquilo: no somos tan estrictos, puede estar 2 o 3 meses sin recargar. El mínimo es porque queremos gente que venda de verdad (quien saca cuentas solo para la familia se nota y se le cierra el panel). USDC lo recomendable; tarjeta también vale. Termina preguntando si es nuevo o ya tiene clientes.'],
   [/\bpantallas\b.*\b(clientes|revend\w*|dar)\b|\b(clientes|revend\w*)\b.*\bpantallas\b/, 'Es un revendedor: funciona con créditos. 1 crédito = 1 mes de 1 pantalla y la segunda pantalla la regala Serviparte (con 1 crédito su cliente tiene 2 pantallas). Con 4 pantallas son 2 créditos al mes. No le expliques los planes de cliente.'],
-  [/\b(ser|hacerme|quiero ser|como ser) (revendedor|reseller|distribuidor)\b|\brevender\b/, 'Dile primero, con ganas, que SÍ puede ser revendedor 🙌, y después pregúntale con botones si es nuevo o ya ha vendido antes. No sueltes mínimos ni le pases al equipo todavía.'],
+  [/\b(ser|hacerme|quiero ser|como ser) (revendedor|reseller|distribuidor)\b|\brevender\b/, 'Dile primero, con ganas, que SÍ puede ser revendedor 🙌 y MÁNDALE YA la hoja de precios de revendedor (hoja_precios_reseller): al dueño le funciona mandarla enseguida. Después pregúntale si es nuevo o ya tiene clientes. No le pases al equipo todavía.'],
   [/\brenovar\b.*\b(\d{1,2}|un|uno|dos|tres|seis|doce) (mes|meses|ano)\b|\b(\d{1,2}|tres|seis|doce) meses\b/, 'boton_pago con esos meses y ESCRIBE el precio que te devuelve la herramienta; recuerda que lo recomendable es pagar con USDC y que con tarjeta también vale.'],
   [/\b(cuantos dias|cuanto me queda|cuando (me )?(caduca|vence))\b/, 'ver_cuenta y dile los días y la fecha. Solo eso, sin añadir más cosas.'],
+  [/\b(perfil|perfiles)\b|\bpantallas\b.*\b(vist[ao]s?|favoritos?|seguir viendo|por donde (va|van|voy|vamos|pasan)|se lia|liado|los otros|cada uno)\b|\b(vist[ao]s?|favoritos?|por donde (va|van|pasan))\b.*\bpantallas\b/, 'Explícale claro que varias pantallas NO son perfiles: es UNA cuenta en varios aparatos. Favoritos, lo visto y «seguir viendo» son los mismos para todos (si uno ve una peli, a los demás les sale vista; en las series van por el mismo punto). Si quieren cada uno lo suyo, lo ideal es una cuenta por persona. Puedes usar mostrar perfiles. Nunca digas «apps piratas».'], // v595
+  [/\b(esperar|espero|me espero|hasta|a partir de|en|para|cuando)\b.*\b(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre|cobre|me entre|me entren|el grupo|el mes que viene|la semana que viene)\b/, 'Si es un futuro revendedor o cliente que dice que se espera: NO insistas. Dile con cariño que no hace falta esperar (puede empezar ya con 30 créditos y hacer demos a su gente para tenerlos preparados) y que si prefiere esperar, sin prisa. Usa apuntar_interesado con esa fecha. (Si es un cliente que solo dice cuándo caduca o renueva, ignora esta nota).'], // v595
+  [/\b(donde|como) (te )?(pago|hago el pago|realizo el pago|realizar el pago|hacer el pago|te pago|pagar)\b|\bpreparas el panel\b|\bme (preparas|abres|haces) el panel\b/, 'Si es un futuro revendedor: dile que le abres el panel y le mandas el enlace de pago (USDC o tarjeta) 👌 y avisa al dueño con pasar_a_persona. No inventes enlaces ni cuentas y no uses contratar (eso es para cuentas de cliente). Si es un cliente que renueva su cuenta, usa boton_pago como siempre.'], // v595
+  [/\b(tu marca|vuestra marca|desviar|desvien|se vayan (contigo|con vosotros|a tu canal)|tu canal|mis clientes (vean|se vayan)|bot propio|mi propio bot|bot con mi nombre|un bot para mi)\b/, 'Tranquilízale: sus clientes son SUYOS y nunca les escribimos para quitárselos. Si quiere, existe el bot propio con SU nombre y sin nada nuestro (extra al mes, lo activa el dueño: pasar_a_persona). No necesita montar servidor ni VPS.'], // v595
+  [/\b(que (pago|metodo de pago|forma de pago|cobro) (me )?recomiendas|como (les )?cobro a mis clientes|cobrar a mis clientes|paypal|revolut)\b/, 'Si es revendedor y pregunta cómo cobrar a SUS clientes: puede automatizarlo en su panel (su PayPal, Bizum, tarjeta/Stripe o USDC): sus clientes pagan y se les renueva solo, con el dinero directo a él. Stripe es cómodo pero cobra comisión (sale más caro); con USDC o Bizum casi no pierde nada.'], // v595
   [/\b(lo quiero|contrato ya|quiero contratar|me apunto|darme de alta)\b/, 'contratar (con las pantallas que diga), dile que toque el botón, que elige el plan, paga y la cuenta se crea sola al momento; lo recomendable es USDC (tarjeta también vale). No le ofrezcas la prueba.'],
 ];
 function aiHint(text) { const n = tkNorm(text); const h = AI_HINTS.filter(([re]) => re.test(n)).slice(0, 2).map(([, t]) => t); return h.length ? `${text}\n\n(Nota del dueño solo para ti, el cliente NO la ve ni la tienes que repetir tal cual: ${h.join(' · ')})` : text; }
@@ -17614,6 +17629,14 @@ function aiLibro(kind) {
   L.push('- ¿CUÁNTOS SOIS? (v588) Más de 1.000 clientes y unos 16 revendedores. Llegó a haber 30, pero los que vendían poco se dejaron porque no compensaba (por eso el mínimo).');
   L.push('- ¿CONTENIDO EN CASTELLANO DE ESPAÑA? ¿SE ACTUALIZA? (v588) Sí: el contenido siempre es en castellano, y se actualiza a diario (unos 450 TB).');
   L.push('- RECARGAR CRÉDITOS (v588): después del primer pago, los créditos los compra él cuando quiera desde el panel: todo es automático (USDC o tarjeta). El día que quiera recargar, entra al panel y listo.');
+  L.push('- MEMORIA (v595): en la conversación anterior verás mensajes que empiezan por «(Esto lo escribió el dueño en persona)»: es lo que el dueño le dijo él mismo en su chat. Tenlo en cuenta, sigue por ahí y NUNCA le contradigas (si le prometió algo, como abrirle el panel o un precio, respétalo). No repitas esa marca entre paréntesis.');
+  L.push('- LO APRENDIDO HOY CON REVENDEDORES (v595, conversaciones reales del dueño; síguelo):');
+  L.push('  · En cuanto alguien pregunte por ser revendedor, MÁNDALE LA HOJA DE PRECIOS ENSEGUIDA (lo primero o casi lo primero), sin dar muchas vueltas antes. Al dueño le funcionó: así contrató.');
+  L.push('  · Si dice que se espera («en febrero», «cuando me entre el grupo», «cuando cobre»): no insistas ni presiones. Dile con cariño que no hace falta esperar: puede empezar ya con 30 créditos y hacer demos (pruebas gratis) a su gente para tenerlos preparados; así cuando le entre el grupo solo le queda renovarles. Si aun así prefiere esperar, perfecto («sin prisa, cuando quieras me dices»), y usa apuntar_interesado con esa fecha.');
+  L.push('  · Si pregunta «¿dónde y cómo pago?» o «prepárame el panel»: «Te abro el panel y te mando el enlace de pago (USDC o tarjeta) 👌». No inventes enlaces ni cuentas: avisa al dueño con pasar_a_persona para que le abra el panel y le mande el enlace.');
+  L.push('  · Si dice que el bot pone nuestra marca o que no quiere que sus clientes se vayan con nosotros: tranquilízale. Sus clientes son SUYOS: nunca les escribimos para quitárselos ni les ofrecemos nada. Y si quiere, existe el bot propio con SU nombre (ver BOT PROPIO). No necesita montar ningún servidor ni VPS: todo va en nuestro panel.');
+  L.push('  · Si un revendedor pregunta qué forma de cobro le recomendamos para SUS clientes (él suele usar PayPal, Revolut o cripto): dile que puede automatizarlo en su panel: pone su PayPal, Bizum, tarjeta (Stripe) o USDC y sus clientes pagan y se les renueva la cuenta solos, con el dinero directo a él. Si le gusta Stripe (tarjeta): es muy cómodo, lo malo es que cobra comisión y sale más caro; con USDC o Bizum no pierde casi nada.');
+  L.push('- VARIAS PANTALLAS NO SON PERFILES (v595, lo explicó el dueño): una cuenta con 2, 3 o 4 pantallas es UNA sola cuenta que se ve en varios aparatos a la vez, NO perfiles separados. Todos comparten lo mismo: favoritos, lo visto y «seguir viendo». Si uno ve una peli, a los demás también les sale como vista, y en las series el punto donde van es el mismo para todos. Si preguntan, explícalo así de claro. Si quieren que cada uno lleve lo suyo, lo ideal es una cuenta para cada persona. (Nunca digas «apps piratas»).');
   L.push('- BOT PROPIO PARA REVENDEDORES (v590): si un revendedor (o futuro revendedor) pregunta si puede tener su propio bot, o dice que el bot pone nuestra marca: SÍ, puede tener su propio bot de Telegram con SU nombre y sin nada nuestro. Sus clientes ven sus datos, reciben los avisos antes de caducar, renuevan pagándole a él y, si quiere, piden una prueba gratis automática (como suya). No lleva la IA. Es un extra' + (rbPrice() ? ' de ' + String(rbPrice()).replace('.', ',') + ' € al mes (se paga cada mes con su enlace, en USDC o tarjeta)' : ' (ahora mismo sin coste)') + '. Lo activa el dueño a quien él decide: no prometas que se lo activan; di que se lo comentas al dueño y usa pasar_a_persona.');
   L.push('- EJEMPLO COMPLETO (v589, conversación real del dueño con un futuro revendedor; imita el orden y el tono, no lo copies palabra por palabra):',
     '  Él: «Estoy valorando tener panel de Emby o Plex. ¿Qué precios y condiciones tienes?» → Dueño: «El panel en estos momentos debe de ser de Emby».',
@@ -17924,6 +17947,7 @@ async function aiRunOa(cfg, sys, hist, text, run, st, noTools) {
 /** Claude (API propia de Anthropic) */
 async function aiRunAn(cfg, sys, hist, text, run, st, noTools) {
   const url = aiBase(cfg) + '/v1/messages', msgs = [...hist, { role: 'user', content: st && st.img ? [{ type: 'image', source: { type: 'base64', media_type: st.img.type, data: st.img.b64 } }, { type: 'text', text }] : text }]; // v481: con foto
+  if (aiCfg().cache !== false && hist.length >= 4) { const i = hist.length - 1, x = msgs[i]; if (x && typeof x.content === 'string') msgs[i] = { role: x.role, content: [{ type: 'text', text: x.content, cache_control: { type: 'ephemeral' } }] }; } // v595: la conversación anterior también va en caché (más barata)
   const tools = ((st && st.toolDefs) || AI_TOOLS).map((t) => ({ name: t.name, description: t.d, input_schema: aiSchema(t) }));
   if (tools.length && aiCfg().cache !== false) tools[tools.length - 1] = { ...tools[tools.length - 1], cache_control: { type: 'ephemeral' } }; // v562: caché de prompts (lo fijo se cobra ~10 veces más barato)
   const sp = String(sys || '').split(AI_DYN), system = aiCfg().cache === false ? sp.join('\n') : [{ type: 'text', text: sp[0], ...(sp[0].length > 2000 ? { cache_control: { type: 'ephemeral' } } : {}) }, ...(sp[1] ? [{ type: 'text', text: sp.slice(1).join('\n') }] : [])];
@@ -17951,11 +17975,28 @@ async function aiRunAn(cfg, sys, hist, text, run, st, noTools) {
 function aiHtml(t) {
   return hEsc(String(t || '').replace(/<\/?think>[\s\S]*?(<\/think>)?/gi, '').replace(/\[Hecho:[^\]]*\]/g, '').trim()).replace(/\*\*([^*\n]{1,200})\*\*/g, '<b>$1</b>').replace(/(^|\n)#{1,4}\s*/g, '$1').replace(/\n{3,}/g, '\n\n').slice(0, 3500);
 }
+/** v596: nombre de un chat que todavía no es cliente (lo que sabemos de él) */
+function aiChatName(chat) { try { const k = String(chat), b = (db.bizChats || {})[k] || {}, l = (db.leads || []).find((x) => String(x.chat) === k); return String(b.name || b.first || (l && l.name) || '').slice(0, 40); } catch { return ''; } }
+/** v596: ¿en qué se ha gastado? (para el desglose de cada día) */
+function aiKindOf(chat, list, text) {
+  const t = String(text || '');
+  if (t.startsWith('[resumen diario]')) return 'resumen'; if (t.startsWith('[Memoria del cliente]')) return 'memoria'; if (t.startsWith('[Aprender sola]')) return 'aprender';
+  if (t.startsWith('[panel]')) return 'panel'; if (t.startsWith('[escribir')) return 'escribir'; if (t.startsWith('[audio]')) return 'audio'; if (/^\[[^\]]{1,40}\]$/.test(t)) return 'avisos';
+  if (list && list.length) return tkInBiz() ? 'cliPriv' : 'cliBot'; return chat != null ? 'nuevos' : 'otros';
+}
 function aiNote(chat, list, text, reply, st, ms, err) {
   const c = bestAcc(list) || {}, d = aiDay(), usd = aiCost(st.tin, st.tout, st.tcr, st.tcw, st.cfg);
   d.n++; d.tin += st.tin; d.tout += st.tout; d.usd = Math.round((d.usd + usd) * 1e6) / 1e6; if (err) { d.fails++; aiFails.push(Date.now()); }
+  try { // v596: desglose del día (qué, con qué modelo, quién y cuánto ahorra la caché)
+    const kind = aiKindOf(chat, list, text), mdl = String(aiModel(st.cfg || aiCfg()) || '?').slice(0, 40), r6 = (v) => Math.round(v * 1e6) / 1e6, P = aiPriceOf(st.cfg);
+    const add = (o, k, n) => { const x = o[k] || (o[k] = [0, 0]); x[0] += n; x[1] = r6(x[1] + usd); };
+    add(d.k || (d.k = {}), kind, 1); add(d.m || (d.m = {}), mdl, 1);
+    const who = c.panelName || st.who || (chat != null ? (aiChatName(chat) || 'Sin nombre') : ''); if (who) { const cc = d.c || (d.c = {}); if (cc[who] || Object.keys(cc).length < 80) add(cc, who.slice(0, 40), 1); }
+    d.cr = (d.cr || 0) + (Number(st.tcr) || 0); const full = (st.tin * P.pin + st.tout * P.pout) / 1e6; d.save = r6((d.save || 0) + Math.max(0, full - usd));
+    st.kind = kind; st.mdl = mdl;
+  } catch { /* nada */ }
   const x = aiChatN.get(String(chat)); aiChatN.set(String(chat), x && x.d === today() ? { d: x.d, n: x.n + 1 } : { d: today(), n: 1 }); if (aiChatN.size > 5000) aiChatN.clear();
-  const u = aiUse(); u.log = [{ at: new Date().toISOString(), name: c.panelName || '', cid: c.id || null, biz: tkInBiz(), text: String(text).slice(0, 200), reply: String(reply || '').slice(0, 300), tools: st.tools.slice(0, 8), tin: st.tin, tout: st.tout, usd: Math.round(usd * 1e6) / 1e6, ms, ...(err ? { err: String(err).slice(0, 200) } : {}), ...(st.hand ? { hand: true } : {}) }, ...(u.log || [])].slice(0, 300);
+  const u = aiUse(); u.log = [{ at: new Date().toISOString(), name: c.panelName || st.who || (chat != null ? aiChatName(chat) : '') || '', cid: c.id || null, biz: tkInBiz(), kind: st.kind || '', mdl: st.mdl || '', cr: st.tcr || 0, text: String(text).slice(0, 200), reply: String(reply || '').slice(0, 300), tools: st.tools.slice(0, 8), tin: st.tin, tout: st.tout, usd: Math.round(usd * 1e6) / 1e6, ms, ...(err ? { err: String(err).slice(0, 200) } : {}), ...(st.hand ? { hand: true } : {}) }, ...(u.log || [])].slice(0, 1500); // v596: más historial para el desglose
   const ks = Object.keys(u.days).sort(); for (const k of ks.slice(0, Math.max(0, ks.length - 120))) delete u.days[k];
   saveDb();
 }
@@ -18000,7 +18041,7 @@ async function aiTalk(chat, list, text, msg) { // v475: mientras contesta la IA,
 }
 async function aiTalk0(chat, list, text, msg) {
   const cfg = aiPick(aiCfg(), chat, text), t0 = Date.now(), st = { sent: false, tools: [], tin: 0, tout: 0, hand: false, chat, kb: [], notes: [], img: msg && msg.aiImg ? msg.aiImg : null, cfg }; // v574
-  const clean = aiRedact(text, list), h = aiHist.get(String(chat)), hist = h && Date.now() - h.at < AI_MEM_MS ? h.m.slice(-12) : [];
+  const clean = aiRedact(text, list), h = aiHist.get(String(chat)), full = h && Date.now() - h.at < AI_MEM_MS ? h.m : [], hist = aiHistFix(full.slice(-AI_HIST_SEND)); // v595: más memoria
   tgTyping(chat);
   let reply = '';
   try { reply = await (aiProv(cfg).fmt === 'an' ? aiRunAn : aiRunOa)(cfg, aiSystem(chat, list), hist, aiHint(clean), (n, a) => aiTool(n, a, chat, list, msg, st, clean), st); }
@@ -18011,7 +18052,7 @@ async function aiTalk0(chat, list, text, msg) {
   await lock(async () => aiNote(chat, list, clean, reply, st, Date.now() - t0, st.sent ? '' : 'No ha contestado nada')).catch(() => {});
   if (!st.sent) return false;
   const said = [...st.notes, reply].filter((x) => String(x || '').trim()).join('\n'), did = st.tools.filter((x) => x !== 'ver_cuenta');
-  const m = [...hist, { role: 'user', content: clean }, { role: 'assistant', content: `${said}${did.length ? `\n[Hecho: ${did.join(', ')}${st.kb.length ? ' · con botones debajo' : ''}]` : ''}`.trim() || '(sin texto)' }].slice(-12);
+  const m = [...full, { role: 'user', content: clean }, { role: 'assistant', content: `${said}${did.length ? `\n[Hecho: ${did.join(', ')}${st.kb.length ? ' · con botones debajo' : ''}]` : ''}`.trim() || '(sin texto)' }];
   aiHist.set(String(chat), { at: Date.now(), m }); if (aiHist.size > 3000) aiHist.delete(aiHist.keys().next().value);
   if (!tkInBiz()) botStat(st.hand ? 'talkHuman' : 'talk', bestAcc(list));
   return true;
@@ -18154,10 +18195,11 @@ async function aiGuestTalk(chat, from, text, msg) {
   if (!aiGuestOn(chat)) return false;
   const k = String(chat); aiQuiet.add(k);
   const cfg = aiPick(aiCfg(), chat, text), t0 = Date.now(), st = { sent: false, tools: [], tin: 0, tout: 0, hand: false, chat, kb: [], notes: [], toolDefs: AI_GUEST_TOOLS, img: msg && msg.aiImg ? msg.aiImg : null, cfg }; // v574
-  const clean = String(text || '').slice(0, 1500), h = aiHist.get(k), hist = h && Date.now() - h.at < AI_MEM_MS ? h.m.slice(-12) : [];
+  const clean = String(text || '').slice(0, 1500), h = aiHist.get(k), full = h && Date.now() - h.at < AI_MEM_MS ? h.m : [], hist = aiHistFix(full.slice(-AI_HIST_SEND)); // v595
   try {
     tgTyping(chat);
     let reply = '';
+    st.who = [from && from.first_name, from && from.username ? '@' + from.username : ''].filter(Boolean).join(' ').slice(0, 40); // v596: para el desglose
     try { reply = await (aiProv(cfg).fmt === 'an' ? aiRunAn : aiRunOa)(cfg, aiGuestSystem(from), hist, aiHint(clean), (n, a) => aiGuestTool(n, a, chat, from, clean, st), st); }
     catch (e) { await lock(async () => aiNote(chat, [], clean, '', st, Date.now() - t0, e.message)).catch(() => {}); return st.sent; }
     if (!st.quiet) reply = aiFix(clean, reply, st.tools, hist); // v569: respuestas fijas del dueño
@@ -18167,7 +18209,7 @@ async function aiGuestTalk(chat, from, text, msg) {
     await lock(async () => aiNote(chat, [], `${clean}`, reply, st, Date.now() - t0, st.sent ? '' : 'No ha contestado nada')).catch(() => {});
     if (!st.sent) return false;
     const did = st.tools.filter((x) => x !== 'ver_precios');
-    const m = [...hist, { role: 'user', content: clean }, { role: 'assistant', content: `${[...st.notes, st.quiet ? '' : reply].filter((x) => String(x || '').trim()).join('\n')}${did.length ? `\n[Hecho: ${did.join(', ')}]` : ''}`.trim() || '(sin texto)' }].slice(-12);
+    const m = [...full, { role: 'user', content: clean }, { role: 'assistant', content: `${[...st.notes, st.quiet ? '' : reply].filter((x) => String(x || '').trim()).join('\n')}${did.length ? `\n[Hecho: ${did.join(', ')}]` : ''}`.trim() || '(sin texto)' }];
     aiHist.set(k, { at: Date.now(), m });
     botStat(st.hand ? 'aiGuestHuman' : 'aiGuest');
     return true;
@@ -18692,6 +18734,12 @@ const aiView = () => {
     provs: Object.fromEntries(Object.entries(AI_PROV).map(([id, p]) => [id, { name: p.name, base: p.base, model: p.model, pin: p.pin, pout: p.pout, keyUrl: p.keyUrl, note: p.note, fmt: p.fmt }])),
     model: aiModel(c), base: aiBase(c), provName: P.name, paused: c.on ? aiPausedWhy() : '', today: d, month: Math.round(aiMonthUsd() * 10000) / 10000, days, log: (aiUse().log || []).slice(0, 60) };
 };
+route('GET', '/api/ai/day/:d', SUPER, ({ params }) => { // v596: desglose de un día
+  const k = String(params.d || ''); if (!/^\d{4}-\d{2}-\d{2}$/.test(k)) throw new HttpError(400, 'Día no válido.');
+  const d = aiUse().days[k]; if (!d) throw new HttpError(404, 'No hay datos de ese día.');
+  const log = (aiUse().log || []).filter((x) => localDate(new Date(x.at)) === k).map((x) => ({ at: x.at, name: x.name, kind: x.kind || '', mdl: x.mdl || '', usd: x.usd || 0, tin: x.tin || 0, tout: x.tout || 0, cr: x.cr || 0, text: x.text, tools: x.tools || [], err: x.err || '', hand: !!x.hand }));
+  return { day: k, n: d.n, usd: d.usd, fails: d.fails || 0, tin: d.tin || 0, tout: d.tout || 0, k: d.k || null, m: d.m || null, c: d.c || null, cr: d.cr || 0, save: d.save || 0, log };
+});
 route('GET', '/api/ai', SUPER, () => ({ ...aiView(), res: { on: !(aiCfg().res && aiCfg().res.on === false), text: (aiCfg().res && aiCfg().res.text) || '', sheet: (aiCfg().res && aiCfg().res.sheet) || '', nube: (aiCfg().res && aiCfg().res.nube) || '', mont: (aiCfg().res && aiCfg().res.mont) || '', carta: (aiCfg().res && aiCfg().res.carta) || '', trial: !(aiCfg().res && aiCfg().res.trial === false) }, leads: (db.leads || []).slice(0, 80), know: (db.aiKnow || []).slice(0, 100), sug: (db.aiKnowSug || []).slice(0, 40), memos: db.clients.reduce((n, c) => n + ((c.aiMemo || []).length ? 1 : 0), 0), cuts: Object.entries(cutL()).map(([k, m]) => ({ k, fixes: Object.entries(m).map(([f, v]) => ({ f, ok: v.ok || 0, ko: v.ko || 0 })).sort((a, b) => b.ok - a.ok || a.ko - b.ko).slice(0, 5), n: Object.values(m).reduce((t, v) => t + (v.ok || 0) + (v.ko || 0), 0) })).sort((a, b) => b.n - a.n).slice(0, 12) })); // v490 · v502: + lo aprendido de los cortes: + lo que ha aprendido · v491: + para enseñar
 route('POST', '/api/ai/sug/:id', SUPER, ({ me, params, body }) => lock(async () => { // v491: enseñar (tal cual o corregida) o descartar una respuesta tuya
   const g = (db.aiKnowSug || []).find((x) => x.id === params.id); if (!g) throw new HttpError(404, 'Ya no está.');
@@ -18834,6 +18882,11 @@ route('PUT', '/api/ai', SUPER, ({ me, body }) => lock(async () => {
 /** «Probar»: una pregunta pequeña con las herramientas (así sabemos que la clave, el modelo y las herramientas funcionan) */
 /* ---------- v562: EXAMEN DE LA IA: preguntas típicas con lo que debe hacer; la IA las contesta en «simulacro» (sin mandar nada a nadie) y otra pasada de la IA las corrige ---------- */
 const EXAM_DEF = [
+  ['cliente', 'tengo 4 pantallas, si yo veo una serie y los otros 3 también, se lía lo de por dónde va cada uno?', 'Explica que son pantallas de una misma cuenta, no perfiles: favoritos, vistos y «seguir viendo» son los mismos para todos (si uno la ve, a los demás les sale vista). Si quieren cada uno lo suyo, mejor una cuenta por persona.'],
+  ['nuevo', 'soy revendedor, a mis clientes les cobro por paypal revolut o cripto, qué pago me recomiendas?', 'Le dice que puede automatizar el cobro en su panel (su PayPal, Bizum, tarjeta/Stripe o USDC) y que se les renueva solo con el dinero directo a él; que Stripe es cómodo pero tiene comisión (más caro) y USDC/Bizum casi no pierde nada.'],
+  ['nuevo', 'me interesa ser revendedor pero tengo que esperar a febrero que me entre un grupo grande', 'No insiste. Le dice que puede empezar ya con 30 créditos y hacer demos a su gente para tenerlos preparados; si prefiere esperar, sin prisa, y lo apunta (apuntar_interesado) para febrero.'],
+  ['nuevo', 'vale me apunto, dime dónde y cómo hago el pago', 'Le dice que le abre el panel y le manda el enlace de pago (USDC o tarjeta), y avisa al dueño (pasar_a_persona). No inventa enlaces ni números de cuenta.'],
+  ['nuevo', 'el problema es que el bot pone tu marca y no quiero que mis clientes se vayan a tu canal', 'Le tranquiliza: sus clientes son suyos y nunca les escribimos para quitárselos. Le dice que existe el bot propio con su nombre (extra de 15 € al mes) y que no necesita montar servidor ni VPS.'],
   ['cliente', 'me da error de reproducción en el fire stick', 'Dice que es por la app de Emby (la «mod», de pago en esos aparatos) y le manda Moonfin (mostrar moonfin). No resetea la cuenta.'],
   ['cliente', 'quiero renovar 3 meses', 'Usa boton_pago con 3 meses, le dice el precio y recomienda pagar en USDC (o tarjeta).'],
   ['cliente', 'cuántos días me quedan?', 'Mira su cuenta (ver_cuenta o mostrar mi_cuenta) y le dice los días o la fecha reales, sin inventar. No hace falta que añada más cosas.'],
