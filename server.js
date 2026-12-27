@@ -6179,10 +6179,19 @@ function tkReqTitle(raw) {
   let x = m[1].replace(/\s+(?:y|pero|porque|que|he|lo|la|los|las|si|no s[eé]|me|os|ya|en (?:la|el) (?:plataforma|app|servidor))\s+(?:he|lo|la|las|los|no|me|os|ya|vi|visto|buscado|busqu[eé]|est[aá]|sale|sali[oó]|ten[eé]is|pod[eé]is|se|si)\b.*$/i, '').replace(/\s+(?:y|pero|porque|he|lo|si)\s*$/i, '').trim();
   return x.length >= 2 && x.length <= 60 ? x : '';
 }
+/* v586: el dueño: «en el Fire Stick ese error es normal en la app de Emby porque es de pago; la única solución fácil es Moonfin (gratis, en la tienda) y mandarle el vídeo» */
+const TK_FIRE_RE = /\b(fire ?(tv|stick)|firestick|fire tv stick|vega ?os|amazon fire)\b/;
+const TK_MOONFIRE = (n) => /\b(premiere device limit|device limit has been exceeded|emby premiere|limite de dispositivos)\b/.test(n) || (TK_FIRE_RE.test(n) && /\b(error|premiere|limite|limit|no (me )?(funciona|va|deja|reproduce|carga)|no puedo|problema|problemas|instalar|descargar|bajar|bajo|que app|que aplicacion|como (lo )?(veo|pongo|instalo)|downloader|apk)\b/.test(n));
+function tkMoonTxt(text) { // si dice que tiene una tele LG / Samsung / Hisense, le recordamos que ahí Emby es gratis
+  const n = tkNorm(text), tv = /\blg\b/.test(n) ? 'LG' : /\bsamsung\b/.test(n) ? 'Samsung' : /\bhisense\b/.test(n) ? 'Hisense' : '';
+  const tvTxt = tv ? `📺 <b>Ojo:</b> si tienes una tele <b>${tv}</b>, no necesitas el Fire Stick para ver Emby. En la tele ${tv} la app de Emby es <b>gratis</b> y no tendrías ningún problema para verlo 😊\n\n` : '';
+  return `🔥 <b>¡Ya sé lo que pasa!</b> En el <b>Fire TV</b> la app de Emby es <b>de pago</b>, por eso te sale ese error (o lo del límite de <i>Emby Premiere</i>). Es normal, no es tu cuenta 😉\n\n${tvTxt}✅ ${tv ? 'Aun así, si quieres verlo desde el Fire Stick' : 'Para verlo en el Fire Stick'}, descárgate la app <b>Moonfin</b> 🌙: es <b>gratis</b> y funciona igual de bien o mejor que la app original de Emby. Te mando un vídeo con los pasos 👇`;
+}
 function tkIntent(raw, noIptv) {
   const n = tkNorm(raw), w = n.split(' ').filter(Boolean).length;
   if (!n) return { k: 'risa' }; // solo emojis
   if (/^((ja|je|ji|jo|ha|he)+j?|xd+|lol|jaj+a*|jej+e*)( (ja|je|xd)+)*$/.test(n)) return { k: 'risa' };
+  if (TK_MOONFIRE(n)) return { k: 'moonfire' }; // v586 (lo dijo el dueño): Fire TV (también los nuevos con Vega OS) o «Emby Premiere device limit» → Moonfin
   if (!noIptv && TK_IPTV.test(n)) return { k: 'iptv', alt: tkIntent(raw, true) }; // v455: pregunta por IPTV → al privado (alt = lo de siempre, para quien ya tiene IPTV)
   if (/\b(hablar|habla|hablo) con (alguien|una persona|una persona real|un humano|vosotros|usted|el equipo|soporte|el jefe|el encargado|el administrador)\b|\b(persona real|un humano|un agente|operador|atencion al cliente|me atienda alguien|que me llamen|llamame|quiero hablar)\b/.test(n)) return { k: 'human' };
   if (TK_LIO.test(n) && !tkWantsReq(n)) return { k: 'lio' }; // v440: «cómo pido una peli» no es lío: es una petición // v418: «cómo lo hago», «no me aparece», «no me aclaro»… → le enseño paso a paso
@@ -6457,6 +6466,12 @@ async function botTalk(chat, list, text, msg) {
       const pay = !auto && cpEligible(x) && cpScreens(x, cpCtx(x)).length && siteBase() ? [[{ text: left <= 7 ? '💳 Renovar ahora' : '💳 Renovar', url: cpLink(x), style: 'success' }]] : [];
       if (left <= 0 && tkGraceOk(x)) pay.push([{ text: '🌙 Pagar mañana (24 h de cortesía)', callback_data: 'tk:g' }]);
       return tkCard(chat, () => tkHelloCard(left < 0 ? 'Tu cuenta' : '¡Hola', name, x, false), t, tkKb([...pay, [tkB('📋 Ver mi cuenta', 'estado'), tkB('🏠 Menú', 'menu')]]));
+    }
+    case 'moonfire': { // v586: Fire TV → Moonfin con su vídeo y su guía
+      const c1 = bestAcc(list) || list[0] || null;
+      await tkSay(chat, tkMoonTxt(text), null, true);
+      if (animOn('moon')) await tgAnim(chat, 'moon').catch(() => {});
+      return tg('sendMessage', { chat_id: chat, text: guideText('moon', c1), disable_web_page_preview: true, reply_markup: guideKb('moon', c1) });
     }
     case 'devol': // v567 (lo dijo el dueño): no hay devoluciones; con cariño, y se lo intentamos arreglar ya
       await tkSay(chat, `Entiendo que te fastidie${name ? ', ' + name : ''} 😕 Te soy sincero: <b>no hacemos devoluciones</b>. Es un servicio que todos sabemos que algún día puede fallar, y por eso no se devuelve el dinero 🙏\n\nLo que sí hago es <b>arreglártelo ahora mismo</b> 🛠️👇`, null, true);
@@ -17036,7 +17051,7 @@ const aiChatN = new Map(); // chat → { d, n }: mensajes de hoy con la IA (tope
 const aiFails = []; // horas de los últimos fallos (si falla mucho seguido, se pausa sola un rato)
 const AI_MEM_MS = 30 * 86400000; // v490: recuerda lo hablado · v581: 30 días (antes 2)
 /* v581: cuando contesta el panel (no la IA), también lo apuntamos en la conversación, para que la IA sepa lo que ya se habló */
-const AI_PANEL_LBL = { renovar: 'le mandé cómo renovar (su página de pago)', precio: 'le mandé la tarifa', precios: 'le mandé la tarifa', problemas: 'le ayudé con «no me funciona» (comprobé y reparé su cuenta)', datos: 'le mandé sus datos', hola: 'le saludé y le enseñé su cuenta', instalar: 'le mandé cómo instalar la app', pantallas: 'le enseñé sus pantallas', pedir: 'le ayudé a pedir una peli o serie', pedirsrv: 'le ayudé a pedir una peli o serie', baja: 'hablamos de darse de baja', devol: 'le dije que no hay devoluciones y le ayudé a arreglarlo', ayuda: 'le mandé la ayuda', humano: 'lo pasé al equipo', howto: 'le mandé el vídeo de cómo funciona', prueba: 'le ofrecí la prueba gratis' };
+const AI_PANEL_LBL = { renovar: 'le mandé cómo renovar (su página de pago)', precio: 'le mandé la tarifa', precios: 'le mandé la tarifa', problemas: 'le ayudé con «no me funciona» (comprobé y reparé su cuenta)', datos: 'le mandé sus datos', hola: 'le saludé y le enseñé su cuenta', instalar: 'le mandé cómo instalar la app', pantallas: 'le enseñé sus pantallas', pedir: 'le ayudé a pedir una peli o serie', pedirsrv: 'le ayudé a pedir una peli o serie', baja: 'hablamos de darse de baja', devol: 'le dije que no hay devoluciones y le ayudé a arreglarlo', moonfire: 'le expliqué que en Fire TV la app de Emby es de pago y le mandé Moonfin (vídeo y guía)', ayuda: 'le mandé la ayuda', humano: 'lo pasé al equipo', howto: 'le mandé el vídeo de cómo funciona', prueba: 'le ofrecí la prueba gratis' };
 function aiHistPanel(chat, text, k) {
   try { const key = String(chat), h = aiHist.get(key), old = h && Date.now() - h.at < AI_MEM_MS ? h.m : []; aiHist.set(key, { at: Date.now(), m: [...old, { role: 'user', content: String(text || '').slice(0, 600) }, { role: 'assistant', content: `(Esto lo contestó el panel: ${AI_PANEL_LBL[k] || 'le contesté con el menú del panel (' + k + ')'})` }] }); } catch { /* nada */ }
 }
@@ -17106,6 +17121,7 @@ function aiSaber(list) {
 const AI_HINTS = [
   [/\b(devolver|devolveis|devolverme|devolucion|devoluciones|reembolso|reembolsar|mi dinero|dinero de vuelta)\b/, 'No hay devoluciones: díselo claro y con cariño (es un servicio que todos sabemos que algún día puede fallar). En el mismo mensaje ofrécele arreglarlo ya (reparar_cuenta, o Moonfin si es Fire TV/Android). No lo pases al equipo.'],
   [/\b(otra prueba|prueba otra vez|prueba de nuevo|otra demo|segunda prueba|repetir (la )?prueba|ya (he )?(probado|probe|tuve|use|hice|gaste) (la )?(prueba|demo)|ya (la )?(probe|he probado))\b/, 'ESCRIBE en tu texto: la prueba gratis es solo UNA por persona (durante años la gente se aprovechaba). Si en 4 horas no le dio tiempo, lo mejor es 1 mes por solo 7,50 €, y así lo prueba tranquilo un mes entero. Después usa contratar con 1 pantalla. No le mandes la tarifa entera ni hables del plan de 3 meses.'],
+  [/\b(fire ?(tv|stick)|firestick|vega ?os|emby premiere|device limit)\b/, 'Fire TV (también los nuevos con Vega OS) o el error «Emby Premiere device limit»: en el Fire TV la app de Emby es de pago, por eso sale ese error. La solución fácil y gratis es Moonfin (está en la tienda de apps): usa mostrar(moonfin), que le manda el vídeo con los pasos y la guía. Si tiene tele LG, Samsung o Hisense, recuérdale que ahí Emby es gratis. No lo pases al equipo.'],
   [/\b(no carga|no cargan|se queda (pensando|cargando|colgad[oa]|en negro)|cargando|no arranca|no arrancan|no empieza|no se reproduce)\b/, 'Primero ver_cuenta. Si dice que su servidor estrenó dirección nueva, cambio_direccion (está bien). Si no, reparar_cuenta (se la reseteas tú); si usa Fire TV/Fire Stick/Android, además Moonfin. No lo pases al equipo de primeras.'],
   [/\btoken\b/, 'ESCRIBE en tu texto el precio: el token son 300 € al mes y da igual cuántos clientes tenga (para 1 a 4 servidores; cada plataforma cuenta como un servidor; con 5 o más el precio lo hace el dueño). Pregúntale en cuántos servidores lo pondrá (con botones). Ofrécele también el panel monitor como segunda opción (25 €/mes, +15 € por plataforma más). Lo recomendable es pagar con USDC.'],
   [/\b(alquil\w*|pocos clientes)\b/, 'El servicio es NUESTRO. ESCRIBE en tu texto los 2 caminos CON PRECIO (los botones son solo para elegir, no sustituyen al texto): 1) revender nuestras cuentas con tu propio panel: 30 créditos para empezar y luego mínimo 12 al mes; 2) montar tu propio servidor con nosotros: nube 100 € al mes por servidor, montaje 60 € (una vez) y mantenimiento 30 €/mes. Tenemos unos 450 TB en español que se actualizan cada día.'],
@@ -17133,12 +17149,15 @@ const AI_FIXED = [
     t: '📺 Funciona con **créditos**: **1 crédito = 1 mes de 1 pantalla**, y la **segunda pantalla te la regala Serviparte** 🎁 (o sea, con 1 crédito tu cliente tiene 2 pantallas).\n\nSi tu cliente quiere **4 pantallas**, son **2 créditos al mes** 😉' },
 ];
 AI_FIXED.push(
+  { re: /\b(premiere device limit|device limit has been exceeded|emby premiere)\b|\b(fire ?(tv|stick)|firestick|vega ?os)\b.*\b(error|premiere|limite|no (me )?(funciona|va|deja|reproduce)|no puedo|instalar|descargar|bajo|apk|downloader)\b|\b(error|premiere|instalar|descargar)\b.*\b(fire ?(tv|stick)|firestick|vega ?os)\b/, ok: (r) => /moonfin/i.test(r),
+    t: '🔥 **¡Ya sé lo que pasa!** En el **Fire TV** la app de Emby es **de pago**, por eso te sale ese error (o lo del límite de Emby Premiere). Es normal, no es tu cuenta 😉\n\n📺 **Ojo:** si tienes una tele **LG, Samsung o Hisense**, no necesitas el Fire Stick para ver Emby: ahí la app es **gratis** y no tendrías ningún problema.\n\n✅ Aun así, si quieres verlo desde el Fire Stick, descárgate la app **Moonfin** 🌙: es **gratis** y funciona igual de bien o mejor que la app original de Emby. Te he mandado un vídeo con los pasos 👆' },
   { re: /\b(ser|hacerme|quiero ser|como ser|como me hago|puedo ser) (revendedor|reseller|distribuidor)\b/, ok: (r) => r.length > 30 && /\b(s[ií]|claro|puedes|genial|perfecto)\b/i.test(r),
     t: '🙌 **¡Claro que sí!** Puedes ser **revendedor** con nosotros 🎉 Tendrás tu propio panel para crear y renovar las cuentas de tus clientes 📲\n\nAntes de nada, cuéntame: ¿**empiezas ahora** o **ya has vendido antes**? 😊' },
   { re: /\b(cambiar|cambio|cambiarme|modificar|poner otra|nueva) (de |la |mi )*(contrasena|clave|password)\b|\b(contrasena|clave|password) (nueva|distinta|diferente)\b/, ok: (r) => /motivo|por qu[eé]|raz[oó]n/i.test(r),
     t: '🔐 ¡Claro! El cambio de contraseña lo hacemos **nosotros** (el bot no puede) 😊\n\n¿Me cuentas el **motivo**? Por ejemplo, que no la recuerdas o que quieres una más segura. Así se lo paso al equipo con todo y te la cambian 🙌' },
 );
-const AI_FIXED_NAMES = ['💸 Pide que le devuelvan el dinero', '🎁 Quiere otra prueba gratis', '🔑 Quiere solo el token de la nube', '🏠 ¿Alquiláis el servicio? / pocos clientes', '📈 Mínimo de créditos (revendedor)', '📺 Pantallas que puede dar (revendedor)', '🙌 Quiere ser revendedor', '🔐 Quiere cambiar su contraseña'];
+const AI_FIXED_NAMES_X = [];
+const AI_FIXED_NAMES = ['💸 Pide que le devuelvan el dinero', '🎁 Quiere otra prueba gratis', '🔑 Quiere solo el token de la nube', '🏠 ¿Alquiláis el servicio? / pocos clientes', '📈 Mínimo de créditos (revendedor)', '📺 Pantallas que puede dar (revendedor)', '🙌 Quiere ser revendedor', '🔐 Quiere cambiar su contraseña', '🔥 Fire TV / error «Emby Premiere» → Moonfin'];
 route('GET', '/api/ai/fixed', SUPER, () => ({ list: AI_FIXED.map((f, i) => ({ name: AI_FIXED_NAMES[i] || 'Respuesta fija ' + (i + 1), text: f.t })) })); // v579: para verlas en «IA y asistentes»
 function aiFix(text, reply, tools, hist) {
   const n = tkNorm(text), r = String(reply || '');
@@ -17225,6 +17244,8 @@ function aiLibro(kind) {
   L.push('- VARIAS CUENTAS DE GOLPE (v576): si un cliente tiene varias cuentas, puede pagarlas TODAS JUNTAS con un solo pago: en su página de pago sale «👥 Renovar mis N cuentas juntas» (marca las que quiere, elige el tiempo y paga una vez; cada cuenta mantiene sus pantallas y le llega el recibo de cada una). Si prefiere, también puede ir de una en una.');
   L.push('- Para pagar varias juntas usa boton_pago con todas: true (sale el botón «Renovar las N juntas»).');
   L.push('- AÑADIR UNA CUENTA AL BOT (v575): si tiene otra cuenta que no le sale en su bot, dile que toque «🔗 Añadir una cuenta que ya tengo» en el menú del bot y escriba su usuario y contraseña (el bot borra ese mensaje). Después de pagar una cuenta, el bot ya le pregunta solo si quiere renovar las otras.');
+  L.push('', '▸ FIRE TV (v586, lo dijo el dueño)');
+  L.push('- En cualquier Fire TV / Fire Stick (también los nuevos de 2026 con Vega OS) la app de Emby es DE PAGO: por eso sale «error de reproducción» o «Your Emby Premiere device limit has been exceeded». Es normal y no es su cuenta. La única solución fácil: la app Moonfin (gratis, en la tienda de apps). Usa mostrar(moonfin): le llega el vídeo con los pasos y la guía. Si su tele es LG, Samsung o Hisense, díselo PRIMERO: no necesita el Fire Stick, ahí la app de Emby es gratis y no tendrá ningún problema. Y aun así, si quiere verlo en el Fire Stick, Moonfin es gratis y funciona igual de bien o mejor que la app original de Emby.');
   L.push('', '▸ RESPUESTAS DEL DUEÑO (v580)');
   L.push('- VARIAS CUENTAS: no hay descuento por renovar varias juntas; cada cuenta paga su precio normal.');
   L.push('- Cada cliente renueva SOLO las cuentas que él quiere. Si renueva una, perfecto: NUNCA le insistas ni le obligues a renovar las demás. Si no renueva, no pasa nada: dale las gracias y ya.');
