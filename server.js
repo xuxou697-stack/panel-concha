@@ -6441,8 +6441,25 @@ function tkHuh(text, c) {
   a.unshift({ t: String(text).slice(0, 120), at: new Date().toISOString(), name: c ? c.panelName : '' }); st.huh = a.slice(0, 40);
 }
 /** El cliente ha escrito algo con sus palabras */
+/* v615 (caso MULLER: «quería catálogo para mi server Emby, ¿cuánto cuesta?»): quiere la NUBE, el contenido para SU servidor.
+   No es una cuenta: nada de menú ni tarifas de cuentas. Se le explica corto y te avisa a ti, que pones el precio. */
+const NUBE_LEAD = (raw) => { const n = tkNorm(raw);
+  return /\b(catalogo|contenido|biblioteca|bibliotecas|librerias|pelis y series|peliculas y series|material|nube)\b.{0,40}\b(para|en|a|de) (mi|mis|un|nuestro|nuestros|el|tu) (propio |propios )?(server|servidor|servidores|emby|jellyfin|plex|panel)\b/.test(n)
+    || /\b(mi|mis|un|nuestro) (propio |propios )?(server|servidor|servidores)( de)? (emby|jellyfin|plex)\b.{0,60}\b(catalogo|contenido|nube|token|bibliotecas?|cuanto|precio)\b/.test(n)
+    || /\b(alquil\w*|contrat\w*|compr\w*|precio\w*|cuanto (cuesta|vale|sale)|quiero|queria|me interesa\w*|info\w*)\b.{0,30}\b(la nube|vuestra nube|el token|un token|tokens|el catalogo|vuestro catalogo|el contenido para|rclone|unidad compartida|drive compartido)\b/.test(n)
+    || /\b(token|tokens) (de|del|para) (la nube|emby|plex|jellyfin|contenido|catalogo|drive|google drive|rclone)\b/.test(n); };
+const nubeLeadBot = new Map();
+async function nubeLeadSay(chat, from, text, viaBiz) {
+  const nm = String((from && from.first_name) || '').trim().split(/\s+/)[0], un = from && from.username ? '@' + from.username : '';
+  const msg = `☁️ <b>¡Hola${nm ? ', ' + hEsc(nm) : ''}!</b> Sí, tenemos <b>la Nube</b>: nuestro catálogo de pelis y series (4K y Full HD, siempre al día) para conectarlo a <b>tu propio servidor</b> Emby, Jellyfin o Plex.\n\nEl precio depende de lo que necesites, así que <b>ahora te escribe una persona del equipo</b> para explicártelo 🙌\n\nMientras, cuéntame: ¿qué servidor usas y para cuántos usuarios, más o menos?`;
+  try { if (viaBiz) await bizSend(chat, msg, null, null, { whole: true }); else await tg('sendMessage', { chat_id: chat, text: msg, parse_mode: 'HTML' }); } catch { /* nada */ }
+  botStat('nubelead');
+  notifyStaff('payments', `☁️ Interesado en la NUBE (el catálogo para su servidor): ${[from && from.first_name, un].filter(Boolean).join(' ') || chat}${viaBiz ? ' en tu chat privado' : ' en el bot'}.\n\n«${String(text).slice(0, 300)}»\n\nLe he dicho que le escribe una persona del equipo para el precio. Durante 6 horas no le salta el menú: contéstale tú.`);
+  return true;
+}
 async function botTalk(chat, list, text, msg) {
   const c = bestAcc(list), name = tkFirst(list), mid = msg && msg.message_id, from = (msg && msg.from) || {};
+  if (!LIC_CLIENT && !(list || []).some((c) => c.status === 'active' && !c.demo) && NUBE_LEAD(text) && !(nubeLeadBot.get(String(chat)) > Date.now() - 6 * 3600000)) { nubeLeadBot.set(String(chat), Date.now()); return nubeLeadSay(chat, from, text, false); } // v615 (caso MULLER)
   if (!tkInBiz() && nubeAsk(chat, from, text, false)) return; // v601: cliente de la nube que quiere pagar (por el bot)
   // está hablando con el equipo: se lo pasamos sin más (y un 👍 para que sepa que llegó)
   const hw = tkHuman.get(chat);
@@ -11213,7 +11230,7 @@ function bizMsg(m, jobs, again, held) {
     const b = bizCfg(), cn = m && bizConns()[m.business_connection_id], now = Date.now();
     if (b.on && cn && cn.on && cn.can && m.chat && m.chat.type === 'private' && !m.sender_business_bot && m.from && !m.from.is_bot && String(m.from.id) !== String(cn.user)) {
       const x = bizSt()[String(m.chat.id)] || {}, t = String(m.text || m.caption || '').trim(), q = (Number(b.quiet) || 3) * 3600000, H12 = 12 * 3600000;
-      if (!t.startsWith('/') && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < q) && !(x.wait && x.wait.exp > now) && !(x.menuAt && now - x.menuAt < H12) && !(x.hiAt && now - x.hiAt < H12)) pre = { chat: m.chat.id, from: m.from };
+      if (!t.startsWith('/') && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < q) && !(x.wait && x.wait.exp > now) && !(x.menuAt && now - x.menuAt < H12) && !(x.hiAt && now - x.hiAt < H12) && !(t && !LIC_CLIENT && NUBE_LEAD(t)) && !(x.nubeLeadAt && now - x.nubeLeadAt < 6 * 3600000)) pre = { chat: m.chat.id, from: m.from }; /* v615: al que quiere la Nube, sin la tarjeta de bienvenida de cuentas */
     }
   } catch { pre = null; }
   try { const cn0 = m && bizConns()[m.business_connection_id]; if (!again && cn0 && m.chat && m.chat.type === 'private' && m.from && !m.from.is_bot && !m.sender_business_bot && String(m.from.id) !== String(cn0.user) && typeof m.text === 'string') leadAuto(m.chat.id, m.from, m.text); } catch { /* nada */ } // v594
@@ -11253,6 +11270,10 @@ function bizMsg0(m, jobs, again, held) {
   if (m.from && m.from.is_bot) return;
   if (!held && !again && typeof m.text === 'string' && !LIC_CLIENT && !(x.ownerAt && now - x.ownerAt < 20 * 60000) && nubeAsk(k, m.from, m.text, true)) { x.lastBot = now; return; } // v601: cliente de la nube que quiere pagar
   if (!held && !again && typeof m.text === 'string' && !LIC_CLIENT && ((x.muteUntil && x.muteUntil > now) || (x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000))) aiHistHuman(k, 'user', m.text); // v595: mientras hablas tú, la IA también apunta
+  if (!LIC_CLIENT && !again && typeof m.text === 'string' && !(x.ownerAt && now - x.ownerAt < 3 * 3600000)) { /* v615 (caso MULLER): quiere la NUBE (el catálogo para SU servidor), no una cuenta */
+    if (x.nubeLeadAt && now - x.nubeLeadAt < 6 * 3600000) { aiHistHuman(k, 'user', m.text); return; } // ya te lo pasé: lo llevas tú, sin menús
+    if (NUBE_LEAD(m.text)) { x.nubeLeadAt = now; x.menuAt = now; const fr = m.from, t0 = m.text; jobs.push(() => bizSeq(m.chat.id, () => nubeLeadSay(m.chat.id, fr, t0, true))); return; }
+  }
   if (!LIC_CLIENT && nubeFind(k, m.from)) return; // v612 (caso ZAPIN): a un cliente de la nube NUNCA le salta el «¡Te leo! ¿sobre qué es?» ni el menú, tampoco con mensajes de la noche: eso lo llevas tú lo que dice el cliente
   if ((m.voice || m.audio) && !m.text && tkOn() && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000) && aiAudioKey()) { // v475: audio en tu chat privado → texto → como si lo hubiera escrito
     const tb = tkBizClients(m.chat.id, m.from);
@@ -18024,6 +18045,7 @@ function aiLibro(kind) {
   L.push('- CLIENTES DE LA NUBE (v601, lo dijo el dueño; caso ZAPIN): si un cliente de la nube (alquiler de nube + panel + mantenimiento, cuota mensual) pide el número de cuenta o quiere pagar la cuota, NO le preguntes qué quiere: ya está claro. Dale su enlace de pago y dile que la mejor forma es USDC (red Polygon) o tarjeta (Stripe). TRANSFERENCIA BANCARIA NO: no se acepta, para no tener problemas con los pagos. Si ya ha pagado ese mes, no le pidas nada más: el aviso automático se salta y pasa al mes siguiente.');
   L.push('- CLIENTES DE PROMOCIÓN (v603, lo dijo el dueño): los que entraron por una promoción (Black Friday, primer mes gratis por invitación) y no renuevan: no les persigas ni les ofrezcas descuentos. Si escriben, trátales con cariño y dales el botón de renovar a precio normal. Una promoción es solo una vez por persona: si alguien que ya la usó pide otra, dile con cariño que ya la disfrutó y que puede seguir al precio normal.');
   L.push('- REGALO POR LA OTRA CUENTA (v607, lo dijo el dueño): el regalo por comprarse «otra cuenta» llega cuando esa cuenta entra por primera vez. NUNCA le expliques al cliente cuándo ni cómo llega (si se lo cuentas, el que hace trampa sabe qué hacer). Si pregunta por su regalo, dile con cariño que los regalos se aplican solos cuando corresponde y que, si tiene cualquier duda, se lo mira el equipo; y avisa al dueño con avisar_dueno. No digas que hace trampa ni que lo vigilamos.');
+  L.push('- QUIERE LA NUBE (v615, caso MULLER): si alguien pide «catálogo / contenido / bibliotecas para mi server (Emby, Jellyfin, Plex)», «la nube», «un token», «rclone» o «unidad compartida», NO quiere una cuenta: quiere LA NUBE, nuestro catálogo para conectarlo a SU servidor. No le des las tarifas de cuentas ni la prueba gratis. Explícale en corto qué es la Nube, dile que el precio depende de lo que necesite y que le escribe una persona del equipo, pregúntale qué servidor usa y para cuántos usuarios, y avisa al dueño con avisar_dueno.');
   L.push('- CASO ZAPIN 2 (v612): si un cliente de la nube dice que tendrá que «crearse un Stripe» o una cuenta para pagar con tarjeta, dile con cariño que NO hace falta: con el botón de tarjeta paga con su tarjeta normal, como en cualquier tienda. Transferencia bancaria no (dilo amable y corto, sin hablar de Hacienda ni de impuestos). Lo mejor: USDC (Polygon); si no tiene cripto, tarjeta. Al empezar, saluda cercano ("¿Qué tal? ¿Todo bien?") antes de hablar de pagos.');
   L.push('- MÉNDEZ (v602, lo dijo el dueño): el cliente de la nube Méndez suele intentar pagar en USDT y NO vale. Dile que tiene que ser USDC por la red Polygon (lo mejor, preferible) o tarjeta (Stripe). A cualquier cliente que hable de USDT: USDT no, solo USDC en Polygon o tarjeta.');
   L.push('- EJEMPLO REAL (caso Tanausú, así lo hace el dueño): el cliente escribe «Quisiera añadir mi cuenta para 3 personas, sé que la tengo hasta el 01/02, ¿cuánto saldría?». NO le mandes la lista de precios de renovar ni le cobres un mes entero: usa mas_pantallas. Como es buen cliente y le quedan menos de 60 días, se le pone la pantalla GRATIS hasta que renueve («¡Ya está, ya la tienes! Te he añadido 1 pantalla») y al renovar ya paga con 3 pantallas. Así el cliente queda contento y se queda con nosotros.');
