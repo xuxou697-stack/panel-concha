@@ -6858,7 +6858,9 @@ function refApply(c, code, me, months) {
       else if (rc.max && used >= rc.max && (c.refByNo = 'max')) addLog('edicion', r, `${c.panelName} se ha unido con su código, pero ya había invitado a ${rc.max === 1 ? '1 amigo' : rc.max + ' amigos'}: esta vez no hay regalo`, me);
       else {
         if (rc.newDays > 0) { c.expires = addDays(c.expires, rc.newDays); c.refGift = rc.newDays; addLog('edicion', c, `🎁 +${durText(rc.newDays)} de regalo por venir de parte de ${r.panelName}. Vence el ${c.expires}`, me); }
-        if (rc.days > 0 && !LIC_CLIENT && refSelf(c, r)) { c.refUseWait = rc.days; addLog('edicion', r, `🎁 Su ${c.buyExtraOf ? 'otra cuenta' : 'invitado'} ${c.panelName} es suya: el regalo de +${durText(rc.days)} le llega cuando empiece a usar esa cuenta (si no la usa, no hay regalo)`, me); } // v604: nada de regalos por cuentas que no se usan
+        const pbO = rc.days > 0 && !LIC_CLIENT && refSelf(c, r) ? pbFind({ ...pbOf(r), devs: [] }, null, 'otra') : null; // v611: el regalo por su «otra cuenta», una sola vez por persona
+        if (pbO) { c.refByNo = 'repetido'; addLog('edicion', r, `📒 Sin regalo por su otra cuenta ${c.panelName}: ya se lo llevó una vez (${pbO.e.name})`, me); notifyStaff('payments', `📒 ${r.panelName} se ha comprado otra cuenta (${c.panelName}), pero ya se llevó una vez el regalo por su «otra cuenta» (${pbO.e.name}). Esta vez no le he dado regalo.`); }
+        else if (rc.days > 0 && !LIC_CLIENT && refSelf(c, r)) { c.refUseWait = rc.days; addLog('edicion', r, `🎁 Su ${c.buyExtraOf ? 'otra cuenta' : 'invitado'} ${c.panelName} es suya: el regalo de +${durText(rc.days)} le llega cuando empiece a usar esa cuenta (si no la usa, no hay regalo)`, me); } // v604: nada de regalos por cuentas que no se usan
         else if (rc.days > 0 && !LIC_CLIENT && (c.buyExtraOf || c.refExtra) && !((Number(months) || 0) >= refMin())) { /* v465: solo «Otra cuenta» espera al mínimo; la invitación normal (y las promociones) da el regalo al momento */ c.refByWait = rc.days; addLog('edicion', r, `🎁 ${c.panelName} se ha unido con su código: su regalo (${durText(rc.days)}) llegará cuando su amigo contrate ${refMinTxt() || '1 mes o más'}`, me); } // v422
         else if (rc.days > 0) {
           if (!r.demo && r.status === 'active' && diffDays(r.expires, today()) >= 0) {
@@ -6925,7 +6927,7 @@ async function refFree(chat, from) {
   if (mine.length) return botReply(chat, 'menu', mine);
   if (!r || !refAuto(r) || !refCanInvite(r) || !rc.on || !(rc.newDays > 0)) return sorry('😕 Esta invitación ya no está activa. Aun así puedes probar o darte de alta 👇');
   if (used) return sorry('😊 Ya activaste tu regalo de invitación antes. Si quieres seguir, puedes darte de alta 👇');
-  if (promoAbuser(uid, from && from.username)) { notifyStaff('payments', `🏷️ ${[from && from.first_name, from && from.username ? '@' + from.username : ''].filter(Boolean).join(' ')} ha intentado usar otra promoción: ya usó una y no renovó. No se la he dado.`); return sorry('😊 Ya disfrutaste de una promoción antes. Si quieres seguir, puedes darte de alta 👇'); } // v603
+  const pAb = promoAbuser(uid, from && from.username); if (pAb) { notifyStaff('payments', `🏷️ ${[from && from.first_name, from && from.username ? '@' + from.username : ''].filter(Boolean).join(' ')} ha intentado usar otra promoción: ya usó una antes (${pAb.panelName}${pAb.by ? ', reconocido por ' + pAb.by : ''}). No se la he dado.`); return sorry('😊 Ya disfrutaste de una promoción antes. Si quieres seguir, puedes darte de alta 👇'); } // v603
   if (rc.max && refUsed(r, rc) >= rc.max) return sorry(`😕 ${hEsc(String(r.panelName).split(/\s+/)[0])} ya ha invitado a ${rc.max === 1 ? 'su amigo' : 'todos sus amigos'} de esta promoción. Aun así puedes probar o darte de alta 👇`);
   if (refFreeBusy.has(uid)) return; refFreeBusy.add(uid);
   try {
@@ -13200,7 +13202,47 @@ const promoRenewed = (c) => (c.renewN || 0) > 0 || db.orders.some((o) => o.clien
 /** ¿Esta persona ya usó una promoción y no renovó? (por su Telegram, su @usuario o su correo) */
 function promoAbuser(uid, username, email) {
   const u = String(uid || ''), un = String(username || '').toLowerCase().replace(/^@/, ''), em = String(email || '').toLowerCase();
+  const pb = pbFind({ tg: u ? [u] : [], un, email: em }, null, 'promo'); if (pb) return { panelName: pb.e.name, by: pb.by, book: true }; // v611: la libreta, para siempre (renovara o no)
   return db.clients.find((c) => isPromo(c) && !promoRenewed(c) && c.status !== 'active' && ((u && (String(c.tgUser || '') === u || String(c.tgChat || '') === u)) || (un && String(c.telegram || '').toLowerCase().replace(/^@/, '') === un) || (em && String(c.email || '').toLowerCase() === em))) || null;
+}
+/* ===== v611: 📒 LIBRETA DE PROMOCIONES (lo pidió el dueño): quien usa una promoción (Black Friday, Navidad, invitación,
+   el regalo por su «otra cuenta»…) queda apuntado PARA SIEMPRE: su Telegram, su @usuario, su correo, su usuario y sus aparatos.
+   Aunque borres la cuenta, sigue apuntado. Con la misma persona no se repite ninguna promoción. */
+const pbNorm = (x) => String(x || '').trim().toLowerCase().replace(/^@/, '');
+function pbBook() { return db.promoBook || (db.promoBook = []); }
+function pbOf(c) { return { tg: [c.tgUser, c.tgChat].filter((x) => x != null && x !== '').map(String), un: pbNorm(tkTgUser(c.telegram) || c.telegram), email: pbNorm(c.email), user: pbNorm(c.embyName) }; }
+function pbDevs(c) { try { return [...new Set((connLoad()[c.id] || []).map((r) => r[5]).filter((d) => d && !/^concha/.test(d) && String(d).length >= 6))].slice(0, 12); } catch { return []; } }
+/** Busca a esta persona en la libreta. who = { tg:[...], un, email, user, devs:[...] }; skipId = la cuenta que se está mirando */
+function pbFind(who, skipId, kind) {
+  const tg = new Set((who.tg || []).map(String)), devs = new Set(who.devs || []);
+  for (const e of pbBook()) {
+    if (skipId != null && e.clientId === skipId) continue; if (kind && e.kind !== kind) continue;
+    if ((e.tg || []).some((x) => tg.has(String(x)))) return { e, by: 'su Telegram' };
+    if (who.un && e.un && who.un === e.un) return { e, by: 'su @usuario' };
+    if (who.email && e.email && who.email === e.email) return { e, by: 'su correo' };
+    if (who.user && e.user && who.user === e.user) return { e, by: 'su usuario' };
+    if (devs.size && (e.devs || []).some((d) => devs.has(d))) return { e, by: 'el mismo aparato' };
+  }
+  return null;
+}
+function pbAdd(c, kind, promo) { /* apunta (o completa) a esta cuenta en la libreta */
+  const B = pbBook(); let e = B.find((x) => x.clientId === c.id && x.kind === kind); const w = pbOf(c);
+  if (!e) { e = { clientId: c.id, kind, promo: String(promo || '').slice(0, 40), at: new Date().toISOString(), name: String(c.panelName || '').slice(0, 60), cat: String(c.createdAt || ''), tg: [], devs: [] }; B.unshift(e); if (B.length > 5000) B.length = 5000; }
+  e.tg = [...new Set([...(e.tg || []), ...w.tg])].slice(0, 6); for (const k of ['un', 'email', 'user']) if (w[k]) e[k] = w[k];
+  e.devs = [...new Set([...(e.devs || []), ...pbDevs(c)])].slice(0, 20); return e;
+}
+function pbSync() { /* cada media hora: apunta a los nuevos y les añade los aparatos que vayan usando; avisa si un aparato ya salió en otra promoción */
+  let ch = false;
+  for (const c of db.clients) {
+    if (c.demo) continue;
+    const kinds = []; if (isPromo(c)) kinds.push(['promo', promoName(c)]); if (c.refByGift && c.refBy) { const r = db.clients.find((x) => x.id === c.refBy); if (r && refSelf(c, r)) kinds.push(['otra', 'Regalo por su otra cuenta']); }
+    for (const [k, pr] of kinds) {
+      const before = (pbBook().find((x) => x.clientId === c.id && x.kind === k) || {}).devs || [];
+      const e = pbAdd(c, k, pr); if (e.devs.length !== before.length || !before.length) ch = true;
+      if (k === 'promo' && !c.promoDup && e.devs.length) { const m = pbFind({ devs: e.devs }, c.id, 'promo'); if (m && String(m.e.cat || m.e.at) < String(e.cat || e.at)) { c.promoDup = { name: m.e.name, by: m.by, at: new Date().toISOString() }; ch = true; addLog('edicion', c, `🕵️ Se ha conectado desde el mismo aparato que ${m.e.name}, que ya usó una promoción (${m.e.promo || 'promoción'}). Puede ser la misma persona`, null); notifyStaff('payments', `🕵️ Posible promoción repetida\n\n${c.panelName} (${c.embyName}) tiene la promoción «${promoName(c)}» y se ha conectado desde el MISMO APARATO que ${m.e.name}, que ya usó una promoción (${m.e.promo || 'promoción'}).\n\nPuede ser la misma persona con otro Telegram. Lo tienes en Clientes › Clientes de promoción.`); } }
+    }
+  }
+  if (ch) saveDb();
 }
 async function refUseTick() { // v604: el regalo de la «otra cuenta» solo si de verdad la usa
   let ch = false;
@@ -13209,6 +13251,7 @@ async function refUseTick() { // v604: el regalo de la «otra cuenta» solo si d
     if (!r) { delete c.refUseWait; ch = true; continue; }
     if (refUsedAcc(c)) {
       delete c.refUseWait; ch = true;
+      const pbO = pbFind({ ...pbOf(r), devs: [] }, c.id, 'otra'); if (pbO) { c.refByNo = 'repetido'; addLog('edicion', r, `📒 Sin regalo por su otra cuenta ${c.panelName}: ya se lo llevó una vez (${pbO.e.name})`, null); continue; } // v611
       if (!r.demo && r.status === 'active' && diffDays(r.expires, today()) >= 0) { r.expires = addDays(r.expires, d); c.refByGift = d; addLog('edicion', r, `🎁 +${durText(d)} de regalo: ya está usando su otra cuenta ${c.panelName}`, null); if (r.tgChat) tg('sendMessage', { chat_id: r.tgChat, parse_mode: 'HTML', text: `🎉 <b>¡Gracias, ${hEsc(String(r.panelName).split(/\s+/)[0])}!</b>\n\nComo ya estás usando tu otra cuenta, te sumamos <b>${durText(d)}</b> de regalo. Ahora vence el ${String(r.expires).split('-').reverse().join('/')} 🙌` }).catch(() => {}); }
       else { c.refByNo = 'inactivo'; addLog('edicion', r, `${c.panelName} ya se usa, pero no se suman días: su cuenta no está activa`, null); }
     } else if (c.status !== 'active' || diffDays(today(), c.expires) > 0) {
@@ -13220,7 +13263,7 @@ async function refUseTick() { // v604: el regalo de la «otra cuenta» solo si d
   if (ch) saveDb();
 }
 async function promoTick() {
-  if (LIC_CLIENT || SUPERSEDED) return; await refUseTick().catch((e) => console.error('Regalo otra cuenta:', e.message)); const g = promoCfg(); if (!g.last) return;
+  if (LIC_CLIENT || SUPERSEDED) return; await refUseTick().catch((e) => console.error('Regalo otra cuenta:', e.message)); try { pbSync(); } catch (e) { console.error('Libreta de promociones:', e.message); } const g = promoCfg(); if (!g.last) return;
   const h = Number(new Date().toLocaleString('en-GB', { hour: '2-digit', hour12: false, timeZone: process.env.TZ || 'Europe/Madrid' })); if (!process.env.TG_ANYTIME && (h < 11 || h >= 21)) return;
   const t0 = today(), due = db.clients.filter((c) => isPromo(c) && !c.demo && !c.promoLast && !promoRenewed(c) && c.expires && diffDays(t0, c.expires) >= g.days && diffDays(t0, c.expires) <= g.days + 20 && (c.tgChat || bizClient(c.tgChat))).slice(0, 10);
   for (const c of due) {
@@ -19059,13 +19102,15 @@ route('GET', '/api/promos', STAFF, ({ me }) => { needPerm(me, 'clients'); // v60
   const ended = L.filter((x) => x.renewed || x.left < 0);
   const sus = db.clients.filter((c) => c.refByGift && c.refBy && !c.refUndone && !refUsedAcc(c)).map((c) => { const r = db.clients.find((x) => x.id === c.refBy); return r && refSelf(c, r) ? { id: c.id, name: c.panelName, user: c.embyName, days: c.refByGift, main: r.panelName, mainUser: r.embyName, mainExp: r.expires, created: c.createdAt, status: c.status } : null; }).filter(Boolean); // v604
   const wait = db.clients.filter((c) => c.refUseWait).map((c) => ({ id: c.id, name: c.panelName, user: c.embyName, days: c.refUseWait }));
-  return { sus, wait, list: L, cfg: promoCfg(), total: L.length, renewed: L.filter((x) => x.renewed).length, ended: ended.length, rate: ended.length ? Math.round(ended.filter((x) => x.renewed).length / ended.length * 100) : null };
+  const book = pbBook().slice(0, 60).map((e) => ({ name: e.name, promo: e.promo, kind: e.kind, at: e.at, user: e.user || '', un: e.un || '', devs: (e.devs || []).length, gone: !db.clients.some((c) => c.id === e.clientId) })), dups = db.clients.filter((c) => c.promoDup && !c.demo).map((c) => ({ id: c.id, name: c.panelName, user: c.embyName, with: c.promoDup.name, by: c.promoDup.by, at: c.promoDup.at })); // v611
+  return { book, bookN: pbBook().length, dups, sus, wait, list: L, cfg: promoCfg(), total: L.length, renewed: L.filter((x) => x.renewed).length, ended: ended.length, rate: ended.length ? Math.round(ended.filter((x) => x.renewed).length / ended.length * 100) : null };
 });
 route('POST', '/api/promos', STAFF, ({ me, body }) => lock(async () => { needPerm(me, 'clients');
   const a = String(body.action || '');
   if (a === 'cfg') { const g = promoCfg(); if (body.last !== undefined) g.last = !!body.last; if (body.days !== undefined) g.days = Math.max(1, Math.min(30, Number(body.days) || 7)); saveDb(); return { ok: true }; }
   if (a === 'undo') { const c = db.clients.find((x) => x.id === Number(body.id)); if (!c || !c.refByGift || c.refUndone) throw new HttpError(404, 'No encuentro ese regalo.'); const r = db.clients.find((x) => x.id === c.refBy); if (!r) throw new HttpError(404, 'No encuentro su cuenta principal.'); const d = c.refByGift; r.expires = addDays(r.expires, -d); c.refUndone = new Date().toISOString(); addLog('edicion', r, `🕵️ Quitado el regalo de ${durText(d)} que se llevó por su otra cuenta ${c.panelName} (no la ha usado nunca). Ahora vence el ${r.expires}`, me); addLog('edicion', c, `🕵️ Regalo quitado a su cuenta principal (esta cuenta no se ha usado nunca)`, me); if (r.status === 'active' && diffDays(r.expires, today()) < 0) await applyState(r).catch(() => {}); saveDb(); return { ok: true, name: r.panelName, expires: r.expires }; } // v604
-  if (a === 'tag') { const q = String(body.user || '').trim().toLowerCase(); const c = db.clients.find((x) => x.id === Number(body.id) || (q && (String(x.embyName).toLowerCase() === q || String(x.email || '').toLowerCase() === q))); if (!c) throw new HttpError(404, 'No encuentro esa cuenta.'); const nm = String(body.promo || 'Black Friday').trim().slice(0, 40); if (body.off) { delete c.promoTag; addLog('cliente', c, '🏷️ Ya no se cuenta como cliente de promoción', me); } else { c.promoTag = nm; addLog('cliente', c, `🏷️ Marcado como cliente de la promoción «${nm}»`, me); } saveDb(); return { ok: true, name: c.panelName }; }
+  if (a === 'tag') { const q = String(body.user || '').trim().toLowerCase(); const c = db.clients.find((x) => x.id === Number(body.id) || (q && (String(x.embyName).toLowerCase() === q || String(x.email || '').toLowerCase() === q))); if (!c) throw new HttpError(404, 'No encuentro esa cuenta.'); const nm = String(body.promo || 'Black Friday').trim().slice(0, 40); let warn = ''; if (body.off) { delete c.promoTag; db.promoBook = pbBook().filter((e) => !(e.clientId === c.id && e.kind === 'promo')); addLog('cliente', c, '🏷️ Ya no se cuenta como cliente de promoción', me); } else { const m = pbFind({ ...pbOf(c), devs: pbDevs(c) }, c.id, 'promo'); if (m) warn = `Ojo: esta persona ya usó una promoción antes (${m.e.name}, ${m.e.promo || 'promoción'}; la reconozco por ${m.by}).`; c.promoTag = nm; if (!c.refFree) pbAdd(c, 'promo', nm); addLog('cliente', c, `🏷️ Marcado como cliente de la promoción «${nm}»`, me); } saveDb(); return { ok: true, name: c.panelName, warn }; }
+  if (a === 'check') { const q = pbNorm(body.q); if (!q) throw new HttpError(400, 'Escribe algo para buscar.'); const m = pbFind({ tg: /^\d{5,}$/.test(q) ? [q] : [], un: q, email: q, user: q }, null, null); return m ? { found: true, name: m.e.name, promo: m.e.promo, kind: m.e.kind, at: m.e.at, by: m.by } : { found: false }; } // v611
   throw new HttpError(400, 'Acción no válida.');
 }));
 route('GET', '/api/scr-gifts', STAFF, ({ me }) => { needPerm(me, 'clients'); // v599: a quién le regalaste pantalla
