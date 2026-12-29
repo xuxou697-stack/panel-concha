@@ -7711,9 +7711,10 @@ Abre el email de Plex y pulsa <b>«Aceptar»</b>. Mira también en Spam 😉` })
     const u = db.users.find((x) => !x.disabled && x.role === 'super' && userChats(x).includes(chat)); if (!u) return;
     const [, tk, nid, mk] = data.split(':'), st = (db.nubeStray || []).find((x) => x.tx.slice(2, 14) === tk);
     if (!st || st.done) return tg('sendMessage', { chat_id: chat, text: 'Este pago ya estaba resuelto ✅' }).catch(() => {});
-    if (nid === 'no') { await lock(async () => { st.done = 'no'; db.usdcStray = [{ tx: st.tx, amount: st.val, token: st.tok, at: st.at }, ...(db.usdcStray || [])].slice(0, 50); saveDb(); }); return tg('sendMessage', { chat_id: chat, text: '👍 Vale. Lo dejo en Dinero › Cobro a clientes › «Pagos por confirmar».' }).catch(() => {}); }
+    if (nid === 'no') { await lock(async () => { st.done = 'no'; if (st.kind !== 'stripe') db.usdcStray = [{ tx: st.tx, amount: st.val, token: st.tok, at: st.at }, ...(db.usdcStray || [])].slice(0, 50); saveDb(); }); return tg('sendMessage', { chat_id: chat, text: '👍 Vale. Lo dejo en Dinero › Cobro a clientes › «Pagos por confirmar».' }).catch(() => {}); }
     const n = (nubeDb().list || []).find((x) => String(x.id) === nid); if (!n) return;
     await lock(async () => { st.done = n.id; if (/^0x[0-9a-f]{40}$/.test(st.w || '')) n.wallets = [...new Set([st.w, ...(n.wallets || [])])].slice(0, 5);
+      if (st.kind === 'stripe') { const o = { id: 'N' + Date.now().toString(36).toUpperCase() + crypto.randomBytes(2).toString('hex').toUpperCase(), kind: 'nube', nubeId: n.id, user: n.name, month: mk, amount: Number(st.val) / 100, currency: 'EUR', method: 'stripe', extId: st.ss, status: 'pending', created: new Date().toISOString(), by: u.name, ...(st.pi ? { pi: String(st.pi) } : {}) }; db.orders.push(o); await nubePaid(o, `tarjeta (enlace de Stripe), confirmado por ${u.name}`); saveDb(); return; } // v612
       const o = { id: 'N' + Date.now().toString(36).toUpperCase() + crypto.randomBytes(2).toString('hex').toUpperCase(), kind: 'nube', nubeId: n.id, user: n.name, month: mk, amount: nubeTot(n), currency: 'EUR', method: 'usdc', status: 'pending', created: new Date().toISOString(), usdc: { tx: st.tx, got: st.val, token: st.tok, micro: st.val, by: u.name } };
       db.orders.push(o); await nubePaid(o, `${st.tok} por Polygon, confirmado por ${u.name} (${st.tx.slice(0, 10)}…)`); saveDb(); });
     return;
@@ -10145,7 +10146,7 @@ async function feedNew(s, f) {
     } else {
       const r = await emby(s, 'GET', `/Items?ParentId=${encodeURIComponent(lib.id)}&Recursive=true&IncludeItemTypes=Movie,Episode&SortBy=DateCreated&SortOrder=Descending&Limit=40&Fields=DateCreated,Overview,ProductionYear,Genres,CommunityRating,RunTimeTicks,Studios,People,SeriesName,SeriesId,ParentIndexNumber,IndexNumber&EnableImages=false`);
       for (const it of (r && r.Items) || []) {
-        const at = Date.parse(it.DateCreated || 0) || 0, id = String(it.Id);
+        const at = Date.parse(it.DateCreated || 0) || 0, id = String(it.Id); if (at > (f.newestMs || 0) && at < Date.now() + 86400000) f.newestMs = at; /* v614: lo más nuevo que se ve (para saber por qué no publica) */
         if (!(at > since && at < settle) || sent.has(id) || seen.has(id)) continue; seen.add(id);
         const ppl = (t) => (it.People || []).filter((x) => x.Type === t).map((x) => x.Name);
         if (it.Type === 'Movie') out.push({ id, type: 'Movie', lib: lib.name, libIds: [lib.id, lib.guid], name: it.Name, year: it.ProductionYear, overview: it.Overview, rating: it.CommunityRating, genres: it.Genres || [], mins: it.RunTimeTicks ? Math.round(it.RunTimeTicks / 6e8) : 0, studio: ((it.Studios || [])[0] || {}).Name || '', director: ppl('Director'), cast: ppl('Actor'), poster: id, at });
@@ -10324,6 +10325,17 @@ async function feedTopSend(s, f, force) {
   await feedSend(s, f, feedTopText(top, f), top[0].p || null);
   return true;
 }
+/** v614 (caso LKS-9K, superadministrador de su panel): por qué el canal no publica solo aunque la prueba sí salga */
+function feedWhy(s, f) {
+  const W = []; if (s.kind === 'iptv') return W;
+  if (s.off) W.push('Este servidor está apagado en el panel: no se mira lo nuevo.');
+  if (f.chat && !f.on) W.push('El interruptor del canal está apagado: la prueba sale igual, pero lo nuevo solo se publica con él encendido.');
+  if (!db.settings.notices.telegram.token) W.push('Falta el bot de Telegram en Ajustes.');
+  if (f.on && f.chat && f.scanAt && Date.now() - Date.parse(f.scanAt) > 40 * 60000) W.push('El panel lleva un rato sin mirar este servidor (¿se cae la conexión con Emby?).');
+  if (f.on && f.newest && f.since && Date.parse(f.newest) < Date.parse(f.since)) W.push(`Lo más nuevo que veo en este servidor se añadió el ${new Date(f.newest).toLocaleDateString('es-ES')}, antes de encender el canal. Si has subido cosas después y no salen: en Emby › Biblioteca › cada biblioteca › «Fecha de añadido» pon «Usar la fecha en que se escanea» (si usa la fecha del archivo, lo nuevo parece antiguo).`);
+  if (f.on && (f.libs || []).length) W.push(`Solo publica de ${f.libs.length === 1 ? 'la biblioteca elegida' : `las ${f.libs.length} bibliotecas elegidas`}: si subes a otra, no sale.`);
+  return W;
+}
 async function feedTick() {
   if (feedBusy || !db.settings.notices.telegram.token) return;
   feedBusy = true;
@@ -10333,8 +10345,9 @@ async function feedTick() {
       const toChannel = f.on && f.chat, toBot = !!f.botOn, vend = feedVendors(s);
       if (!toChannel && !toBot && !vend.length) continue;
       if (!f.since) f.since = new Date().toISOString();
-      let posts;
+      let posts; f.newestMs = 0;
       try { posts = await feedNew(s, f); } catch (e) { f.error = `No se pudo mirar lo nuevo: ${e.message}`; continue; }
+      f.scanAt = new Date().toISOString(); f.found = posts.length; if (f.newestMs) f.newest = new Date(f.newestMs).toISOString(); delete f.newestMs; // v614
       let n = 0;
       for (const p of posts) {
         if (n >= 8) break; // el resto, en la siguiente vuelta
@@ -10373,21 +10386,21 @@ async function feedTick() {
    Solo de los servidores donde tienen clientes activos. El dueño lo puede apagar para todos. */
 const VEND_ROLES = ['reseller', 'sub'];
 function vfeedOf(u) { if (!u.feed) u.feed = { chan: '', chanTitle: '', header: '', footer: '', on: false, tg: false, tgMode: 'day', tgHour: 20, digest: [], digestDay: '', error: '', posts: 0 }; return u.feed; }
-const vendServers = (u) => db.servers.filter((s) => s.kind !== 'iptv' && !s.off && db.clients.some((c) => c.ownerId === u.id && c.serverId === s.id && c.status === 'active' && !c.demo));
+const vendServers = (u) => db.servers.filter((s) => s.kind !== 'iptv' && !s.off && db.clients.some((c) => c.ownerId === u.id && c.serverId === s.id && c.status === 'active')); /* v614 (caso LKS-9K): también cuentan sus demos activas: el revendedor nuevo necesita su canal para empezar a vender */
 /** v318: lo que un vendedor en «modo reducido» ya no puede usar (sus clientes siguen igual: pagos, bot, avisos) */
 const LITE_BLOCK = /^\/api\/(my-feed|my-client-pay|bot-stats|broadcast|monitor|alerts|transcode)(\/|$)/;
 function feedVendors(s) {
   if (db.settings.feedVend === false) return [];
   return db.users.filter((u) => VEND_ROLES.includes(u.role) && !u.disabled && !u.lite && u.feed && ((u.feed.on && u.feed.chan) || u.feed.tg)
     && !(u.feed.skip || []).includes(s.id) // v292: el vendedor elige de qué servidores las quiere
-    && db.clients.some((c) => c.ownerId === u.id && c.serverId === s.id && c.status === 'active' && !c.demo));
+    && db.clients.some((c) => c.ownerId === u.id && c.serverId === s.id && c.status === 'active')); // v614: con demos también
 }
 /** v316: al vendedor solo le llega una novedad si alguno de sus clientes activos de ese servidor tiene esa biblioteca
  *  (si un revendedor no vende «Series 4K», no le salen las series 4K). Sin datos de biblioteca, se manda como antes. */
 function vendCanSee(s, v, p) {
   const ids = [...new Set(p.items.flatMap((x) => x.libIds || []).map(String))];
   if (!ids.length) return true;
-  return db.clients.some((c) => c.ownerId === v.id && c.serverId === s.id && c.status === 'active' && !c.demo && feedCanSee(c, ids));
+  return db.clients.some((c) => c.ownerId === v.id && c.serverId === s.id && c.status === 'active' && feedCanSee(c, ids)); // v614: con demos también
 }
 async function feedVendorPost(s, f, v, p) {
   const vf = v.feed, poster = feedFields(f).find((x) => x.k === 'poster').on ? p.poster : null;
@@ -10443,7 +10456,13 @@ route('POST', '/api/my-feed/link-code', VEND_ROLES, ({ me }) => lock(async () =>
 route('GET', '/api/my-feed', VEND_ROLES, ({ me }) => {
   if (db.settings.feedVend === false) throw new HttpError(403, 'Tu administrador no tiene activadas las novedades para vendedores.');
   const f = vfeedOf(me);
-  return { ...f, digest: undefined, linkCode: undefined, linkExp: undefined, bot: db.settings.notices.telegram.bot || '', hasBot: !!db.settings.notices.telegram.token, myTg: userChats(me).length > 0, servers: vendServers(me).map((s) => s.name), srv: vendServers(me).map((s) => ({ id: s.id, name: s.name, on: !(f.skip || []).includes(s.id) })) };
+  const why = []; /* v614 (caso LKS-9K): por qué no se publica solo en su canal, aunque la prueba sí salga */
+  if (f.chan && !f.on) why.push('El interruptor «Publicar en mi canal» está apagado: actívalo y guarda.');
+  if (me.lite) why.push('Tu cuenta está en modo reducido: las novedades están paradas.');
+  const vs = vendServers(me); if (f.chan && !vs.length) why.push('Solo se publica lo nuevo de los servidores donde tienes clientes o demos activos. Ahora mismo no tienes ninguno: en cuanto crees una demo o un cliente, empieza a publicar.');
+  else if (f.chan && vs.every((x) => (f.skip || []).includes(x.id))) why.push('Has quitado todos tus servidores de la lista: toca alguno para volver a recibir sus novedades.');
+  if (f.on && f.chan && !why.length && !f.lastPost) why.push('Todo está bien ✅ Se publica cuando entra una peli o serie nueva (puede tardar hasta 1 hora, y solo de las bibliotecas que tienen tus clientes o demos).');
+  return { ...f, why, digest: undefined, linkCode: undefined, linkExp: undefined, bot: db.settings.notices.telegram.bot || '', hasBot: !!db.settings.notices.telegram.token, myTg: userChats(me).length > 0, servers: vendServers(me).map((s) => s.name), srv: vendServers(me).map((s) => ({ id: s.id, name: s.name, on: !(f.skip || []).includes(s.id) })) };
 });
 route('PUT', '/api/my-feed', VEND_ROLES, ({ me, body }) => lock(async () => {
   if (db.settings.feedVend === false) throw new HttpError(403, 'Tu administrador no tiene activadas las novedades para vendedores.');
@@ -10474,13 +10493,13 @@ route('POST', '/api/my-feed/test', VEND_ROLES, async ({ me, body }) => {
     if (p) await feedSend(s, { chat: chan, thread: chan === f.chan ? f.thread || 0 : 0 }, '🧪 Prueba de tu canal\n\n' + feedCaption(p, { header: b.header ?? f.header, fields: sf.fields, footer: b.footer ?? f.footer ?? '' }), feedFields(sf).find((x) => x.k === 'poster').on ? p.poster : null);
     else await feedSend(s || {}, { chat: chan, thread: chan === f.chan ? f.thread || 0 : 0 }, '🧪 Prueba de tu canal de novedades\n\nAquí saldrán las pelis y series nuevas.', null);
   } catch (e) { throw new HttpError(400, /not found/i.test(e.message) ? 'No encuentro ese canal. Revisa el enlace y que el bot sea administrador.' : /rights|administrator|forbidden|not enough/i.test(e.message) ? 'El bot no puede publicar: hazlo administrador con permiso para publicar.' : e.message); }
-  return { ok: true, note: 'Prueba publicada: mírala en tu canal.' };
+  return { ok: true, note: f.on ? 'Prueba publicada: mírala en tu canal.' : 'Prueba publicada ✅ Ahora activa «Publicar en mi canal» y pulsa Guardar para que salgan solas las novedades.' }; // v614
 });
 route('PUT', '/api/feed-vendors', SUPER, ({ me, body }) => lock(async () => { db.settings.feedVend = !!(body || {}).on; addLog('ajustes', null, `Novedades para vendedores: ${db.settings.feedVend ? 'activadas' : 'desactivadas'}`, me); saveDb(); return { ok: true }; }));
 route('GET', '/api/feed', STAFF, ({ me }) => {
   needPerm(me, 'servers');
   return { feedVend: db.settings.feedVend !== false, vendUsing: db.users.filter((u) => VEND_ROLES.includes(u.role) && u.feed && ((u.feed.on && u.feed.chan) || u.feed.tg)).length, bot: db.settings.notices.telegram.bot || '', hasBot: !!db.settings.notices.telegram.token, chats: (db.feedChats || []).slice(0, 15),
-    fieldNames: FEED_FIELDS, servers: db.servers.map((s) => { const f = s.feed || {}; return { id: s.id, name: s.name, kind: s.kind || 'emby', on: !!f.on, chat: f.chat || '', title: f.title || '', posts: f.posts || 0, lastPost: f.lastPost || '', error: f.error || '', since: f.since || '', libs: f.libs || [], header: f.header || '', fields: feedFields(f), invite: f.invite || '', topOn: f.topOn !== false, top: feedTop(s).map((x) => ({ t: x.t, k: x.k, n: x.n })), botOn: !!f.botOn, botMode: f.botMode || 'day', botHour: f.botHour ?? 20, subs: feedSubs(s).length, linked: db.clients.filter((c) => c.serverId === s.id && c.tgChat && !c.demo && c.status === 'active').length, botSent: f.botSent || 0 }; }) };
+    fieldNames: FEED_FIELDS, servers: db.servers.map((s) => { const f = s.feed || {}; return { id: s.id, name: s.name, kind: s.kind || 'emby', on: !!f.on, chat: f.chat || '', title: f.title || '', posts: f.posts || 0, lastPost: f.lastPost || '', error: f.error || '', since: f.since || '', libs: f.libs || [], header: f.header || '', fields: feedFields(f), invite: f.invite || '', topOn: f.topOn !== false, top: feedTop(s).map((x) => ({ t: x.t, k: x.k, n: x.n })), botOn: !!f.botOn, botMode: f.botMode || 'day', botHour: f.botHour ?? 20, why: feedWhy(s, f), scanAt: f.scanAt || '', newest: f.newest || '', subs: feedSubs(s).length, linked: db.clients.filter((c) => c.serverId === s.id && c.tgChat && !c.demo && c.status === 'active').length, botSent: f.botSent || 0 }; }) };
 });
 route('PUT', '/api/feed/:id', STAFF, ({ me, params, body }) => lock(async () => {
   needPerm(me, 'servers');
@@ -11233,7 +11252,8 @@ function bizMsg0(m, jobs, again, held) {
   if (!held && typeof m.text === 'string' && m.text.trim() && !m.text.trim().startsWith('/')) { x.lastTxt = (x.lastTxt && now - (x.lastTxtAt || 0) < 120000 ? x.lastTxt + ' ' : '') + m.text.trim().slice(0, 300); x.lastTxtAt = now; } // v491
   if (m.from && m.from.is_bot) return;
   if (!held && !again && typeof m.text === 'string' && !LIC_CLIENT && !(x.ownerAt && now - x.ownerAt < 20 * 60000) && nubeAsk(k, m.from, m.text, true)) { x.lastBot = now; return; } // v601: cliente de la nube que quiere pagar
-  if (!held && !again && typeof m.text === 'string' && !LIC_CLIENT && ((x.muteUntil && x.muteUntil > now) || (x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000))) aiHistHuman(k, 'user', m.text); // v595: mientras hablas tú, la IA también apunta lo que dice el cliente
+  if (!held && !again && typeof m.text === 'string' && !LIC_CLIENT && ((x.muteUntil && x.muteUntil > now) || (x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000))) aiHistHuman(k, 'user', m.text); // v595: mientras hablas tú, la IA también apunta
+  if (!LIC_CLIENT && nubeFind(k, m.from)) return; // v612 (caso ZAPIN): a un cliente de la nube NUNCA le salta el «¡Te leo! ¿sobre qué es?» ni el menú, tampoco con mensajes de la noche: eso lo llevas tú lo que dice el cliente
   if ((m.voice || m.audio) && !m.text && tkOn() && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000) && aiAudioKey()) { // v475: audio en tu chat privado → texto → como si lo hubiera escrito
     const tb = tkBizClients(m.chat.id, m.from);
     if (tb.list.length && aiFor(tb.list, m.chat.id)) { const m0 = m; jobs.push(async () => { const t = await aiHear(m0.voice || m0.audio, bestAcc(tb.list)); if (!t) return; const j2 = []; await lock(async () => { bizMsg({ ...m0, voice: undefined, audio: undefined, text: t }, j2, false, true); }); for (const f of j2) await f(); }); return; }
@@ -12971,6 +12991,7 @@ async function payWebhook(req, res, pathname) {
       if (o && ss.payment_status === 'paid' && ss.amount_total === Math.round(o.amount * 100) && String(ss.currency).toUpperCase() === o.currency) await lock(async () => { if (ss.subscription) o.subId = String(ss.subscription); if (ss.payment_intent) o.pi = String(ss.payment_intent); // v359: para encontrarlo si hay contracargo
  if (o.kind === 'client' ? await cpPaid(o, 'aviso de Stripe') : o.kind === 'nube' ? await nubePaid(o, 'tarjeta (Stripe)') : markPaid(o, 'aviso de Stripe')) saveDb(); });
     }
+    if (!um && (ev.type === 'checkout.session.completed' || ev.type === 'checkout.session.async_payment_succeeded') && ss && ss.payment_status === 'paid' && !db.orders.some((x) => x.extId === ss.id)) await lock(async () => { await nubeCardStray(ss).catch((e) => console.error('Nube (Stripe suelto):', e.message)); }); // v612: un pago con un enlace de Stripe hecho a mano (caso ZAPIN, «pones 355 y listo»)
     if (ev.type === 'invoice.paid' || ev.type === 'invoice.payment_succeeded') await subInvoice(ss, um ? vu.id : null, 'aviso de Stripe');
     if (ev.type === 'customer.subscription.deleted') { const c = db.clients.find((x) => x.sub && x.sub.id === (ss && ss.id)); if (c && c.sub.status === 'active') await lock(async () => { c.sub.status = 'canceled'; addLog('cobro', c, 'Renovación automática terminada en Stripe', null); saveDb(); }); }
     if (ev.type === 'charge.dispute.created') await chargeback(ss, um ? vu : null); // v359: devolución por el banco: se apaga la cuenta
@@ -13601,7 +13622,7 @@ function nubeOpenQuotas() {
   try { if (!db.nube) return []; const nb = nubeDb(), now = new Date(), R = [];
     for (const n of nb.list || []) { if (!n.on || !nubeTot(n)) continue; const due = Math.min(Number(n.day) || 1, 28);
       for (const off of [0, 1]) { const dt = new Date(now.getFullYear(), now.getMonth() + off, due, 12), mk = nubeMonth(dt), dd = (now - dt) / 86400000;
-        if (n.start && mk < n.start) continue; if (dd < -2.1 || dd > 10) continue; const p = (n.pays || {})[mk] || {}; if (p.status === 'paid') continue; R.push({ n, mk }); } }
+        if (n.start && mk < n.start) continue; if (dd < -7 || dd > 10) continue; /* v612: también si pagan unos días antes */ const p = (n.pays || {})[mk] || {}; if (p.status === 'paid') continue; R.push({ n, mk }); } }
     return R; } catch { return []; }
 }
 const lgFrom = (lg) => '0x' + String(((lg && lg.topics) || [])[1] || '').slice(-40).toLowerCase();
@@ -13620,6 +13641,20 @@ async function nubeStray(tx, val, tok, lg) {
   db.nubeStray = [{ tx, val, tok, w, at: new Date().toISOString(), c: cand.map(({ n, mk }) => [n.id, mk]) }, ...(db.nubeStray || [])].slice(0, 30); saveDb();
   notifyStaff('payments', `🪙 Han llegado ${usdcFmt(val)} ${tok} a tu cartera sin pasar por la página de pago.\n\n¿Es la cuota de ${cand.map(({ n, mk }) => `${n.name} (${nubeMesTxt(mk)}, ${nubeEur(nubeTot(n))})`).join(' o de ')}? Toca quién es y lo marco pagado. La próxima vez que pague desde esa cartera, lo marco yo solo.\n\nhttps://polygonscan.com/tx/${tx}`,
     { kb: { inline_keyboard: [...cand.slice(0, 4).map(({ n, mk }) => [{ text: `✅ Es de ${n.name} (${nubeMesTxt(mk)})`, callback_data: `nbp:${tx.slice(2, 14)}:${n.id}:${mk}` }]), [{ text: '❌ No es de ninguno', callback_data: `nbp:${tx.slice(2, 14)}:no` }]] } });
+  return true;
+}
+/* v612: pago con tarjeta por un enlace de Stripe que mandaste tú a mano: si la cantidad es justo la cuota de un cliente de la nube, se marca pagada sola; si se parece a varias, te pregunto */
+async function nubeCardStray(ss) {
+  if (String(ss.currency || '').toUpperCase() !== 'EUR' || (ss.metadata && Object.keys(ss.metadata).length && !ss.payment_link)) return false;
+  const eur = (Number(ss.amount_total) || 0) / 100, open = nubeOpenQuotas(); if (!eur || !open.length) return false;
+  const who = [ss.customer_details && ss.customer_details.name, ss.customer_details && ss.customer_details.email].filter(Boolean).join(' · ');
+  const exact = open.filter(({ n }) => Math.abs(nubeTot(n) - eur) < 0.01), near = open.filter(({ n }) => eur >= nubeTot(n) * 0.97 && eur <= nubeTot(n) * 1.03);
+  const mkO = (n, mk, by) => ({ id: 'N' + Date.now().toString(36).toUpperCase() + crypto.randomBytes(2).toString('hex').toUpperCase(), kind: 'nube', nubeId: n.id, user: n.name, month: mk, amount: eur, currency: 'EUR', method: 'stripe', extId: ss.id, status: 'pending', created: new Date().toISOString(), ...(ss.payment_intent ? { pi: String(ss.payment_intent) } : {}), ...(by ? { by } : {}) });
+  if (exact.length === 1) { const { n, mk } = exact[0], o = mkO(n, mk); db.orders.push(o); await nubePaid(o, `tarjeta (enlace de Stripe${who ? ', ' + who : ''})`); saveDb(); return true; }
+  const cand = exact.length ? exact : near; if (!cand.length) return false;
+  db.nubeStray = [{ tx: 'st' + ss.id, ss: ss.id, pi: ss.payment_intent || '', val: String(Math.round(eur * 100)), tok: 'EUR', kind: 'stripe', at: new Date().toISOString(), c: cand.map(({ n, mk }) => [n.id, mk]) }, ...(db.nubeStray || [])].slice(0, 30); saveDb();
+  notifyStaff('payments', `💳 Ha llegado un pago con tarjeta de ${nubeEur(eur)} por un enlace de Stripe${who ? ` (${who})` : ''}.\n\n¿Es la cuota de ${cand.map(({ n, mk }) => `${n.name} (${nubeMesTxt(mk)}, ${nubeEur(nubeTot(n))})`).join(' o de ')}? Toca quién es y lo marco pagado.`,
+    { kb: { inline_keyboard: [...cand.slice(0, 4).map(({ n, mk }) => [{ text: `✅ Es de ${n.name} (${nubeMesTxt(mk)})`, callback_data: `nbp:${('st' + ss.id).slice(2, 14)}:${n.id}:${mk}` }]), [{ text: '❌ No es de ninguno', callback_data: `nbp:${('st' + ss.id).slice(2, 14)}:no` }]] } });
   return true;
 }
 async function usdcWatch() {
@@ -13699,6 +13734,11 @@ function nubeAsk(chat, from, text, viaBiz) {
   const n = nubeFind(chat, from); if (!n) return false;
   const t = tkNorm(text);
   if (/\b(usdt|tether)\b/.test(t)) { const msg = `🙏 ${hEsc(n.name)}, <b>USDT no</b>: el panel solo reconoce <b>USDC por la red Polygon</b>. Si mandas USDT no se confirma y habría que pagar otra vez. Paga en <b>USDC (Polygon)</b>, que es lo mejor, o con <b>tarjeta</b>${nubeLink(n) ? ': te dejo el enlace 👇' : '.'}`; const kb = nubeLink(n) ? { inline_keyboard: [[{ text: `🪙 Pagar ${nubeEur(nubeTot(n))} en USDC`, url: nubeLink(n) + '?m=' + nubeDue(n), style: 'success' }], ...(cpStripeOk() ? [[{ text: '💳 Pagar con tarjeta', url: nubeLink(n) + '?m=' + nubeDue(n) + '&stripe=1' }]] : [])] } : null; setTimeout(() => (viaBiz ? bizSend(chat, msg, kb, null, { whole: true }) : tg('sendMessage', { chat_id: chat, text: msg, parse_mode: 'HTML', ...(kb ? { reply_markup: kb } : {}) })).catch(() => {}), 1200); return true; } // v602: USDT no
+  if (/\bstripe\b/.test(t) && /\b(crear|crearme|hacer|hacerme|abrir|abrirme|registr\w*|cuenta)\b/.test(t)) { // v612 (caso ZAPIN): no tiene que crearse nada
+    const url = nubeLink(n), sep = url.includes('?') ? '&' : '?', mk0 = nubeDue(n), msg = `😊 ${hEsc(n.name)}, <b>no tienes que crearte nada</b>: con el botón de tarjeta pagas con tu tarjeta de siempre (Visa, Mastercard…), como en cualquier tienda. Tarda un minuto y se confirma solo ✅`;
+    const kb = url && cpStripeOk() ? { inline_keyboard: [[{ text: `💳 Pagar ${nubeEur(nubeTot(n))} con tarjeta`, url: `${url}${sep}m=${mk0}&stripe=1` }]] } : null;
+    setTimeout(() => { (viaBiz ? bizSend(chat, msg, kb, null, { whole: true }) : tg('sendMessage', { chat_id: chat, text: msg, parse_mode: 'HTML', ...(kb ? { reply_markup: kb } : {}) })).catch(() => {}); }, 1200); return true;
+  }
   if (!NUBE_PAY_RE.test(t)) { // no habla de pagar
     if (!viaBiz) return false; // en el bot, lo de siempre
     const last = Object.values(n.pays || {}).map((x) => x.askedAt || '').sort().pop();
@@ -13853,6 +13893,11 @@ route('POST', '/api/nube', SUPER, ({ me, body }) => lock(async () => {
   const mk = a === 'unpaid' ? nubeCur(n) : nubeDue(n); // v601: si este mes ya está pagado, actúa sobre el que viene
   if (a === 'onoff') { n.on = !n.on; saveDb(); return nubeView(); }
   if (a === 'del') { nb.list = nb.list.filter((x) => x !== n); addLog('ajustes', null, `☁️ Cliente de la nube borrado: ${n.name}`, me); saveDb(); return nubeView(); }
+  if (a === 'paid' && (b.by || b.tell)) { /* v613: ¿quién lo ha cobrado? (p. ej. Angus con su Stripe) y, si quieres, le llega al cliente su «¡Pago recibido!» */
+    const by = String(b.by || '').trim().slice(0, 30), via = by ? `cobrado por ${by} (marcado a mano por ${me.username})` : 'marcado a mano por ' + me.username;
+    if (b.tell) { const o = { id: 'N' + Date.now().toString(36).toUpperCase() + crypto.randomBytes(2).toString('hex').toUpperCase(), kind: 'nube', nubeId: n.id, user: n.name, month: mk, amount: nubeTot(n), currency: 'EUR', method: 'manual', status: 'pending', created: new Date().toISOString(), by: me.username, ...(by ? { cobra: by } : {}) }; db.orders.push(o); await nubePaid(o, via); if (by) n.pays[mk].by = by; saveDb(); return nubeView(); }
+    const p = n.pays[mk] || (n.pays[mk] = {}); Object.assign(p, { status: 'paid', paidAt: new Date().toISOString(), via, ...(by ? { by } : {}) }); rbBillPaid(n); addLog('ajustes', null, `☁️ ${n.name}: cuota de ${nubeMesTxt(mk)} marcada como pagada a mano (${via})`, me); saveDb(); return nubeView();
+  }
   if (a === 'paid') { const p = n.pays[mk] || (n.pays[mk] = {}); Object.assign(p, { status: 'paid', paidAt: new Date().toISOString(), via: 'marcado a mano por ' + me.username }); rbBillPaid(n); /* v594 */ addLog('ajustes', null, `☁️ ${n.name}: cuota de ${nubeMesTxt(mk)} marcada como pagada a mano`, me); saveDb(); return nubeView(); }
   if (a === 'unpaid') { delete n.pays[mk]; saveDb(); return nubeView(); }
   if (a === 'remind') { const p = n.pays[mk] || (n.pays[mk] = {}); const via = await nubeRemind(n, mk, !!p.r1); if (!p.r1 && nubeMonth() >= mk) p.r1 = new Date().toISOString(); if (nubeMonth() < mk) p.early = new Date().toISOString(); /* si se lo mandas antes de tiempo, el del día 1 sale igual */ saveDb(); return { ...nubeView(), sent: via }; }
@@ -17979,6 +18024,7 @@ function aiLibro(kind) {
   L.push('- CLIENTES DE LA NUBE (v601, lo dijo el dueño; caso ZAPIN): si un cliente de la nube (alquiler de nube + panel + mantenimiento, cuota mensual) pide el número de cuenta o quiere pagar la cuota, NO le preguntes qué quiere: ya está claro. Dale su enlace de pago y dile que la mejor forma es USDC (red Polygon) o tarjeta (Stripe). TRANSFERENCIA BANCARIA NO: no se acepta, para no tener problemas con los pagos. Si ya ha pagado ese mes, no le pidas nada más: el aviso automático se salta y pasa al mes siguiente.');
   L.push('- CLIENTES DE PROMOCIÓN (v603, lo dijo el dueño): los que entraron por una promoción (Black Friday, primer mes gratis por invitación) y no renuevan: no les persigas ni les ofrezcas descuentos. Si escriben, trátales con cariño y dales el botón de renovar a precio normal. Una promoción es solo una vez por persona: si alguien que ya la usó pide otra, dile con cariño que ya la disfrutó y que puede seguir al precio normal.');
   L.push('- REGALO POR LA OTRA CUENTA (v607, lo dijo el dueño): el regalo por comprarse «otra cuenta» llega cuando esa cuenta entra por primera vez. NUNCA le expliques al cliente cuándo ni cómo llega (si se lo cuentas, el que hace trampa sabe qué hacer). Si pregunta por su regalo, dile con cariño que los regalos se aplican solos cuando corresponde y que, si tiene cualquier duda, se lo mira el equipo; y avisa al dueño con avisar_dueno. No digas que hace trampa ni que lo vigilamos.');
+  L.push('- CASO ZAPIN 2 (v612): si un cliente de la nube dice que tendrá que «crearse un Stripe» o una cuenta para pagar con tarjeta, dile con cariño que NO hace falta: con el botón de tarjeta paga con su tarjeta normal, como en cualquier tienda. Transferencia bancaria no (dilo amable y corto, sin hablar de Hacienda ni de impuestos). Lo mejor: USDC (Polygon); si no tiene cripto, tarjeta. Al empezar, saluda cercano ("¿Qué tal? ¿Todo bien?") antes de hablar de pagos.');
   L.push('- MÉNDEZ (v602, lo dijo el dueño): el cliente de la nube Méndez suele intentar pagar en USDT y NO vale. Dile que tiene que ser USDC por la red Polygon (lo mejor, preferible) o tarjeta (Stripe). A cualquier cliente que hable de USDT: USDT no, solo USDC en Polygon o tarjeta.');
   L.push('- EJEMPLO REAL (caso Tanausú, así lo hace el dueño): el cliente escribe «Quisiera añadir mi cuenta para 3 personas, sé que la tengo hasta el 01/02, ¿cuánto saldría?». NO le mandes la lista de precios de renovar ni le cobres un mes entero: usa mas_pantallas. Como es buen cliente y le quedan menos de 60 días, se le pone la pantalla GRATIS hasta que renueve («¡Ya está, ya la tienes! Te he añadido 1 pantalla») y al renovar ya paga con 3 pantallas. Así el cliente queda contento y se queda con nosotros.');
   L.push('- SI YA TUVO SU PANTALLA DE REGALO (v599): solo se regala UNA vez a cada cliente, para siempre. Si pide otra gratis, dile con cariño que la de regalo ya la tuvo y que la siguiente es solo la parte proporcional (mas_pantallas). Si renovó con menos pantallas después del regalo, ya no tiene más regalos: no discutas, solo ofrece la parte proporcional. Nunca le digas que le estamos vigilando.');
