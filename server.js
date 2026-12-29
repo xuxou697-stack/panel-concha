@@ -4929,6 +4929,25 @@ function payCard(c, o) {
   cv.text(cv.fit(cardTxt(`${botName()} · ${rcWhen(o.paidAt)} · Gracias por confiar en nosotros`), 'r22', W - 120), W / 2, y + 12, 'r22', soft, 0.65, 'center');
   return cv.png();
 }
+/** v625: tarjeta con filas (título, filas «etiqueta · valor», total): recibo de la nube y presupuesto del montaje */
+function rowsCard(title, pill, pillCol, big, bigSub, rows, foot) {
+  const W = 1000, H = 300 + rows.length * 56 + 90, sky = [56, 189, 248], violet = [139, 92, 246];
+  const { cv, white, soft } = cardBase(W, H, pillCol, cardTxt(title), pill, pillCol);
+  cv.glow(W - 120, H - 40, 360, sky, 0.16); cv.glow(140, H - 80, 300, violet, 0.12);
+  const mm = String(big).match(/^([\d.,]+)\s*(.*)$/) || ['', '', String(big)]; let end = 60; if (mm[1]) end = cv.text(mm[1], 60, 150, 'b96', white); if (mm[2]) cv.text(cardTxt(mm[2]), end + 10, 196, 'b40', white, 0.95); // el «€» va en letra normal (la grande no lo tiene)
+  if (bigSub) cv.text(cv.fit(cardTxt(bigSub), 'r22', W - 120), 62, 262, 'r22', soft, 0.9);
+  let y = 306;
+  for (const [l, v, strong] of rows) { cv.rect(60, y, W - 120, 46, strong ? pillCol : [255, 255, 255], strong ? 0.22 : 0.06, 14);
+    cv.text(cv.fit(cardTxt(l), 'r22', W - 420), 84, y + 10, 'r22', strong ? white : soft, 1); cv.text(cv.fit(cardTxt(v), strong ? 'b28' : 'r22', 320), W - 84, y + (strong ? 6 : 10), strong ? 'b28' : 'r22', white, 1, 'right'); y += 56; }
+  cv.text(cv.fit(cardTxt(foot), 'r22', W - 120), W / 2, y + 22, 'r22', soft, 0.65, 'center');
+  return cv.png();
+}
+function nubeCard(n, o) { // v625: recibo de la cuota de la nube
+  const rows = (n.items || []).filter((x) => Number(x[1])).map((x) => [String(x[0]), nubeEur(x[1])]);
+  rows.push(['Total pagado', nubeEur(o.amount), true]);
+  const via = o.method === 'usdc' ? 'USDC (Polygon)' : o.method === 'stripe' ? 'Tarjeta' : 'Pago confirmado';
+  return rowsCard(`Recibo · ${n.name}`, 'PAGADO', [34, 197, 94], nubeEur(o.amount), `Cuota de ${nubeMesTxt(o.month)} · ${via}`, rows, `${botName()} · ${rcWhen(o.paidAt || new Date().toISOString())} · Gracias por seguir con nosotros`);
+}
 /** Manda el recibo bonito de una recarga (imagen + texto). Si la imagen falla, va solo el texto */
 function sendRechargeReceipt(me, u, credits, pay, rec, packName) {
   const now = new Date(), tz = process.env.TZ || 'Europe/Madrid';
@@ -6444,7 +6463,11 @@ function tkHuh(text, c) {
 /* v615 (caso MULLER: «quería catálogo para mi server Emby, ¿cuánto cuesta?»): quiere la NUBE, el contenido para SU servidor.
    No es una cuenta: nada de menú ni tarifas de cuentas. Se le explica corto y te avisa a ti, que pones el precio. */
 const NUBE_LEAD = (raw) => { const n = tkNorm(raw);
-  return /\b(catalogo|contenido|biblioteca|bibliotecas|librerias|pelis y series|peliculas y series|material|nube)\b.{0,40}\b(para|en|a|de) (mi|mis|un|nuestro|nuestros|el|tu) (propio |propios )?(server|servidor|servidores|emby|jellyfin|plex|panel)\b/.test(n)
+  const want = /\b(quiero|queria|quisiera|necesito|necesitaria|busco|buscaba|vendeis|vendes|venden|ofreceis|teneis|tienes|cuanto|precio|precios|tarifa|contratar|alquilar|me interesa|interesado|info|informacion)\b/.test(n); // v625: «pelis/series para mi server» solo cuenta si lo quiere o pregunta precio (no «no me van las pelis en el servidor»)
+  if (/\b(no (me )?(va|van|carga|cargan|funciona|funcionan|sale|salen|aparece|aparecen|se ve|se ven)|falla|fallan|error)\b/.test(n)) return false;
+  return /\b(catalogo|catalogos|contenido|contenidos|biblioteca|bibliotecas|libreria|librerias|material|nube|almacenamiento|vod|proveedor de contenido)\b.{0,40}\b(para|en|a|de|al) (mi|mis|un|nuestro|nuestros|tu|su) (propio |propios )?(server|servidor|servidores|emby|jellyfin|plex|panel|negocio|proyecto)\b/.test(n)
+    || (want && /\b(pelis|peliculas|series|pelis y series|peliculas y series|unidad|drive)\b.{0,40}\b(para|en|a|al) (mi|mis|un|nuestro|nuestros|su) (propio |propios )?(server|servidor|servidores|emby|jellyfin|plex|negocio)\b/.test(n))
+    || /\b(llenar|rellenar|abastecer|alimentar|nutrir|cargar|poner contenido (a|en)) (mi|el|un|nuestro) (server|servidor|emby|jellyfin|plex)\b/.test(n) || /\b(vendeis|vendes|teneis|tienes|ofreceis|alquilais) (el |vuestro |un )?(catalogo|contenido|material|almacenamiento|drive|nube)\b/.test(n) || /\b(proveedor|proveedores) de (contenido|catalogo|pelis|peliculas)\b/.test(n)
     || /\b(mi|mis|un|nuestro) (propio |propios )?(server|servidor|servidores)( de)? (emby|jellyfin|plex)\b.{0,60}\b(catalogo|contenido|nube|token|bibliotecas?|cuanto|precio)\b/.test(n)
     || /\b(alquil\w*|contrat\w*|compr\w*|precio\w*|cuanto (cuesta|vale|sale)|quiero|queria|me interesa\w*|info\w*)\b.{0,30}\b(la nube|vuestra nube|el token|un token|tokens|el catalogo|vuestro catalogo|el contenido para|rclone|unidad compartida|drive compartido)\b/.test(n)
     || /\b(token|tokens) (de|del|para) (la nube|emby|plex|jellyfin|contenido|catalogo|drive|google drive|rclone)\b/.test(n); };
@@ -7053,6 +7076,7 @@ function priceCard(c, chat) {
 /** v473: las tarifas como imagen bonita (la misma del asistente) con un texto corto y los botones; si la imagen falla, el texto */
 async function priceSend(chat, r, extra = '') {
   if (!r) return null;
+  try { const sr = shareRow(); if (sr && r.kb && Array.isArray(r.kb.inline_keyboard) && !r.kb.inline_keyboard.some((x) => x[0] && /Compártelo/.test(x[0].text))) r.kb.inline_keyboard.push(sr); } catch { /* nada */ } // v624
   try { const png = pricesCard(r.c); if (png) { const cap = (r.cap + extra).length <= 1000 ? r.cap + extra : r.cap; return await tgPhoto(chat, png, cap, r.kb, true); } } catch (e) { console.error('Bot (tarifas en imagen):', e.message); }
   const text = r.text + extra;
   return tg('sendMessage', { chat_id: chat, text, parse_mode: 'HTML', disable_web_page_preview: true, reply_markup: r.kb });
@@ -7723,6 +7747,11 @@ Abre el email de Plex y pulsa <b>«Aceptar»</b>. Mira también en Spam 😉` })
     const was = f.status === 'done';
     if (!was) await lock(async () => faultFix(f, { name: who, id: null, role: 'group' }));
     return tg('editMessageText', { chat_id: chat, message_id: cq.message.message_id, parse_mode: 'HTML', disable_web_page_preview: true, text: (f.gText || '🛠️ Fallo') + `\n\n<b>${was ? '✅ Ya estaba arreglado' : `✅ Arreglado por ${hEsc(who)} · cliente avisado`}</b>`, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+  }
+  if (data.startsWith('bzh:')) { // v626: «Que conteste la IA ahora»
+    const k = data.slice(4), own = bizCn(k), ok = (own && String(own.chat) === String(chat)) || db.users.some((u) => !u.disabled && u.role === 'super' && userChats(u).includes(chat)); if (!ok) return;
+    const r = await bizHandBack(k, 'botón').catch((e) => { console.error('Que siga la IA:', e.message); return 'err'; });
+    return tg('sendMessage', { chat_id: chat, text: r === 'ok' ? '🤖 Hecho: la IA ha leído la conversación y le está contestando. Si escribes tú en ese chat, se vuelve a callar.' : r === 'idle' ? '🤖 Hecho: lo último lo escribiste tú, así que la IA contestará en cuanto el cliente vuelva a escribir.' : '⚠️ No he podido pasárselo a la IA.' }).catch(() => {});
   }
   if (data.startsWith('nbp:')) { // v609: «Es de Méndez»: pago en USDC sin la página
     const u = db.users.find((x) => !x.disabled && x.role === 'super' && userChats(x).includes(chat)); if (!u) return;
@@ -10650,7 +10679,7 @@ route('GET', '/api/self-demo', SUPER, () => {
     pay: !!ctx, payAuto: !!(ctx && (ctx.key || ctx.pp)), today: sdToday(), total: mine.length, live: mine.filter((c) => c.demo && c.status === 'active').length,
     bought: mine.filter((c) => paid.has(c.id) || (!c.demo && c.status === 'active')).length,
     last: mine.slice(-15).reverse().map((c) => ({ id: c.id, name: c.panelName, emby: c.embyName, at: c.createdAt, tg: c.telegram || '', src: c.sdGift ? '🎟️ regalo de ' + ((db.clients.find((x) => x.id === c.sdGift) || {}).panelName || 'un cliente') : ((cf.links || []).find((l) => l.code === c.sdSrc) || {}).name || '', state: !c.demo ? 'cliente' : c.status === 'active' ? 'probando' : 'terminada' })),
-    links: [{ code: '', name: 'Enlace general', on: true, gen: true }, SD_CHAT, ...(cf.links || [])].map((l) => { const of = mine.filter((c) => (c.sdSrc || '') === l.code); return { ...l, url: bot ? `https://t.me/${bot}?start=demo${l.code ? '_' + l.code : ''}` : '', n: of.length, bought: of.filter((c) => paid.has(c.id) || (!c.demo && c.status === 'active')).length }; }) };
+    links: [{ code: '', name: 'Enlace general', on: true, gen: true }, SD_CHAT, SD_SHARE, ...(cf.links || [])].map((l) => { const of = mine.filter((c) => (c.sdSrc || '') === l.code); return { ...l, url: bot ? `https://t.me/${bot}?start=demo${l.code ? '_' + l.code : ''}` : '', n: of.length, bought: of.filter((c) => paid.has(c.id) || (!c.demo && c.status === 'active')).length }; }) };
 });
 route('POST', '/api/self-demo/amigo-blast', SUPER, ({ me, body }) => lock(async () => { // v349: anunciar el Plan amigo a todos tus clientes (una vez)
   if (!sdGiftRew()) throw new HttpError(400, 'Activa primero el Plan amigo (1 mes o más).');
@@ -11091,9 +11120,10 @@ function sdPick() {
 }
 const sdToday = () => db.clients.filter((c) => c.selfDemo && String(c.createdAt) === today()).length;
 const sdHoursText = (h) => (h % 24 === 0 ? (h === 24 ? '1 día' : `${h / 24} días`) : h === 1 ? '1 hora' : `${h} horas`);
-const SD_CHAT = { code: 'chat', name: 'Tu chat privado (asistente)', on: true, gen: true }; // v345: las demos que salen de tu chat de Telegram
+const SD_CHAT = { code: 'chat', name: 'Tu chat privado (asistente)', on: true, gen: true };
+const SD_SHARE = { code: 'compartir', name: 'Compartido por clientes (botón «Compártelo»)', on: true, gen: true }; // v624 // v345: las demos que salen de tu chat de Telegram
 const SD_RES_H = 24, sdResOn = () => !(aiCfg().res && (aiCfg().res.trial === false || aiCfg().res.on === false)); // v511: la prueba de los futuros revendedores
-const sdLink = (src) => (src === 'chat' ? SD_CHAT : src === 'res' ? { code: 'res', name: 'Futuros revendedores (24 h con 4K)', on: sdResOn(), gen: true } : (sdCfg().links || []).find((l) => l.code === src) || null);
+const sdLink = (src) => (src === 'chat' ? SD_CHAT : src === 'compartir' ? SD_SHARE : src === 'res' ? { code: 'res', name: 'Futuros revendedores (24 h con 4K)', on: sdResOn(), gen: true } : (sdCfg().links || []).find((l) => l.code === src) || null);
 /** v303: pruebas que regalan tus clientes a sus amigos (solo tus clientes directos, nunca los de los revendedores) */
 const sdGiver = (src) => { const m = /^g-([a-f0-9]{6})$/i.exec(src || ''); return m ? db.clients.find((x) => x.refCode === m[1].toUpperCase()) || null : null; };
 const sdGiftMax = () => Number(sdCfg().giftMax) || 3;
@@ -11224,6 +11254,17 @@ const nightLine = () => { const r = bizHours(); return r && r.out ? `🌙 <b>Aho
 /** v331: «no me funciona», «no carga», «se corta»… */
 const BIZ_FIX = /\b(no\s+(me\s+)?(va|funciona|carga|anda|entra|abre|conecta|deja)|no\s+puedo\s+(ver|entrar|acceder|conectar)|sin\s+poder\s+(ver|entrar|acceder|conectar)|no\s+(me\s+)?deja\s+(entrar|acceder)|se\s+(corta|para|queda|cuelga|traba)|pantalla\s+negra|alcanzar|acceder|conectar|bloquead[oa]|disponible|error|ca[ií]d[oa]|buffer|cargando|lento|sin\s+se[ñn]al)/i;
 /** v532: lo primero que ve el cliente al escribir (si hace 12 h que no hablamos) es la tarjeta de bienvenida de siempre; después, lo que haya pedido */
+/** v626: «que siga la IA»: se olvida de que hablaste tú y contesta YA al último mensaje del cliente, leyendo toda la conversación (lo tuyo incluido) */
+async function bizHandBack(k, why) {
+  const x = bizSt()[String(k)]; if (!x) return 'none';
+  const lastOwner = x.ownerAt || 0; delete x.ownerAt; delete x.muteUntil; delete x.nubeLeadAt; delete x.handAsk; if (x.wait && x.wait.k === 'note') delete x.wait; x.handAt = Date.now(); x.hiAt = x.handAt; x.menuAt = x.handAt; saveDb(); // sin tarjeta de bienvenida ni menú: sigue la charla
+  const lm = x.lastMsg; if (!lm || !lm.text || lm.at < lastOwner) return 'idle'; // lo último lo escribiste tú: la IA sigue en cuanto el cliente vuelva a escribir
+  try { const h = aiHist.get(String(k)); if (h && h.m && h.m.length) { const last = h.m[h.m.length - 1]; if (last.role === 'user' && String(last.content).slice(0, 60) === lm.text.slice(0, 60)) h.m.pop(); } } catch { /* nada */ } // que no lo lea dos veces
+  const mm = { message_id: 0, business_connection_id: lm.cid || x.cid, chat: { id: Number(k), type: 'private', first_name: lm.fn || lm.from.first_name || '' }, from: { ...lm.from, id: lm.from.id || Number(k), is_bot: false }, date: Math.floor(Date.now() / 1000), text: lm.text };
+  const j2 = []; await lock(async () => { bizMsg(mm, j2, false, false); }); for (const f of j2) await f();
+  addLog('ajustes', null, `🤖 La IA retoma la conversación con ${lm.from.first_name || k} (${why || 'botón'})`, null);
+  return 'ok';
+}
 function bizMsg(m, jobs, again, held) {
   let pre = null;
   try {
@@ -11257,6 +11298,7 @@ function bizMsg0(m, jobs, again, held) {
   if (m.sender_business_bot) return; // lo hemos mandado nosotros
   const st = bizSt(), k = String(m.chat.id), x = st[k] || (st[k] = {}), now = Date.now(); x.cid = cn.id; // v336: por qué Telegram (tuyo o de tu socio) ha llegado
   if (m.from && String(m.from.id) === String(cn.user)) { // escribes tú: el asistente se calla en este chat
+    if (typeof m.text === 'string' && /^\/(ia|bot|contesta)\b/i.test(m.text.trim()) && !LIC_CLIENT) { const mid0 = m.message_id, cid0 = cn.id; jobs.push(async () => { await tg('deleteBusinessMessages', { business_connection_id: cid0, message_ids: [mid0] }).catch(() => {}); await bizHandBack(k, 'comando'); }); return; } // v626: «/ia» en el chat → que siga la IA (el mensaje se borra)
     x.ownerAt = now; if (x.wait && x.wait.k === 'note') delete x.wait;
     if (typeof m.text === 'string' && !LIC_CLIENT) { const hh = aiHist.get(k), lm = hh && hh.m && hh.m[hh.m.length - 1]; if (x.lastTxt && now - (x.lastTxtAt || 0) < 10 * 60000 && !(lm && lm.role === 'user' && lm.content.includes(x.lastTxt.slice(0, 40)))) aiHistHuman(k, 'user', x.lastTxt); aiHistHuman(k, 'assistant', m.text); } // v595: la IA recuerda lo que le dijiste tú (y lo que te preguntó)
     const ot = typeof m.text === 'string' ? m.text.trim() : ''; // v491: tu respuesta, para que la IA aprenda de ti
@@ -11268,6 +11310,12 @@ function bizMsg0(m, jobs, again, held) {
   }
   if (!held && typeof m.text === 'string' && m.text.trim() && !m.text.trim().startsWith('/')) { x.lastTxt = (x.lastTxt && now - (x.lastTxtAt || 0) < 120000 ? x.lastTxt + ' ' : '') + m.text.trim().slice(0, 300); x.lastTxtAt = now; } // v491
   if (m.from && m.from.is_bot) return;
+  if (!held && typeof m.text === 'string' && m.text.trim() && !m.text.trim().startsWith('/')) { x.lastMsg = { text: m.text.slice(0, 2000), at: now, from: { id: m.from && m.from.id, first_name: (m.from && m.from.first_name) || '', last_name: (m.from && m.from.last_name) || '', username: (m.from && m.from.username) || '' }, fn: (m.chat && m.chat.first_name) || '', cid: m.business_connection_id }; // v626
+    if (!LIC_CLIENT && !again && aiCfg().on && aiCfg().biz !== false && ((x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000 && now - x.ownerAt > (Number(process.env.HAND_MIN) || 15) * 60000) || (x.nubeLeadAt && now - x.nubeLeadAt < 6 * 3600000 && !x.ownerAt)) && x.handAsk !== (x.ownerAt || x.nubeLeadAt)) { // v626: te escribe y la IA está callada porque hablaste tú: botón para que siga ella
+      x.handAsk = x.ownerAt || x.nubeLeadAt; const own = bizCn(k), mins = Math.round((now - (x.ownerAt || x.nubeLeadAt)) / 60000), nm = [m.from && m.from.first_name, m.from && m.from.username ? '@' + m.from.username : ''].filter(Boolean).join(' ') || 'Un cliente', t0 = m.text.slice(0, 200);
+      if (own && own.chat) jobs.push(() => tg('sendMessage', { chat_id: own.chat, text: `💬 ${nm} te ha escrito:\n«${t0}»\n\nLa IA no contesta porque hablaste tú hace ${mins >= 60 ? Math.floor(mins / 60) + ' h ' + (mins % 60) + ' min' : mins + ' min'}.\n\n¿Quieres que siga la IA? Leerá toda la conversación (también lo que le escribiste tú) y le contestará ahora.`, reply_markup: { inline_keyboard: [[{ text: '🤖 Que conteste la IA ahora', callback_data: 'bzh:' + k }], ...(m.from && m.from.username ? [[{ text: '💬 Abrir su chat', url: `https://t.me/${m.from.username}` }]] : [])] } }).catch(() => {}));
+    }
+  }
   if (!held && !again && typeof m.text === 'string' && !LIC_CLIENT && !(x.ownerAt && now - x.ownerAt < 20 * 60000) && nubeAsk(k, m.from, m.text, true)) { x.lastBot = now; return; } // v601: cliente de la nube que quiere pagar
   if (!held && !again && typeof m.text === 'string' && !LIC_CLIENT && ((x.muteUntil && x.muteUntil > now) || (x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000))) aiHistHuman(k, 'user', m.text); // v595: mientras hablas tú, la IA también apunta
   if (!LIC_CLIENT && !again && typeof m.text === 'string' && !(x.ownerAt && now - x.ownerAt < 3 * 3600000)) { /* v615 (caso MULLER): quiere la NUBE (el catálogo para SU servidor), no una cuenta */
@@ -11788,18 +11836,23 @@ async function bizMount(chat, cq, data) {
     { inline_keyboard: [[{ text: '🟢 Emby', callback_data: `bz:sm:p:${cb}:-:-:e` }, { text: '🟣 Jellyfin', callback_data: `bz:sm:p:${cb}:-:-:j` }, { text: '🟠 Plex', callback_data: `bz:sm:p:${cb}:-:-:p` }], [{ text: '🔀 Varias', callback_data: `bz:sm:p:${cb}:-:-:v` }, { text: '🤔 Aún no lo sé', callback_data: `bz:sm:p:${cb}:-:-:n` }], [{ text: '⬅️ Cambiar', callback_data: 'bz:sm' }]] });
   if (step === 'p') return bizSend(chat, [`👥 ${C[0]} · 📺 <b>${hEsc(PL)}</b>`, ...(pl === 'v' ? ['', '💡 Hace falta <b>un servidor por cada plataforma</b> (uno para Emby, otro para Plex…).'] : pl === 'n' ? ['', '💡 No pasa nada: te ayudamos a elegir. Emby es la más usada.'] : []), '', '<b>¿Qué necesitas?</b>', '', '☁️ <b>Nube + montaje</b>: te lo montamos todo con nuestra Nube y lo mantenemos nosotros.', '🛠️ <b>Solo el montaje</b>: tú ya tienes tu nube (tu contenido) y nosotros lo montamos.', '🔑 <b>Solo la nube</b>: te damos el token y lo montas tú.'].join('\n'),
     { inline_keyboard: [[{ text: SM_WH.b, callback_data: `bz:sm:w:${cb}:b:-${tail}` }], [{ text: SM_WH.m, callback_data: `bz:sm:w:${cb}:m:-${tail}` }], [{ text: SM_WH.t, callback_data: `bz:sm:o:${cb}:t:-${tail}` }], [{ text: '⬅️ Cambiar', callback_data: `bz:sm:c:${cb}` }]] });
-  if (step === 'w') return bizSend(chat, ['🖥️ <b>¿Quién pone el servidor?</b>', '', `El servidor es el ordenador donde funciona tu ${pl === 'j' ? 'Jellyfin' : pl === 'p' ? 'Plex' : 'Emby'}.${pl === 'v' ? ' Hace falta uno por cada plataforma.' : ''}` + ' Se alquila por meses a una empresa (por ejemplo, el «Agile M3» de Ikoula cuesta <b>unos 58 € al mes</b> y aguanta unos 100 clientes).', '', '🔑 <b>Lo contratas tú</b> y nos das acceso: lo pagas directamente a la empresa.', '🤝 <b>Lo contratamos nosotros</b>: te cobramos <b>lo que cueste ese mes</b> (su precio puede cambiar un poco), sin que tengas que hacer nada.'].join('\n'),
+  if (step === 'w') return bizSend(chat, ['🖥️ <b>¿Quién pone el servidor?</b>', '', `El servidor es el ordenador donde funciona tu ${pl === 'j' ? 'Jellyfin' : pl === 'p' ? 'Plex' : 'Emby'}.${pl === 'v' ? ' Hace falta uno por cada plataforma.' : ''}` + ' Se alquila por meses a una empresa. Uno bueno para 100 clientes cuesta <b>entre 60 y 105 € al mes</b>, según el que haya (tiene que ser dedicado: un VPS no vale).', '', '🔑 <b>Lo contratas tú</b> y nos das acceso: lo pagas directamente a la empresa.', '🤝 <b>Lo contratamos nosotros</b>: te cobramos <b>lo que cueste ese mes</b> (su precio puede cambiar un poco), sin que tengas que hacer nada.'].join('\n'),
     { inline_keyboard: [[{ text: '🔑 Lo contrato yo', callback_data: `bz:sm:o:${cb}:${wh}:y${tail}` }], [{ text: '🤝 Contratadlo vosotros', callback_data: `bz:sm:o:${cb}:${wh}:n${tail}` }], [{ text: '⬅️ Cambiar', callback_data: `bz:sm:p:${cb}:-:-${tail}` }]] });
   const panelTxt = pl === 'v' ? `${PANEL} € al mes con 1 plataforma, +15 € por cada una más` : `${PANEL} € al mes`;
   const many = cb === 'e', per = (v) => many ? `${v} € por servidor` : `${v * nS} €`;
   const lines = wh === 't' ? ['🔑 <b>Solo el token de la nube</b> (lo montas y lo gestionas tú)', '', `☁️ Nube: <b>${TOKEN} € al mes</b>`, `🖥️ Con nuestro panel de gestión: <b>${TOKEN + PANEL} € al mes</b> (opcional${pl === 'v' ? ', +15 € por cada plataforma más' : ''})`, '🖥️ Tus servidores: los pones tú']
-    : wh === 'm' ? [`🛠️ <b>Solo el montaje</b> · ${nTxt}`, '', `🛠️ Montaje: <b>${per(setup)}</b> (una sola vez)`, `🔧 Mantenimiento, si lo quieres: <b>${per(maint)} al mes</b>`, `🖥️ Panel de gestión, si lo quieres: <b>${panelTxt}</b>`, own === 'y' ? '🖥️ Servidor: lo pagas tú a la empresa' : '🖥️ Servidor: lo que cueste ese mes (unos 58 € por servidor)', '☁️ Tu nube: la pones tú']
-    : [`☁️ <b>Nube + montaje</b> · ${nTxt}`, '', '<b>El primer mes:</b>', `☁️ Nube: ${per(NUBE)}`, `🛠️ Montaje: ${per(setup)} (solo esta vez)`, `💶 Total: <b>${many ? `${NUBE + setup} € por servidor` : `${(NUBE + setup) * nS} €`}</b>`, '', '<b>Desde el segundo mes:</b>', `☁️ Nube: ${per(NUBE)} · 🔧 Mantenimiento: ${per(maint)}`, `💶 Total: <b>${many ? `${NUBE + maint} € por servidor` : `${(NUBE + maint) * nS} €`} al mes</b>`, '', own === 'y' ? '🖥️ Servidor: aparte, lo pagas tú a la empresa' : `🖥️ Servidor: aparte, lo que cueste ese mes (unos ${58 * (many ? 1 : nS)} €${many ? ' por servidor' : ''})`, `🖥️ Panel de gestión, si lo quieres: ${panelTxt}`];
+    : wh === 'm' ? [`🛠️ <b>Solo el montaje</b> · ${nTxt}`, '', `🛠️ Montaje: <b>${per(setup)}</b> (una sola vez)`, `🔧 Mantenimiento, si lo quieres: <b>${per(maint)} al mes</b>`, `🖥️ Panel de gestión, si lo quieres: <b>${panelTxt}</b>`, own === 'y' ? '🖥️ Servidor: lo pagas tú a la empresa' : '🖥️ Servidor: entre 60 y 105 € al mes por servidor, según el que haya', '☁️ Tu nube: la pones tú']
+    : [`☁️ <b>Nube + montaje</b> · ${nTxt}`, '', '<b>El primer mes:</b>', `☁️ Nube: ${per(NUBE)}`, `🛠️ Montaje: ${per(setup)} (solo esta vez)`, `💶 Total: <b>${many ? `${NUBE + setup} € por servidor` : `${(NUBE + setup) * nS} €`}</b>`, '', '<b>Desde el segundo mes:</b>', `☁️ Nube: ${per(NUBE)} · 🔧 Mantenimiento: ${per(maint)}`, `💶 Total: <b>${many ? `${NUBE + maint} € por servidor` : `${(NUBE + maint) * nS} €`} al mes</b>`, '', own === 'y' ? '🖥️ Servidor: lo pagas tú directamente a la empresa' : `🖥️ Servidor: entre ${60 * (many ? 1 : nS)} y ${105 * (many ? 1 : nS)} € al mes${many ? ' por servidor' : ''}, según el que haya`, ...(own === 'y' || many ? [] : ['', `👉 <b>Con el servidor:</b> el primer mes unos <b>${(NUBE + setup + 60) * nS}–${(NUBE + setup + 105) * nS} €</b>, y después unos <b>${(NUBE + maint + 60) * nS}–${(NUBE + maint + 105) * nS} € al mes</b>`]), '', `🖥️ Panel de gestión, si lo quieres: ${panelTxt}`]; // v623: el total con el servidor, claro
+  const qRows = () => wh === 't' ? [['Nube con token', `${TOKEN} € al mes`], ['Con nuestro panel', `${TOKEN + PANEL} € al mes`], ['Tus servidores', 'los pones tú']]
+    : wh === 'm' ? [['Montaje (una vez)', per(setup)], ['Mantenimiento (opcional)', `${per(maint)} al mes`], ['Panel de gestión (opcional)', `${PANEL} € al mes`], ['Servidor', own === 'y' ? 'lo pagas tú' : '60-105 € al mes']]
+    : [['Primer mes: nube + montaje', many ? `${NUBE + setup} € por servidor` : `${(NUBE + setup) * nS} €`, true], ['Cada mes: nube + mantenimiento', many ? `${NUBE + maint} € por servidor` : `${(NUBE + maint) * nS} €`, true], ['Servidor', own === 'y' ? 'lo pagas tú' : many ? '60-105 € al mes cada uno' : `${60 * nS}-${105 * nS} € al mes`], ['Panel de gestión (opcional)', `${PANEL} € al mes`]]; // v625
   const sum = [`📋 <b>Tu presupuesto</b>`, `👥 ${C[0]} · 📺 ${hEsc(PL)}`, ...(pl === 'v' && wh !== 't' ? ['💡 Un servidor por cada plataforma: el precio es por servidor.'] : []), '', ...lines, '', '⚡ Empezamos al recibir el pago y en unas <b>24 horas</b> lo tienes listo.'].join('\n');
   if (step === 'o') return bizSend(chat, sum + '\n\n¿Lo quieres así? 👇', { inline_keyboard: [[{ text: '👍 Lo quiero', callback_data: `bz:sm:k:${cb}:${wh}:${own || '-'}${tail}` }], [{ text: '📄 Ver las condiciones', callback_data: 'bz:sm:t' }], [{ text: '⬅️ Cambiar', callback_data: 'bz:sm' }]] });
   if (step === 'k') {
     const x = bizSt()[String(chat)] || (bizSt()[String(chat)] = {}); x.muteUntil = Date.now() + 12 * 3600000; x.sm = { at: new Date().toISOString(), n: nS, cb, wh, pl, own: own === 'y' }; saveDb();
-    await bizSend(chat, ['🎉 <b>¡Genial!</b>', '', 'Ya tengo tu presupuesto. <b>Ahora te escribo yo</b> para ver los detalles y empezar 🙂'].join('\n'), undefined, null, { effect: '5046509860389126442' });
+    const steps = ['🎉 <b>¡Genial! Así seguimos:</b>', '', '1️⃣ <b>Te escribo yo</b> y cerramos los detalles', '2️⃣ Pagas el primer mes (mejor en USDC; con tarjeta también vale)', wh === 't' ? '3️⃣ Te damos el token de la nube' : own === 'y' ? '3️⃣ Contratas tu servidor y nos das acceso' : '3️⃣ Contratamos nosotros tu servidor', wh === 't' ? '4️⃣ Lo montas tú (si te atascas, te ayudamos)' : '4️⃣ En unas <b>24 horas</b> lo tienes listo', '5️⃣ Te enseñamos a usarlo (y el panel, si lo quieres)', '', '📄 Aquí tienes tu presupuesto para guardarlo 👇'].join('\n');
+    await bizSend(chat, steps, undefined, null, { effect: '5046509860389126442' });
+    try { const qrows = qRows(); const png = rowsCard('Tu presupuesto', 'PRESUPUESTO', [99, 102, 241], wh === 't' ? `${TOKEN} €` : wh === 'm' ? `${many ? setup + ' €' : setup * nS + ' €'}` : `${many ? NUBE + maint + ' €' : (NUBE + maint) * nS + ' €'}`, wh === 't' ? 'al mes · solo la nube con token' : wh === 'm' ? 'de montaje, una sola vez' : `al mes desde el 2º mes · ${nTxt} · ${PL}`, qrows, `${botName()} · ${C[0]} · Precios sin el servidor salvo que se diga`); if (png) await bizPhoto(chat, png, '', null, 'presupuesto.png'); } catch (e) { console.error('Montaje (presupuesto):', e.message); } // v625: la propuesta por escrito
     const f = cq.from || {}, name = [f.first_name, f.last_name].filter(Boolean).join(' ') || 'Alguien', user = f.username ? ' (@' + f.username + ')' : '';
     return tg('sendMessage', { chat_id: bizCn(chat).chat, parse_mode: 'HTML', text: `🛠️ <b>${hEsc(name)}${hEsc(user)}</b> quiere <b>${wh === 't' ? 'el token de la nube' : wh === 'm' ? 'solo el montaje' : 'la nube con montaje'}</b>.\n\n👥 ${C[0]}\n📺 ${hEsc(PL)}\n${wh === 't' ? '' : `${own === 'y' ? '🔑 El servidor lo contrata él' : '🤝 El servidor lo contratamos nosotros'}\n`}\n${lines.slice(2).join('\n')}\n\nEspera que le escribas para cerrarlo.`, ...(f.username ? { reply_markup: { inline_keyboard: [[{ text: '💬 Abrir su chat', url: `https://t.me/${f.username}` }]] } } : {}) }).catch(() => {});
   }
@@ -11964,7 +12017,9 @@ async function bizCallback(cq) {
     const pay = c && cpEligible(c) && cpScreens(c, cpCtx(c)).length && siteBase() ? [[{ text: '🔄 Renovar mi cuenta', url: cpLink(c) }]] : [];
     const g = !c && bizGuess(cq.from), mine = !c ? [[{ text: g ? '🔄 Renovar mi cuenta' : '🔄 Ya soy cliente: renovar', callback_data: 'bz:t:pay:ren' }]] : []; // v485: si ya es cliente, nada de prueba gratis
     const extra = !c && !g && bot && sdCfg().on ? [[{ text: `🎁 Soy nuevo: pruébalo gratis ${sdHoursText(sdCfg().hours)}`, url: `https://t.me/${bot}?start=demo_chat` }]] : [];
-    const kbP = { inline_keyboard: [...pay, ...mine, ...extra, back] };
+    const shr = shareRow(); // v624: «Compártelo con un amigo»
+    if (!c && !g) { const x = bizSt()[String(chat)] || (bizSt()[String(chat)] = {}); if (!x.priceAt) { x.priceAt = Date.now(); x.prName = String((cq.from && cq.from.first_name) || '').split(/\s+/)[0].slice(0, 30); saveDb(); } } // v624: para preguntarle a los 3 días si le quedó alguna duda
+    const kbP = { inline_keyboard: [...pay, ...mine, ...extra, ...(shr ? [shr] : []), back] };
     try { const png = pricesCard(c || {}); if (png) return await bizPhoto(chat, png, `💶 <b>Nuestras tarifas</b>\n\n${c ? 'Toca <b>«Renovar mi cuenta»</b> y eliges pantallas y tiempo. Se activa al momento ⚡' : (g ? 'Para renovar, toca <b>«Renovar mi cuenta»</b> y te la dejo lista en un minuto 😊' : extra.length ? 'Si ya eres cliente, toca <b>«Ya soy cliente»</b> y te la renuevo en un minuto. Si eres nuevo, <b>pruébalo gratis</b> antes de decidir 😉' : 'Si ya eres cliente, toca <b>«Ya soy cliente»</b> y te la renuevo en un minuto 😊')}`, kbP); } catch (e) { console.error('Asistente (tarifas):', e.message); }
     return bizSend(chat, r.text, kbP, mid);
   }
@@ -13341,7 +13396,7 @@ async function refUseTick() { // v604: el regalo de la «otra cuenta» solo si d
   if (ch) saveDb();
 }
 async function promoTick() {
-  if (LIC_CLIENT || SUPERSEDED) return; await refUseTick().catch((e) => console.error('Regalo otra cuenta:', e.message)); try { pbSync(); } catch (e) { console.error('Libreta de promociones:', e.message); } const g = promoCfg(); if (!g.last) return;
+  if (LIC_CLIENT || SUPERSEDED) return; nubeNewsTick().catch(() => {}); /* v625 */ await refUseTick().catch((e) => console.error('Regalo otra cuenta:', e.message)); try { pbSync(); } catch (e) { console.error('Libreta de promociones:', e.message); } const g = promoCfg(); if (!g.last) return;
   const h = Number(new Date().toLocaleString('en-GB', { hour: '2-digit', hour12: false, timeZone: process.env.TZ || 'Europe/Madrid' })); if (!process.env.TG_ANYTIME && (h < 11 || h >= 21)) return;
   const t0 = today(), due = db.clients.filter((c) => isPromo(c) && !c.demo && !c.promoLast && !promoRenewed(c) && c.expires && diffDays(t0, c.expires) >= g.days && diffDays(t0, c.expires) <= g.days + 20 && (c.tgChat || bizClient(c.tgChat))).slice(0, 10);
   for (const c of due) {
@@ -13838,6 +13893,24 @@ async function nubeSend(n, html, kb) {
   if (n.tgId && bizCn(n.tgId)) { try { await bizSend(n.tgId, html, kb, null, { whole: true }); return 'privado'; } catch { /* hace más de 24 h que no te escribe */ } }
   return '';
 }
+/* v625: a primeros de mes (día 5), a cada cliente de la nube: lo que entró el mes pasado. UNA vez al mes */
+let nubeNewsBusy = false;
+async function nubeNewsTick() {
+  if (LIC_CLIENT || SUPERSEDED || nubeNewsBusy) return; const nb = nubeDb(), now = new Date(), mk = nubeMonth(now), h = now.getHours();
+  if (nb.news === false || (!process.env.NUBE_NEWS_ANY && (now.getDate() < 5 || h < 11 || h > 20))) return;
+  const todo = (nb.list || []).filter((n) => n.on && !n.rbUid && n.tgId && n.newsAt !== mk); if (!todo.length) return;
+  nubeNewsBusy = true;
+  try {
+    const s = db.servers.filter((x) => !x.off && ['emby', 'jellyfin'].includes(kindOf(x))).sort((a, b) => srvLoad(b) - srvLoad(a))[0]; if (!s) return;
+    const a = new Date(now.getFullYear(), now.getMonth() - 1, 1).toISOString(), b = new Date(now.getFullYear(), now.getMonth(), 1).toISOString(), mes = new Date(a).toLocaleDateString('es-ES', { month: 'long' });
+    const mv = await emby(s, 'GET', `/Items?Recursive=true&IncludeItemTypes=Movie&MinDateCreated=${encodeURIComponent(a)}&MaxDateCreated=${encodeURIComponent(b)}&Limit=0`);
+    const ep = await emby(s, 'GET', `/Items?Recursive=true&IncludeItemTypes=Episode&MinDateCreated=${encodeURIComponent(a)}&MaxDateCreated=${encodeURIComponent(b)}&Fields=SeriesId&Limit=3000`);
+    const nM = (mv && mv.TotalRecordCount) || 0, nE = (ep && ep.TotalRecordCount) || 0, nS = new Set(((ep && ep.Items) || []).map((x) => x.SeriesId).filter(Boolean)).size;
+    if (!nM && !nE) return;
+    for (const n of todo) { n.newsAt = mk; await nubeSend(n, `🍿 <b>¡Hola, ${hEsc(n.name)}!</b> Así ha crecido tu nube en <b>${mes}</b>:\n\n🎬 <b>${nM.toLocaleString('es-ES')}</b> películas nuevas\n📺 <b>${nE.toLocaleString('es-ES')}</b> capítulos nuevos${nS ? ` de <b>${nS}</b> series` : ''}\n\nY seguimos actualizándola todos los días 💙`, null).catch(() => {}); await new Promise((r) => setTimeout(r, 400)); }
+    addLog('ajustes', null, `☁️ Resumen del mes mandado a ${todo.length} clientes de la nube (${nM} pelis, ${nE} capítulos)`, null); saveDb();
+  } catch (e) { console.error('Nube (resumen del mes):', e.message); } finally { nubeNewsBusy = false; }
+}
 async function nubeRemind(n, mk, second, pre) {
   const tot = nubeTot(n), url = nubeLink(n), mes = nubeMesTxt(mk);
   const html = second
@@ -13888,7 +13961,9 @@ async function nubePaid(o, via) {
   addLog('ajustes', null, `☁️ ${n.name} ha pagado la cuota de ${nubeMesTxt(o.month)}: ${nubeEur(o.amount)} (${via})`, null);
   rbBillPaid(n); // v594
   setTimeout(async () => { // fuera del candado
-    await nubeSend(n, `✅ <b>¡Pago recibido, ${hEsc(n.name)}!</b>\n\nCuota de <b>${nubeMesTxt(o.month)}</b> pagada:\n${nubeLines(n)}\n💶 Total: <b>${nubeEur(o.amount)}</b>\n\nGracias por seguir con nosotros 💙`, null).catch(() => {});
+    const cap = `✅ <b>¡Pago recibido, ${hEsc(n.name)}!</b>\n\nCuota de <b>${nubeMesTxt(o.month)}</b> pagada:\n${nubeLines(n)}\n💶 Total: <b>${nubeEur(o.amount)}</b>\n\nGracias por seguir con nosotros 💙`;
+    let sentPic = false; try { const png = nubeCard(n, o); if (png && n.tgId && !n.rbUid) { try { await tgPhoto(n.tgId, png, cap, null, true); sentPic = true; } catch { if (bizCn(n.tgId)) { await bizPhoto(n.tgId, png, cap, null, 'recibo.png'); sentPic = true; } } } } catch (e) { console.error('Nube (recibo):', e.message); } // v625: el recibo, en imagen
+    if (!sentPic) await nubeSend(n, cap, null).catch(() => {});
     notifyStaff('payments', `☁️✅ ${n.name}${n.tgUser ? ' (@' + n.tgUser + ')' : ''} ha pagado la cuota de ${nubeMesTxt(o.month)}: ${nubeEur(o.amount)} (${via}).`);
   }, 50);
   return true;
@@ -13930,8 +14005,10 @@ async function nubePage(res, pathname) {
     <p class="sub">⚠️ Solo <b>USDC</b> y solo por la red <b>Polygon</b>. Otra moneda (<b>USDT no</b>), otra red u otra cantidad no llega y se pierde (habría que pagar otra vez).</p>${n.payNote ? `<p class="sub" style="background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.4);border-radius:12px;padding:10px 12px">⚠️ <b>${H(n.name)}, ojo:</b> ${/usdt/i.test(n.payNote) ? 'paga en <b>USDC</b> (red Polygon), <b>no en USDT</b>.' : H(n.payNote)}</p>` : ''}
     <p class="sub">4️⃣ Listo: esta página se actualiza sola. En 1-2 minutos se confirma y te llega el recibo por Telegram ✅</p>${card}<meta http-equiv="refresh" content="30">`);
 }
-const nubeView = () => { const nb = nubeDb(), mk = nubeMonth(); return { cond: nb.cond || '', month: mk, monthTxt: nubeMesTxt(mk), usdc: !!usdcOk(), stripe: cpStripeOk(), list: nb.list.map((n) => ({ cond: n.cond || '', start: n.start || nubeNext(n.day), startTxt: nubeMesTxt(n.start || nubeNext(n.day)), cur: nubeDue(n), curTxt: nubeMesTxt(nubeDue(n)), payNote: n.payNote || '', id: n.id, name: n.name, tgUser: n.tgUser || '', tgId: n.tgId || '', items: n.items || [], total: nubeTot(n), day: n.day || 1, on: n.on !== false, link: nubeLink(n), now: n.pays[nubeDue(n)] || {}, hist: Object.entries(n.pays || {}).filter(([, v]) => v.status === 'paid').map(([k, v]) => ({ m: k, t: nubeMesTxt(k), at: v.paidAt, via: v.via })).sort((a, b) => b.m.localeCompare(a.m)).slice(0, 12) })) }; };
+const nubeView = () => { const nb = nubeDb(), mk = nubeMonth(); return { testi: db.settings.testi || [], cond: nb.cond || '', month: mk, monthTxt: nubeMesTxt(mk), usdc: !!usdcOk(), stripe: cpStripeOk(), list: nb.list.map((n) => ({ cond: n.cond || '', start: n.start || nubeNext(n.day), startTxt: nubeMesTxt(n.start || nubeNext(n.day)), cur: nubeDue(n), curTxt: nubeMesTxt(nubeDue(n)), payNote: n.payNote || '', id: n.id, name: n.name, tgUser: n.tgUser || '', tgId: n.tgId || '', items: n.items || [], total: nubeTot(n), day: n.day || 1, on: n.on !== false, link: nubeLink(n), now: n.pays[nubeDue(n)] || {}, hist: Object.entries(n.pays || {}).filter(([, v]) => v.status === 'paid').map(([k, v]) => ({ m: k, t: nubeMesTxt(k), at: v.paidAt, via: v.via })).sort((a, b) => b.m.localeCompare(a.m)).slice(0, 12) })) }; };
 route('GET', '/api/nube', SUPER, () => nubeView());
+route('GET', '/api/testi', SUPER, () => ({ list: db.settings.testi || [] })); // v624: testimonios (con permiso) que usa la IA
+route('POST', '/api/testi', SUPER, ({ me, body }) => lock(async () => { const L = String((body || {}).text || '').split('\n').map((x) => x.trim()).filter(Boolean).slice(0, 20).map((x) => x.slice(0, 200)); db.settings.testi = L; addLog('ajustes', null, `⭐ Testimonios para la IA: ${L.length}`, me); saveDb(); return { ok: true, list: L }; }));
 route('POST', '/api/srv-judge', SUPER, ({ body }) => srvJudge((body || {}).texto, (body || {}).clientes)); // v620: «¿me vale este servidor?»
 route('POST', '/api/nube', SUPER, ({ me, body }) => lock(async () => {
   const nb = nubeDb(), b = body || {}, a = String(b.action || '');
@@ -18082,10 +18159,13 @@ function aiLibro(kind) {
   L.push('- CLIENTES DE LA NUBE (v601, lo dijo el dueño; caso ZAPIN): si un cliente de la nube (alquiler de nube + panel + mantenimiento, cuota mensual) pide el número de cuenta o quiere pagar la cuota, NO le preguntes qué quiere: ya está claro. Dale su enlace de pago y dile que la mejor forma es USDC (red Polygon) o tarjeta (Stripe). TRANSFERENCIA BANCARIA NO: no se acepta, para no tener problemas con los pagos. Si ya ha pagado ese mes, no le pidas nada más: el aviso automático se salta y pasa al mes siguiente.');
   L.push('- CLIENTES DE PROMOCIÓN (v603, lo dijo el dueño): los que entraron por una promoción (Black Friday, primer mes gratis por invitación) y no renuevan: no les persigas ni les ofrezcas descuentos. Si escriben, trátales con cariño y dales el botón de renovar a precio normal. Una promoción es solo una vez por persona: si alguien que ya la usó pide otra, dile con cariño que ya la disfrutó y que puede seguir al precio normal.');
   L.push('- REGALO POR LA OTRA CUENTA (v607, lo dijo el dueño): el regalo por comprarse «otra cuenta» llega cuando esa cuenta entra por primera vez. NUNCA le expliques al cliente cuándo ni cómo llega (si se lo cuentas, el que hace trampa sabe qué hacer). Si pregunta por su regalo, dile con cariño que los regalos se aplican solos cuando corresponde y que, si tiene cualquier duda, se lo mira el equipo; y avisa al dueño con avisar_dueno. No digas que hace trampa ni que lo vigilamos.');
-  L.push('- CASO MULLER 4 (v622, así lo llevó el dueño): un cliente que quiere su Emby con nuestra Nube mandó su servidor: un VPS (vCPU, 64 GB, 500 GB SSD / 250 GB NVMe, snapshots, 1 Gbit/s). El dueño: «Esto parece un VPS, no te lo recomiendo, es muy flojo». Un VPS NUNCA vale para 100 clientes: hace falta un servidor DEDICADO. Y le ofreció lo mejor: «Nosotros compramos servidores decentes para que no tengas problemas metiendo 100 personas, unos 60 € más o menos». Haz igual: si su servidor no vale o va justo, díselo claro y sin rodeos, y ofrécele que se lo contratamos nosotros (unos 60 € al mes). Un dedicado con 32 GB DDR4 y 2 x 500 GB SSD SATA va «muy justo», pero puede valer. Pregúntale también si necesita un panel monitor para gestionar a sus clientes (25 € al mes). Si dice «lo hablamos mañana», usa apuntar_interesado con el día y la hora que diga (p. ej. «mañana por la tarde») y despídete con un «Perfecto, mañana hablamos 👍». Las fotos de servidores que mande: si no puedes verlas, pídele que te escriba el procesador, la RAM, los discos y la red.');
+  if ((db.settings.testi || []).length) L.push(`- TESTIMONIOS REALES (v624, con permiso de quien lo dijo): cuando alguien dude («¿funciona bien?», «¿sois de fiar?», «me lo pienso»), cuéntale UNO, el que mejor encaje, con naturalidad y entre comillas, sin inventar nada ni cambiar los números: ${db.settings.testi.map((x) => '«' + x + '»').join(' · ')}`);
+  L.push('- CUANDO TE PASAN LA CONVERSACIÓN (v626): si en el historial hay mensajes «(Esto lo escribió el dueño en persona)», es que venía hablando él y ahora te la pasa a ti. Lee TODO lo anterior, sigue justo donde lo dejó el dueño (mismo tono, lo que él prometió o propuso, los precios que dio) y contesta lo último que ha escrito el cliente. No vuelvas a saludar ni a preguntar lo que ya se sabe, y no le contradigas: si algo no cuadra, pásaselo al dueño.');
+  L.push('- SERVIDORES Y MONTAJE · CÓMO LLEVAR LA CONVERSACIÓN (v623, lo aprobó el dueño; manda sobre lo anterior). Todo ordenado, corto y limpio, para que el cliente lo entienda, sin palabras técnicas sin explicar: 1) ANTES de servidores o precios pregunta, una cosa cada vez: cuántos clientes tiene ahora y cuántos quiere tener; si viene de otro proveedor (y qué le falla) o empieza de cero; qué plataforma (Emby, Plex, Jellyfin o varias); cómo gestiona ahora a sus clientes (si no tiene panel, ofrécele el panel monitor: 25 € al mes, altas, renovaciones y avisos automáticos); y para cuándo lo quiere. 2) LO MÍNIMO PARA UNOS 100 CLIENTES (unas 35 personas viendo a la vez): servidor DEDICADO (un VPS nunca: «vCPU», «snapshots», «cloud» comparten el procesador y se corta); Intel i7 de 6ª o 7ª generación o más nuevo (i7-6700, i7-7700); 32 GB de RAM mínimo (va justo; 64 GB holgado); 2 discos SSD de 500 GB (SATA justo, NVMe mejor); red de 1 Gbit/s con tráfico ilimitado. Ejemplos: subasta de Hetzner (i7-7700, 32 GB, 2 x 512 GB SSD, unos 87 € sin IVA, unos 105 € con IVA) o Ikoula Agile M3 (unos 58 €). 3) CÓMO HABLAR DE SERVIDORES: en personas, no en piezas («con este pueden ver unas 35 personas a la vez sin cortes»); el porqué en una frase («la RAM y los SSD son la memoria donde se guarda lo que se está viendo; con poca, se corta»); si su servidor no vale o va justo, dilo claro y ofrécele lo mejor: «nosotros contratamos un servidor dedicado bueno para 100 personas, entre 60 y 105 € al mes según el que haya, y te lo dejamos montado»; si lo compra él, pásale el enlace y lo que tiene que buscar (i7 de 6ª o 7ª generación, 32 GB o más, 2 SSD de 500 GB, 1 Gbit/s) y avísale de que en la subasta de Hetzner los precios cambian cada día y la oferta caduca; si le parece caro: «un servidor de 105 € entre 100 clientes es 1 € por cliente al mes, y cada uno te paga 7 € o más». 4) ANTES DE DESPEDIRTE, DALE SIEMPRE EL TOTAL EN NÚMEROS con el servidor incluido (con calcular_presupuesto si hace falta). Con 1 servidor: el primer mes nube 100 € + montaje 60 € + servidor (60-105 €) = unos 220-265 €; desde el segundo mes nube 100 € + mantenimiento 30 € + servidor (60-105 €) = unos 190-235 € al mes; panel monitor, si lo quiere, +25 € al mes. Pon cada cosa en su línea, con el total al final. 5) Ofrécele ver la calidad antes de pagar: una demo de una cuenta nuestra, para que vea el catálogo y la velocidad. 6) Si dice «lo hablamos mañana»: apuntar_interesado con el día y la hora que diga, y despídete corto («Perfecto, mañana hablamos 👍»).');
+  L.push('- CASO MULLER 4 (v622, así lo llevó el dueño): un cliente que quiere su Emby con nuestra Nube mandó su servidor: un VPS (vCPU, 64 GB, 500 GB SSD / 250 GB NVMe, snapshots, 1 Gbit/s). El dueño: «Esto parece un VPS, no te lo recomiendo, es muy flojo». Un VPS NUNCA vale para 100 clientes: hace falta un servidor DEDICADO. Y le ofreció lo mejor: «Nosotros compramos servidores decentes para que no tengas problemas metiendo 100 personas, unos 60 € más o menos». Haz igual: si su servidor no vale o va justo, díselo claro y sin rodeos, y ofrécele que se lo contratamos nosotros (entre 60 y 105 € al mes según el que haya). Un dedicado con 32 GB DDR4 y 2 x 500 GB SSD SATA va «muy justo», pero puede valer. Pregúntale también si necesita un panel monitor para gestionar a sus clientes (25 € al mes). Si dice «lo hablamos mañana», usa apuntar_interesado con el día y la hora que diga (p. ej. «mañana por la tarde») y despídete con un «Perfecto, mañana hablamos 👍». Las fotos de servidores que mande: si no puedes verlas, pídele que te escriba el procesador, la RAM, los discos y la red.');
   L.push('- SERVIDOR PARA 100 CLIENTES (v619, lo mandó el dueño): lo que tiene que tener un servidor para unos 100 clientes (a la vez, unas 35 personas): conexión de 1 Gbit/s con tráfico ilimitado (es lo más importante: cada persona viendo gasta de 10 a 20 Mbit/s en Full HD y bastante más en 4K); procesador Intel Core i7 de 6ª generación o más nuevo (por ejemplo i7-6700 o i7-7700; un Ryzen 5/7 o un Xeon E3 v5/v6 también valen) con gráfica integrada, para convertir el vídeo cuando el aparato del cliente no puede con el original; 32 GB de RAM (64 GB va más holgado); discos SSD, mejor 2 x 512 GB, para la caché de la nube. Ejemplos: Hetzner, en su subasta de servidores (Server Auction), un i7-7700 con 32 GB y 2 x 512 GB SSD por unos 87 € al mes sin IVA (el precio de la subasta cambia cada día); u Ikoula, el Agile M3, unos 58 € al mes. Con 4K a la vez caben menos personas. Si pregunta qué servidor contratar, dale estas características y estos ejemplos, y dile que si tiene dudas nos mande el enlace del que ha visto y se lo miramos. Si te pega o te dice las características de un servidor, usa SIEMPRE evaluar_servidor y dile si vale.');
   L.push('- MONTAJE BIEN EXPLICADO (v616, caso MULLER 2, lo pidió el dueño): antes de dar precios de la nube o del montaje, pregunta SIEMPRE, una cosa cada vez y de forma natural: cuántos clientes tiene (o quiere tener), qué plataforma quiere (Emby, Jellyfin, Plex o varias: hace falta un servidor por plataforma) y qué necesita (nube + montaje, solo el montaje porque ya tiene su nube, o solo la nube con token). Si no sabe lo que quiere, explícale las tres opciones en corto y pregúntale. Cada servidor aguanta unos 100 clientes (a la vez, unas 35 personas). En el presupuesto pon SIEMPRE la nube (100 € al mes por servidor), no solo el montaje y el mantenimiento, y da los totales en números: con 1 servidor, el primer mes 160 € (nube 100 + montaje 60) y desde el segundo 130 € al mes (nube 100 + mantenimiento 30), más el servidor. Nunca digas «precio del día» a secas: explica que el servidor es el ordenador donde funciona su Emby, que se alquila por meses (el Agile M3 de Ikoula, unos 58 € al mes), que lo puede contratar él y darnos acceso, o lo contratamos nosotros y le cobramos lo que cueste ese mes. El panel de gestión es opcional (25 € al mes).');
-  L.push('- QUIERE LA NUBE (v615, caso MULLER): si alguien pide «catálogo / contenido / bibliotecas para mi server (Emby, Jellyfin, Plex)», «la nube», «un token», «rclone» o «unidad compartida», NO quiere una cuenta: quiere LA NUBE, nuestro catálogo para conectarlo a SU servidor. No le des las tarifas de cuentas ni la prueba gratis. Explícale en corto qué es la Nube, dile que el precio depende de lo que necesite y que le escribe una persona del equipo, pregúntale qué servidor usa y para cuántos usuarios, y avisa al dueño con avisar_dueno.');
+  L.push('- QUIERE LA NUBE (v615, caso MULLER; v625: mucha gente no dirá «nube»): si alguien pide «catálogo / contenido / material / bibliotecas / pelis y series para mi server (Emby, Jellyfin, Plex) o para mi negocio», «llenar mi servidor», «¿vendéis el catálogo / el contenido?», «proveedor de contenido», «almacenamiento con pelis», «drive», «la nube», «un token», «rclone» o «unidad compartida», NO quiere una cuenta: quiere LA NUBE, nuestro catálogo para conectarlo a SU servidor. No le des las tarifas de cuentas ni la prueba gratis. Explícale en corto qué es la Nube, dile que el precio depende de lo que necesite y que le escribe una persona del equipo, pregúntale qué servidor usa y para cuántos usuarios, y avisa al dueño con avisar_dueno.');
   L.push('- CASO ZAPIN 2 (v612): si un cliente de la nube dice que tendrá que «crearse un Stripe» o una cuenta para pagar con tarjeta, dile con cariño que NO hace falta: con el botón de tarjeta paga con su tarjeta normal, como en cualquier tienda. Transferencia bancaria no (dilo amable y corto, sin hablar de Hacienda ni de impuestos). Lo mejor: USDC (Polygon); si no tiene cripto, tarjeta. Al empezar, saluda cercano ("¿Qué tal? ¿Todo bien?") antes de hablar de pagos.');
   L.push('- MÉNDEZ (v602, lo dijo el dueño): el cliente de la nube Méndez suele intentar pagar en USDT y NO vale. Dile que tiene que ser USDC por la red Polygon (lo mejor, preferible) o tarjeta (Stripe). A cualquier cliente que hable de USDT: USDT no, solo USDC en Polygon o tarjeta.');
   L.push('- EJEMPLO REAL (caso Tanausú, así lo hace el dueño): el cliente escribe «Quisiera añadir mi cuenta para 3 personas, sé que la tengo hasta el 01/02, ¿cuánto saldría?». NO le mandes la lista de precios de renovar ni le cobres un mes entero: usa mas_pantallas. Como es buen cliente y le quedan menos de 60 días, se le pone la pantalla GRATIS hasta que renueve («¡Ya está, ya la tienes! Te he añadido 1 pantalla») y al renovar ya paga con 3 pantallas. Así el cliente queda contento y se queda con nosotros.');
@@ -18857,7 +18937,7 @@ function srvJudge(raw, want) {
   if (justo) R.falta.push(`ℹ️ Va justo para 100${R.ram && R.ram < 64 ? ': con 64 GB de RAM' : ''}${sata ? `${R.ram && R.ram < 64 ? ' y' : ':'} con discos NVMe` : ''} iría más holgado`);
   R.veredicto = unk ? '❓ Con eso no puedo saberlo: dime el procesador, la RAM, los discos y la red' : bad ? `❌ No te lo recomiendo para 100 clientes (aguantaría unos ${cap})` : cap >= 100 ? (justo ? '✅ Te puede valer para unos 100 clientes, aunque va justo' : '✅ Vale de sobra para unos 100 clientes (a la vez, unas 35 personas viendo; con mucho 4K a la vez, algo menos)') : `⚠️ Sirve, pero para unos ${cap} clientes`;
   if (want && !unk) { const need = Math.max(1, Math.ceil(Number(want) / Math.max(cap, 1))); R.paraSusClientes = need === 1 ? `Para ${want} clientes le basta con 1 servidor así.` : `Para ${want} clientes harían falta ${need} servidores así.`; }
-  R.nota = 'Explícalo corto y claro, con el veredicto primero. Si no vale o va justo, ofrécele que el servidor lo contratamos nosotros: compramos servidores dedicados decentes para 100 personas por unos 60 € al mes. Si falta algún dato, pregúntalo.';
+  R.nota = 'Explícalo corto y claro, con el veredicto primero. Si no vale o va justo, ofrécele que el servidor lo contratamos nosotros: compramos servidores dedicados decentes para 100 personas, entre 60 y 105 € al mes según el que haya. Si falta algún dato, pregúntalo.';
   return R;
 }
 function resQuote(a) {
@@ -18927,7 +19007,42 @@ async function vendWeekTick() {
   }
   saveDb();
 }
+/* v624 (captación): botón para que un cliente comparta nuestros precios y la demo con sus amigos (por WhatsApp, Telegram…) */
+function shareRow() {
+  const bot = db.settings.notices.telegram.bot; if (!bot || !sdCfg().on) return null;
+  const t = priceTable('emby') || {}, p1 = t[1] && t[1][1], url = `https://t.me/${bot}?start=demo_compartir`;
+  const txt = `🍿 Mira esto: pelis y series en 4K y Full HD, en todos tus aparatos${p1 ? `, desde ${String(p1).replace('.', ',')} € al mes` : ''}. Y lo puedes probar GRATIS ${sdHoursText(sdCfg().hours)}, sin pagar nada 👇`;
+  return [{ text: '📤 Compártelo con un amigo', url: `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(txt)}` }];
+}
+/* v624 (captación): 1) al que miró los precios y no hizo nada, UN mensaje a los 3 días; 2) al interesado que dijo «mañana por la tarde», UN mensaje ese día a esa hora */
+const leadHour = (w) => { const n = tkNorm(w); return /\bnoche\b/.test(n) ? 20 : /\btarde\b/.test(n) ? 17 : /\b(por la manana|a primera hora|temprano)\b/.test(n) ? 11 : /\bmediodia\b/.test(n) ? 13 : 12; };
+async function leadFollow() {
+  const h = Number(new Date().toLocaleString('en-GB', { timeZone: process.env.TZ || 'Europe/Madrid', hour: '2-digit', hour12: false })) % 24, now = Date.now(), bot = db.settings.notices.telegram.bot, any = !!process.env.LEAD_ANYTIME;
+  if (!any && (h < 10 || h > 21)) return; let ch = false;
+  const demoBtn = bot && sdCfg().on ? [{ text: `🎁 Probar gratis ${sdHoursText(sdCfg().hours)}`, url: `https://t.me/${bot}?start=demo_chat` }] : null;
+  const st = bizSt();
+  for (const [k, x] of Object.entries(st)) { // 1) precios sin respuesta
+    if (!x || !x.priceAt || x.priceFu || now - x.priceAt < 3 * 86400000 || now - x.priceAt > 6 * 86400000) continue;
+    if ((x.ownerAt && x.ownerAt > x.priceAt) || x.nubeLeadAt || x.sm || x.pn || (x.lastTxtAt && x.lastTxtAt > x.priceAt + 60000)) { x.priceFu = 'no'; ch = true; continue; }
+    if (db.clients.some((c) => String(c.tgChat) === k || String(c.tgUser) === k) || (db.selfDemoUsed || {})[k] || (db.leads || []).some((l) => String(l.chat) === k && !l.done)) { x.priceFu = 'no'; ch = true; continue; }
+    if (!any && h > 20) continue;
+    x.priceFu = new Date().toISOString(); ch = true; botStat('pricefu');
+    bizSend(k, `👋 ¡Hola${x.prName ? ', ' + hEsc(x.prName) : ''}! El otro día miraste nuestros precios.\n\n¿Te quedó alguna duda? Si quieres, <b>pruébalo gratis</b> antes de decidir, sin pagar nada 😊`, { inline_keyboard: [...(demoBtn ? [demoBtn] : []), [{ text: '💬 Tengo una duda', callback_data: 'bz:yo' }]] }, null, { whole: true }).catch(() => {});
+  }
+  for (const l of db.leads || []) { // 2) el día y la hora que dijo
+    if (l.done || l.fu || !l.when || !l.date || l.date > today()) continue;
+    if (l.date < addDays(today(), -2)) { l.fu = 'tarde'; ch = true; continue; }
+    if (!any && h < leadHour(l.when)) continue;
+    const x = st[String(l.chat)]; if (x && x.ownerAt && now - x.ownerAt < 12 * 3600000) { l.fu = 'ya hablasteis'; ch = true; continue; }
+    l.fu = new Date().toISOString(); ch = true; botStat('leadfu');
+    const nm = String(l.name || '').split(/\s+/)[0], soon = /\b(hoy|manana|tarde|noche|lunes|martes|miercoles|jueves|viernes|sabado|domingo|semana|dias?)\b/.test(tkNorm(l.when)), msg = `👋 ¡Hola${nm && nm !== 'Sin' ? ', ' + hEsc(nm) : ''}! ${soon ? 'Quedamos en hablar hoy' : `Me dijiste «${hEsc(l.when)}»`} 😊 ¿Lo vemos ahora? Cuéntame y lo dejamos listo.`;
+    (x ? bizSend(String(l.chat), msg, null, null, { whole: true }) : tg('sendMessage', { chat_id: l.chat, text: msg, parse_mode: 'HTML' })).catch(() => {});
+    notifyStaff('leads', `💬 Le he escrito a ${l.name}${l.user ? ' (@' + l.user + ')' : ''} como quedasteis («${l.when}»): «¿Lo vemos ahora?». Si contesta, sigue tú.`);
+  }
+  if (ch) saveDb();
+}
 async function leadTick() { // el día que toca, te avisa para escribirle tú
+  await leadFollow().catch((e) => console.error('Seguimiento:', e.message)); // v624
   const h = Number(new Date().toLocaleString('en-GB', { timeZone: process.env.TZ || 'Europe/Madrid', hour: '2-digit', hour12: false })) % 24; if (!process.env.LEAD_ANYTIME && (h < 10 || h > 21)) return;
   const due = (db.leads || []).filter((l) => !l.done && !l.reminded && l.date && l.date <= today()).slice(0, 5); if (!due.length) return;
   await sgEnsure('interesados').catch(() => {});
