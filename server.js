@@ -168,7 +168,7 @@ function loadDb() {
       outage: { on: false, chat: '', thread: 0, delay: 3, name: true, ...(g.outage || {}) }, survey: { on: false, days: 30, since: '', ...(g.survey || {}) },
       epAlert: { on: true, ...(g.epAlert || {}) }, wrap: { on: true, days: 5, ...(g.wrap || {}) },
       demoFollow: { on: true, d1: true, d3: true, ...(g.demoFollow || {}) }, bye: { on: true, ...(g.bye || {}) },
-      reviews: { on: true, ...(g.reviews || {}) }, upsell: { on: true, ...(g.upsell || {}) }, anniv: { on: true, days: 3, ...(g.anniv || {}) }, foro: { on: true, url: '', days: 7, since: '', ...(g.foro || {}) }, talk: { on: true, ...(g.talk || {}) }, autoReq: { on: true, ...(g.autoReq || {}) }, sleepy: { on: true, days: 7, ...(g.sleepy || {}) }, // v357
+      reviews: { on: true, ...(g.reviews || {}) }, upsell: { on: true, ...(g.upsell || {}) }, anniv: { on: true, days: 3, ...(g.anniv || {}) }, foro: { on: true, url: '', days: 7, since: '', ...(g.foro || {}) }, talk: { on: true, ...(g.talk || {}) }, autoReq: { on: true, ...(g.autoReq || {}) }, sleepy: { on: true, days: 7, ...(g.sleepy || {}) }, noEntry: { on: true, days: 3, ...(g.noEntry || {}) }, // v357
       biz: { on: true, group: '', quiet: 3, hours: '10-22', fix: true, rsOn: true, rs: BIZ_RS_DEF, pnOn: true, pn: BIZ_PN_DEF, pnPrices: [25, 40, 55, 70], pnDays: '24 horas', smOn: true, sm: BIZ_SM_DEF, smSetup: 60, smMaint: 30, ...(g.biz || {}) } }; } // v309 · v324: asistente en tu chat privado
   if (!db.settings.grow.foro.since) db.settings.grow.foro.since = new Date().toISOString().slice(0, 10); // v448: solo a los clientes nuevos desde hoy
   if (!db.botStats || typeof db.botStats !== 'object') db.botStats = { days: {}, miss: {} };
@@ -4391,7 +4391,7 @@ async function weeklyText() {
   const logs = db.log.filter((l) => inWeek(l.ts));
   const cnt = (type, f) => logs.filter((l) => l.type === type && (!f || f(l))).length;
   const live = db.clients.filter((c) => !c.demo && c.status === 'active');
-  const money = db.orders.filter((o) => o.status === 'paid' && !o.isGroup && o.paidAt && inWeek(o.paidAt)).reduce((n, o) => n + (Number(o.amount) || 0), 0);
+  const money = db.orders.filter((o) => o.status === 'paid' && !o.isGroup && o.paidAt && inWeek(o.paidAt) && !nubeSide(o)).reduce((n, o) => n + (Number(o.amount) || 0), 0);
   const cur = db.settings.currency || 'EUR';
   const credits = db.ledger.filter((l) => inWeek(l.ts) && l.kind === 'credito' && l.delta > 0).reduce((n, l) => n + l.delta, 0);
   const soon = live.filter((c) => { const d = diffDays(c.expires, t); return d >= 0 && d <= 7; }).length;
@@ -5521,7 +5521,13 @@ const probAsk = (k, dev) => k === 'uno'
   ? `🎬 <b>¿Qué película o capítulo falla?</b>${dev ? `\n${PDEV[dev]}` : ''}\n\nEscríbeme aquí <b>en un solo mensaje</b>:\n\n🎞️ El título\n📺 Si es serie: temporada y capítulo\n⏱️ En qué minuto se para (si lo sabes)\n\n✏️ <i>Por ejemplo: «La casa de papel, temporada 2 capítulo 5, se para en el minuto 23»</i>\n\n📸 Si sale un error en pantalla, puedes mandar también <b>una foto</b> (con el clip 📎).`
   : `${k === 'sigue' ? '😕 <b>Vaya, lo sentimos.</b> Lo miramos nosotros.' : '💬 <b>Cuéntanos qué te pasa</b>'}${dev ? `\n${PDEV[dev]}` : ''}\n\n✏️ Escríbeme aquí <b>en un mensaje</b> qué te pasa${dev ? '' : ' y en qué aparato (tele, móvil…)'}.\n📸 Si sale un mensaje de error, mándame <b>una foto</b> de la pantalla (con el clip 📎).\n\nLo recibimos al momento 🙏` + (nightLine() ? '\n\n' + nightLine() : '');
 const FAULT_WHAT = { uno: '🎬 Falla una película o capítulo', sigue: '📶 Sigue sin ir bien (ya probó los pasos)', otro: '💬 Otro problema' };
-const faultKb = (f) => ({ inline_keyboard: [[{ text: '✅ Ya está arreglado: avisar al cliente', callback_data: 'fx:' + f.id }]] });
+const LEARN_QUIET = true; /* v608: el dueño no quiere un mensaje cada vez que la IA aprende sola: se ven en el panel y se cuentan en el resumen de la noche */
+const faultNick = (f) => { const c = db.clients.find((x) => x.id === f.clientId) || {}; const n = tkTgUser(c.telegram) || c.tgUser || ''; return n && /^[a-z][a-z0-9_]{3,}$/i.test(n) ? n : ''; };
+/* v609: respuestas rápidas al cliente desde el aviso de fallo (un toque y le llega) */
+const FQ = { m: ['👀 Lo miramos', (t) => `👀 <b>¡Gracias por avisar!</b>\n\nYa estamos mirando ${t ? `«${hEsc(t)}»` : 'lo que nos dices'}. Te escribimos por aquí en cuanto esté 🙏`],
+  s: ['📥 Se resube', (t) => `📥 <b>Lo estamos volviendo a subir</b>\n\n${t ? `«${hEsc(t)}» ` : ''}estará listo en unas horas. Te avisamos por aquí en cuanto lo tengas 🙌`],
+  d: ['🔄 Otro aparato', (t) => `🔄 <b>Por nuestra parte ${t ? `«${hEsc(t)}» ` : ''}se ve bien</b>\n\n¿Puedes probar en otro aparato (móvil o tele), o cerrar la app y abrirla otra vez?\n\nSi sigue igual, dínoslo y lo miramos 👍`] };
+const faultKb = (f) => ({ inline_keyboard: [[{ text: '✅ Ya está arreglado: avisar al cliente', callback_data: 'fx:' + f.id }], ...(f.chat ? [Object.entries(FQ).map(([k, v]) => ({ text: v[0], callback_data: `fxq:${f.id}:${k}` }))] : []), ...(f.chat ? [[{ text: '💬 Contestarle desde aquí', callback_data: 'fxr:' + f.id }, ...(faultNick(f) ? [{ text: '👤 Su Telegram', url: 'https://t.me/' + faultNick(f) }] : [])]] : [])] }); /* v608: contestar al cliente sin buscarlo en la agenda */
 /* ---------- v419: FICHA DEL FALLO de una película o serie: el bot pregunta TODO (qué título, temporada, qué capítulos exactos, qué le pasa y cuándo) y no acepta «me falla todo» ---------- */
 const cfWait = new Map(); // chat -> { step, kind, title, season, eps, what, when, dev, sid, at }
 const CF_WHAT = { tirones: '⏸️ Va a tirones o se queda cargando', corta: '✂️ Se corta y se sale', noinicia: '🚫 No empieza o da error', audio: '🔇 Sin sonido o desfasado', subs: '💬 Subtítulos que faltan o mal', idioma: '🗣️ Idioma equivocado', imagen: '🖼️ Se ve mal (pixelado o en negro)', otro: '✏️ Otra cosa' };
@@ -5904,6 +5910,38 @@ async function tkGrace(chat, list) {
   return tkSay(chat, `✅ ¡Listo${name ? ', ' + name : ''}! Te he dado <b>24 horas de cortesía</b> 🌙 Tu cuenta ya funciona otra vez${err ? ' (si tarda un poco en ir, cierra la app y ábrela)' : ''}.\n\nMañana, cuando te venga bien, renuévala y listo. Si la renuevas, <b>no pierdes ningún día</b> 😉`, tkKb([[tkB('💳 Renovar ya', 'renovar')], [tkB('🏠 Menú', 'menu')]]), true);
 }
 /** Revisa y resetea en el servidor las cuentas del cliente (usuario, contraseña, contenido, pantallas, bloqueos) */
+/** v597: prueba DE VERDAD con la cuenta del cliente (como hace el dueño con Moonfin): entra con su usuario y contraseña
+   y arranca un trocito de una peli. Si va, la cuenta y el servidor están bien: el fallo es su aparato o su app. */
+async function acctPlayTest(c) {
+  const s = serverOf(c);
+  if (DEMO || !s || ['plex', 'iptv', 'jellyfin'].includes(s.kind) || !c.password || !c.embyName || !s.url) return { skip: true };
+  const base = String(s.url).replace(/\/+$/, '') + '/emby', dev = 'panel-test-' + c.id, t0 = Date.now();
+  const auth = `MediaBrowser Client="Prueba del panel", Device="Prueba del panel", DeviceId="${dev}", Version="1.0"`;
+  let tok = '', uid = '';
+  try {
+    const r = await fetch(`${base}/Users/AuthenticateByName`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Emby-Authorization': auth, Authorization: auth, 'User-Agent': 'Mozilla/5.0 (Concha panel)' }, body: JSON.stringify({ Username: c.embyName, Pw: c.password }), signal: AbortSignal.timeout(15000) });
+    if (r.status === 401) return { ok: false, step: 'login', why: 'el servidor no acepta su usuario y contraseña' };
+    if (!r.ok) return { ok: false, step: 'login', why: `el servidor ha contestado ${r.status} al entrar` };
+    const j = await r.json(); tok = j.AccessToken || ''; uid = (j.User && j.User.Id) || ''; if (!tok || !uid) return { ok: false, step: 'login', why: 'el servidor no ha dado permiso para entrar' };
+    const H = { 'X-Emby-Token': tok, 'X-Emby-Authorization': auth + `, Token="${tok}"`, 'User-Agent': 'Mozilla/5.0 (Concha panel)', Accept: 'application/json' };
+    const li = await fetch(`${base}/Users/${uid}/Items?Recursive=true&IncludeItemTypes=Movie,Episode&Limit=6&SortBy=Random&Fields=MediaSources&HasMediaSources=true`, { headers: H, signal: AbortSignal.timeout(15000) });
+    const items = li.ok ? ((await li.json()).Items || []) : [];
+    const it = items.find((x) => Array.isArray(x.MediaSources) && x.MediaSources.length) || items[0];
+    if (!it) return { ok: false, step: 'items', why: 'entra, pero no ve ninguna peli ni serie (sus bibliotecas están vacías)' };
+    const ms = (it.MediaSources && it.MediaSources[0]) || {};
+    const sr = await fetch(`${base}/Videos/${it.Id}/stream?static=true${ms.Id ? '&MediaSourceId=' + encodeURIComponent(ms.Id) : ''}&api_key=${encodeURIComponent(tok)}`, { headers: { ...H, Range: 'bytes=0-524287' }, signal: AbortSignal.timeout(20000) });
+    if (!sr.ok) return { ok: false, step: 'stream', why: `entra y ve el contenido, pero el vídeo no arranca (el servidor contesta ${sr.status})` };
+    let got = 0; const rd = sr.body.getReader(), tEnd = Date.now() + 12000;
+    while (got < 524288 && Date.now() < tEnd) { const { done, value } = await rd.read(); if (done) break; got += value.length; }
+    rd.cancel().catch(() => {});
+    if (got < 65536) return { ok: false, step: 'stream', why: 'entra, pero el vídeo se queda parado y casi no llega nada' };
+    return { ok: true, ms: Date.now() - t0, title: String(it.Name || '').slice(0, 60) };
+  } catch (e) { return { ok: false, step: 'net', why: /timeout|abort/i.test(e.message) ? 'el servidor tarda demasiado en contestar' : 'no se ha podido conectar con el servidor' }; }
+  finally {
+    if (tok) fetch(`${base}/Sessions/Logout`, { method: 'POST', headers: { 'X-Emby-Token': tok, 'X-Emby-Authorization': auth + `, Token="${tok}"` }, signal: AbortSignal.timeout(8000) }).catch(() => {});
+    setTimeout(() => emby(s, 'DELETE', `/Devices?Id=${encodeURIComponent(dev)}`).catch(() => {}), 1500); // que no se le quede «Prueba del panel» en sus aparatos
+  }
+}
 async function tkRepairRun(accs) {
   let fixed = 0, expired = 0, bad = 0, down = 0;
   for (const c of accs) {
@@ -5919,8 +5957,19 @@ async function tkRepairRun(accs) {
       });
     } catch (e) { if (e.embyStatus === 0 || /ECONN|timeout|responde/i.test(e.message)) down++; else bad++; }
   }
-  return { fixed, expired, bad, down };
+  // v597: después de resetearla, la pruebo de verdad con su usuario (como el dueño con Moonfin)
+  const play = { ok: 0, fail: 0, why: [] };
+  if (!down) for (const c of accs.slice(0, 3)) {
+    const left = c.demo ? (Date.now() < Date.parse(c.expiresAt) ? 1 : -1) : diffDays(c.expires, today()); if (left < 0 || c.off) continue;
+    const t = await acctPlayTest(c).catch(() => ({ skip: true })); if (t.skip) continue;
+    if (t.ok) play.ok++; else { play.fail++; play.why.push(`${c.embyName}: ${t.why}`); }
+    await lock(async () => { c.playTest = { at: new Date().toISOString(), ok: !!t.ok, ...(t.why ? { why: t.why } : {}) }; addLog('aviso', c, t.ok ? '▶️ Prueba real con su usuario: entra y la peli arranca bien (el fallo es su aparato o su app)' : `⚠️ Prueba real con su usuario: ${t.why}`, null); saveDb(); });
+    if (!t.ok) notifyStaff('quality', `⚠️ Prueba real de la cuenta ${c.panelName} (${c.embyName}) · ${(serverOf(c) || {}).name}: ${t.why}. Míralo tú.`);
+  }
+  return { fixed, expired, bad, down, play };
 }
+/** v597: lo que le digo cuando su cuenta entra y reproduce bien desde aquí (lo que hizo el dueño con Aini) */
+const tkPlayOkTxt = (name, fixed) => `✅ <b>He probado tu cuenta desde aquí${name ? ', ' + name : ''}</b>${fixed ? ' (y la he reseteado por si acaso)' : ' y la he reseteado por si acaso'}: <b>entra a la primera y las pelis arrancan perfectas</b> 🎬\n\nAsí que tu cuenta y el servidor van bien: el fallo está en <b>el aparato o la app</b> 🙏\n\n<blockquote>1️⃣ <b>Prueba en otro aparato</b> (el móvil, otra tele o el ordenador): verás que va.\n2️⃣ En el aparato que falla, <b>cierra sesión</b> y entra otra vez con tu usuario y contraseña.\n3️⃣ Si sigue igual, <b>desinstala la app y vuelve a instalarla</b> (en Fire TV, mejor <b>Moonfin</b>).\n4️⃣ Apaga el aparato y el router 30 segundos.</blockquote>\n\n¿Me dices qué tal? 👇`;
 const tkFixAccs = (list) => list.map((x) => db.clients.find((y) => y.id === x.id)).filter((x) => x && x.status !== 'trash' && !x.buyPend && serverOf(x) && serverOf(x).kind !== 'iptv');
 /** v404: «no me va», «se corta»…: antes de nada reparo y reseteo su cuenta yo solo.
    Devuelve 'stop' si ya le he contestado (servidor caído, caducada o arreglada) o 'go' para seguir con los pasos */
@@ -5930,10 +5979,16 @@ async function tkAutoFix(chat, list, next = 'pb:cortes') {
   tkFixAt.set(chat, Date.now());
   await tkSay(chat, `🔧 <b>Tu cuenta va a ser reparada${name ? ', ' + name : ''}</b>\n\nLa estoy revisando y reseteando en el servidor ahora mismo… ⏳ <b>Espera 1 minuto</b> y ahora te digo 🙏`, null, true);
   tgTyping(chat);
-  const { fixed, expired, bad, down } = await tkRepairRun(accs);
+  const { fixed, expired, bad, down, play } = await tkRepairRun(accs);
   botStat('talkFix', bestAcc(list));
+  if (!down && play && play.ok && !play.fail && !(expired && expired === accs.length)) { // v597: probada de verdad con su usuario y va → es su aparato o su app
+    if (fixed && animOn('fixed')) await tgAnim(chat, 'fixed').catch(() => {});
+    await tkSay(chat, tkPlayOkTxt(name, fixed), tkKb([[{ text: '✅ ¡Ya me funciona!', callback_data: 'pb:ok', style: 'success' }], [{ text: '😕 En otro aparato tampoco', callback_data: next }], [tkB('🏠 Menú', 'menu')]]), true);
+    return 'stop';
+  }
   if (down) { await tkSay(chat, `😕 El servidor no me contesta ahora mismo, así que <b>no es cosa tuya ni de tu aparato</b>. El equipo ya está avisado y te escribo aquí en cuanto vuelva ✅`, tkKb([[tkB('📡 Ver cómo está el servidor', 'servidor')], [tkB('🏠 Menú', 'menu')]]), true); return 'stop'; }
   if (expired && expired === accs.length) { await tkSay(chat, `He mirado tu cuenta${name ? ', ' + name : ''}: está bien, pero <b>ha caducado</b> ⏰ Por eso no te deja ver nada.\n\nSi la renuevas, funciona otra vez <b>al momento</b> 👇`, tkKb([[tkB('💳 Renovar', 'renovar', 'success')], [tkB('🏠 Menú', 'menu')]]), true); return 'stop'; }
+  if (play && play.fail && !play.ok) { await tkDone(chat, name, '🔍 He probado tu cuenta desde aquí y he visto algo raro en el servidor: no es cosa tuya ni de tu aparato. '); return 'stop'; } // v597
   if (fixed && !bad) {
     if (animOn('fixed')) await tgAnim(chat, 'fixed').catch(() => {}); // v571 · v573: también en tu chat privado
     await tkCard(chat, () => tkFixCard(name, fixed), `✅ <b>¡Tu cuenta ya está reparada${name ? ', ' + name : ''}!</b> Había ${fixed === 1 ? 'una cosa mal' : `${fixed} cosas mal`} y ya está todo bien 🙌\n\n⏳ <b>Espera 1 minuto y prueba otra vez:</b>\n<blockquote>1️⃣ Cierra la app del todo\n2️⃣ Ábrela otra vez\n3️⃣ Pon lo que estabas viendo 🍿</blockquote>\n¿Ya te va bien?`, tkKb([[{ text: '✅ ¡Ya funciona!', callback_data: 'pb:ok', style: 'success' }, { text: '😕 Sigue igual', callback_data: next }], [tkB('🏠 Menú', 'menu')]]), TK_FX.party);
@@ -6148,7 +6203,7 @@ async function tkFix(chat, list) {
   tkFixAt.set(chat, Date.now());
   await tkSay(chat, `🔧 <b>Tu cuenta va a ser reparada${name ? ', ' + name : ''}</b>\n\nLa estoy revisando y reseteando en el servidor ahora mismo… ⏳ <b>Espera 1 minuto</b> y ahora te digo 🙏`, null, true);
   tgTyping(chat);
-  const { fixed, expired, bad, down } = await tkRepairRun(accs);
+  const { fixed, expired, bad, down, play } = await tkRepairRun(accs);
   const kb = [[{ text: '✅ ¡Ya funciona!', callback_data: 'pb:ok', style: 'success' }, { text: '😕 Sigue igual', callback_data: 'pb:sigue' }], [tkB('🔑 Ver mis datos', 'datos'), tkB('🏠 Menú', 'menu')]];
   if (down) return tkSay(chat, `😕 El servidor no me contesta ahora mismo, así que no es cosa tuya ni de tu aparato. Ya está avisado el equipo${tkNight() ? ' y mañana a primera hora lo miran' : ''}.`, tkKb([[tkB('📡 Ver cómo está el servidor', 'servidor')], [tkB('🏠 Menú', 'menu')]]));
   if (expired && expired === accs.length) {
@@ -6156,6 +6211,8 @@ async function tkFix(chat, list) {
     return tkSay(chat, `He mirado tu cuenta${name ? ', ' + name : ''}: está bien, pero <b>ha caducado</b> ⏰ Por eso no te deja ver nada.\n\nSi la renuevas, funciona otra vez al momento 👇`, tkKb([[tkB('💳 Renovar', 'renovar')], ...(g ? [[{ text: '🌙 Pagar mañana (24 h de cortesía)', callback_data: 'tk:g' }]] : []), [tkB('🏠 Menú', 'menu')]]), true);
   }
   if (bad) return tkSay(chat, `He intentado arreglar tu cuenta, pero hay algo que tiene que mirar una persona 🙏 Ya lo tiene apuntado el equipo.`, tkKb([[{ text: '💬 Que lo mire una persona', callback_data: 'tk:h' }], [tkB('🏠 Menú', 'menu')]]));
+  if (play && play.ok && !play.fail) return tkSay(chat, tkPlayOkTxt(name, fixed), tkKb(kb), true); // v597: probada de verdad y va bien → es su aparato
+  if (play && play.fail && !play.ok) return tkDone(chat, name, '🔍 He probado tu cuenta desde aquí y he visto algo raro en el servidor: no es cosa tuya. ');
   const cap = fixed ? `✅ <b>¡Tu cuenta ya está reparada${name ? ', ' + name : ''}!</b> Había ${fixed === 1 ? 'una cosa mal' : `${fixed} cosas mal`} y ya está todo bien 🙌\n\n⏳ <b>Espera 1 minuto y prueba otra vez:</b>\n<blockquote>1️⃣ Cierra la app del todo\n2️⃣ Ábrela otra vez\n3️⃣ ¡A disfrutar! 🍿</blockquote>\n¿Ya te va?` : `✅ <b>Tu cuenta ya está revisada y reseteada${name ? ', ' + name : ''}</b> 🙂 Tu usuario y tu contraseña están bien.\n\n⏳ <b>Espera 1 minuto y prueba otra vez:</b>\n<blockquote>1️⃣ Cierra la app del todo\n2️⃣ Ábrela y entra con tus datos (los tienes en «🔑 Ver mis datos»)\n3️⃣ ¡A disfrutar! 🍿</blockquote>\n¿Ya te va?`;
   return tkCard(chat, () => tkFixCard(name, fixed), cap, tkKb(kb), fixed ? TK_FX.party : undefined);
 }
@@ -6211,6 +6268,7 @@ function tkIntent(raw, noIptv) {
   const n = tkNorm(raw), w = n.split(' ').filter(Boolean).length;
   if (!n) return { k: 'risa' }; // solo emojis
   if (/^((ja|je|ji|jo|ha|he)+j?|xd+|lol|jaj+a*|jej+e*)( (ja|je|xd)+)*$/.test(n)) return { k: 'risa' };
+  if (/\b(anadir|añadir|ampliar|aumentar|sumar|poner|meter|subir)( (me|le|una|un|otra|1|2|mas|mi|la|el))* (pantalla|pantallas|una pantalla mas|otra pantalla)\b|\b(una|otra|1) pantalla (mas|extra)\b|\bmas pantallas\b|\bampliar (mi |la )?cuenta\b|\bampliar(la)? a [234] pantallas\b|\bpara [34] personas\b/.test(n) && !/\b(cuantas pantallas|cuantos aparatos)\b/.test(n)) return { k: 'scrup' }; // v598: quiere añadir pantallas antes de renovar
   if (TK_MOONFIRE(n)) return { k: 'moonfire' }; // v586 (lo dijo el dueño): Fire TV (también los nuevos con Vega OS) o «Emby Premiere device limit» → Moonfin
   if (!noIptv && TK_IPTV.test(n)) return { k: 'iptv', alt: tkIntent(raw, true) }; // v455: pregunta por IPTV → al privado (alt = lo de siempre, para quien ya tiene IPTV)
   if (/\b(hablar|habla|hablo) con (alguien|una persona|una persona real|un humano|vosotros|usted|el equipo|soporte|el jefe|el encargado|el administrador)\b|\b(persona real|un humano|un agente|operador|atencion al cliente|me atienda alguien|que me llamen|llamame|quiero hablar)\b/.test(n)) return { k: 'human' };
@@ -6385,6 +6443,7 @@ function tkHuh(text, c) {
 /** El cliente ha escrito algo con sus palabras */
 async function botTalk(chat, list, text, msg) {
   const c = bestAcc(list), name = tkFirst(list), mid = msg && msg.message_id, from = (msg && msg.from) || {};
+  if (!tkInBiz() && nubeAsk(chat, from, text, false)) return; // v601: cliente de la nube que quiere pagar (por el bot)
   // está hablando con el equipo: se lo pasamos sin más (y un 👍 para que sepa que llegó)
   const hw = tkHuman.get(chat);
   if (hw && Date.now() - hw.at < 30 * 60000) {
@@ -6512,6 +6571,7 @@ async function botTalk(chat, list, text, msg) {
     case 'perfiles': return tkPerfiles(chat, list);
     case 'iptv': return tkIptv(chat, list, text, from);
     case 'cambiosrv': return tkCambioSrv(chat, list);
+    case 'scrup': { const acc = list.map((x) => db.clients.find((y) => y.id === x.id)).filter((x) => x && !x.demo && x.status === 'active'); if (!acc.length) { await intro('Te paso los precios 👇'); return botReply(chat, 'precios', list); } const off = scrUpOffer(bestAcc(acc)); return tkSay(chat, off.text, off.kb ? tkKb(off.kb) : null, true); } // v598
     case 'precios': await intro('Te paso los precios 👇'); return botReply(chat, 'precios', list);
     case 'guia': await intro('Te explico cómo ponerlo, paso a paso 👇'); return botReply(chat, 'guia', list);
     case 'aparatos': await intro('Mira, aquí ves tus pantallas 👇'); return botReply(chat, 'aparatos', list);
@@ -6784,6 +6844,9 @@ async function refBot(chat, c) {
   return tg('sendMessage', { chat_id: chat, text, parse_mode: 'HTML', disable_web_page_preview: true, reply_markup: kb });
 }
 /** v283/v374: «Invita a un amigo»: aplica el regalo (al que invita y al amigo nuevo). Lo usa el alta a mano y el alta automática del bot */
+/** v604: ¿la «otra cuenta» es de la misma persona? (su 2.ª cuenta comprada desde su bot, o el mismo Telegram) */
+const refSelf = (c, r) => !!(c && r && (c.buyExtraOf === r.id || c.refExtra || (c.tgChat != null && r.tgChat != null && String(c.tgChat) === String(r.tgChat)) || (c.tgUser && r.tgUser && String(c.tgUser) === String(r.tgUser))));
+const refUsedAcc = (c) => !!(c && (c.loginAt || c.seenAt) && String(c.loginAt || c.seenAt).slice(0, 10) >= String(c.createdAt || ''));
 function refApply(c, code, me, months) {
   const rc = refNow(), r = db.clients.find((x) => x.refCode === String(code || '').toUpperCase() && x.id !== c.id);
   if (!r || c.refBy) return null;
@@ -6795,7 +6858,8 @@ function refApply(c, code, me, months) {
       else if (rc.max && used >= rc.max && (c.refByNo = 'max')) addLog('edicion', r, `${c.panelName} se ha unido con su código, pero ya había invitado a ${rc.max === 1 ? '1 amigo' : rc.max + ' amigos'}: esta vez no hay regalo`, me);
       else {
         if (rc.newDays > 0) { c.expires = addDays(c.expires, rc.newDays); c.refGift = rc.newDays; addLog('edicion', c, `🎁 +${durText(rc.newDays)} de regalo por venir de parte de ${r.panelName}. Vence el ${c.expires}`, me); }
-        if (rc.days > 0 && !LIC_CLIENT && (c.buyExtraOf || c.refExtra) && !((Number(months) || 0) >= refMin())) { /* v465: solo «Otra cuenta» espera al mínimo; la invitación normal (y las promociones) da el regalo al momento */ c.refByWait = rc.days; addLog('edicion', r, `🎁 ${c.panelName} se ha unido con su código: su regalo (${durText(rc.days)}) llegará cuando su amigo contrate ${refMinTxt() || '1 mes o más'}`, me); } // v422
+        if (rc.days > 0 && !LIC_CLIENT && refSelf(c, r)) { c.refUseWait = rc.days; addLog('edicion', r, `🎁 Su ${c.buyExtraOf ? 'otra cuenta' : 'invitado'} ${c.panelName} es suya: el regalo de +${durText(rc.days)} le llega cuando empiece a usar esa cuenta (si no la usa, no hay regalo)`, me); } // v604: nada de regalos por cuentas que no se usan
+        else if (rc.days > 0 && !LIC_CLIENT && (c.buyExtraOf || c.refExtra) && !((Number(months) || 0) >= refMin())) { /* v465: solo «Otra cuenta» espera al mínimo; la invitación normal (y las promociones) da el regalo al momento */ c.refByWait = rc.days; addLog('edicion', r, `🎁 ${c.panelName} se ha unido con su código: su regalo (${durText(rc.days)}) llegará cuando su amigo contrate ${refMinTxt() || '1 mes o más'}`, me); } // v422
         else if (rc.days > 0) {
           if (!r.demo && r.status === 'active' && diffDays(r.expires, today()) >= 0) {
             r.expires = addDays(r.expires, rc.days); c.refByGift = rc.days; /* v394: lo que recibió quien invitó */
@@ -6812,6 +6876,7 @@ function refWaitPay(c, months, me) {
   if (!c || !c.refByWait || !c.refBy || (Number(months) || 0) < refMin()) return;
   const r = db.clients.find((x) => x.id === c.refBy), d = c.refByWait; delete c.refByWait;
   if (!r) return;
+  if (refSelf(c, r) && !refUsedAcc(c)) { c.refUseWait = d; addLog('edicion', r, `🎁 El regalo por su otra cuenta ${c.panelName} llega cuando empiece a usarla`, me); return; } // v604
   if (r.demo || r.status !== 'active' || diffDays(r.expires, today()) < 0) { c.refByNo = 'inactivo'; addLog('edicion', r, `${c.panelName} ha contratado, pero no se suman días: su cuenta no está activa`, me); return; }
   r.expires = addDays(r.expires, d); c.refByGift = d;
   addLog('edicion', r, `🎁 +${durText(d)} de regalo: su amigo ${c.panelName} ha contratado ${months} meses`, me);
@@ -6860,6 +6925,7 @@ async function refFree(chat, from) {
   if (mine.length) return botReply(chat, 'menu', mine);
   if (!r || !refAuto(r) || !refCanInvite(r) || !rc.on || !(rc.newDays > 0)) return sorry('😕 Esta invitación ya no está activa. Aun así puedes probar o darte de alta 👇');
   if (used) return sorry('😊 Ya activaste tu regalo de invitación antes. Si quieres seguir, puedes darte de alta 👇');
+  if (promoAbuser(uid, from && from.username)) { notifyStaff('payments', `🏷️ ${[from && from.first_name, from && from.username ? '@' + from.username : ''].filter(Boolean).join(' ')} ha intentado usar otra promoción: ya usó una y no renovó. No se la he dado.`); return sorry('😊 Ya disfrutaste de una promoción antes. Si quieres seguir, puedes darte de alta 👇'); } // v603
   if (rc.max && refUsed(r, rc) >= rc.max) return sorry(`😕 ${hEsc(String(r.panelName).split(/\s+/)[0])} ya ha invitado a ${rc.max === 1 ? 'su amigo' : 'todos sus amigos'} de esta promoción. Aun así puedes probar o darte de alta 👇`);
   if (refFreeBusy.has(uid)) return; refFreeBusy.add(uid);
   try {
@@ -7116,7 +7182,7 @@ async function botReply(chat, kind, list) {
     }
     if (devKeys.size > 3000) for (const [k, v] of devKeys) if (Date.now() - v.at > 3600000) devKeys.delete(k);
     const tip = kb.length ? '\n\n🔒 <i>¿No reconoces alguno? Ciérralo con su botón y pídenos una contraseña nueva.</i>' : '';
-    kb.push([{ text: '🔄 Actualizar', callback_data: 'bm:aparatos' }, { text: '➕ Más pantallas', callback_data: 'bm:precios' }], [{ text: '🏠 Menú', callback_data: 'bm:menu' }]);
+    kb.push([{ text: '🔄 Actualizar', callback_data: 'bm:aparatos' }, { text: '➕ Más pantallas', callback_data: 'su:o' }], [{ text: '🏠 Menú', callback_data: 'bm:menu' }]);
     return send(parts.join('\n\n— — —\n\n') + tip, { inline_keyboard: kb }, true);
   }
   if (kind === 'precios') {
@@ -7230,6 +7296,21 @@ async function sleepyTick() {
     await tg('sendMessage', { chat_id: c.tgChat, parse_mode: 'HTML', text: `👋 ¡Hola${first && first !== 'Cliente' ? ', ' + hEsc(first) : ''}! ¿Qué tal tu primer día en ${hEsc(botName())}? 😊\n\n<b>¿Ya lo tienes funcionando?</b>`, reply_markup: { inline_keyboard: [[{ text: '✅ Sí, todo perfecto', callback_data: 'bf:ok' }], [{ text: '📲 Ayuda para instalarlo', callback_data: 'bm:guia' }], [{ text: '🛠️ Me da problemas', callback_data: 'pb:cortes' }]] } }).catch(() => {});
     addLog('aviso', c, 'El bot le ha preguntado si ya lo tiene funcionando (compró solo desde el bot)', null);
     lock(async () => saveDb()).catch(() => {});
+  }
+  { // v609: cuenta nueva que a los 3 días no ha entrado nunca → UNA vez: «¿te ayudamos a instalarlo?»
+    const ne = db.settings.grow.noEntry || {}, nd = Number(ne.days) || 3;
+    if (ne.on !== false) for (const c of db.clients.filter((x) => x.tgChat && !x.demo && x.status === 'active' && !x.off && !x.noEntryAt && !x.seenAt && !x.loginAt && !x.sdIn && !cliTv(x) && !cliPx(x) && x.createdAt && diffDays(today(), String(x.createdAt).slice(0, 10)) >= nd && diffDays(today(), String(x.createdAt).slice(0, 10)) <= 14).slice(0, 10)) {
+      if (c.noEntryAt) continue; /* ya se le mandó por otra cuenta suya en esta vuelta */
+      if (c.sleepAt && Date.now() - Date.parse(c.sleepAt) < 3 * 86400000) continue; // ni junto a otro mensaje del bot
+      if (c.buyFollow && Date.now() - Date.parse(c.buyFollow) < 24 * 3600000) continue;
+      c.noEntryAt = c.sleepAt = new Date().toISOString(); botStat('sleepy', c);
+      for (const o of db.clients) if (o !== c && String(o.tgChat) === String(c.tgChat) && !o.noEntryAt) o.noEntryAt = c.noEntryAt; /* un solo mensaje por persona */
+      const first = String(c.panelName || '').split(/\s+/)[0];
+      await tg('sendMessage', { chat_id: c.tgChat, parse_mode: 'HTML', text: `👋 <b>¡Hola${first && first !== 'Cliente' ? ', ' + hEsc(first) : ''}!</b>\n\nHemos visto que todavía no has podido entrar en ${hEsc(botName())} 😊\n\n¿Te ayudamos a ponerlo en marcha? En 2 minutos lo tienes. <b>Toca lo que necesitas</b> 👇`, reply_markup: SL_KB })
+        .catch((e) => { if (/blocked|chat not found|deactivated/i.test(e.message)) delete c.tgChat; });
+      addLog('aviso', c, '📲 El bot le ha ofrecido ayuda para instalarlo (a los días de darse de alta no había entrado nunca)', null);
+      lock(async () => saveDb()).catch(() => {});
+    }
   }
   const g = db.settings.grow.sleepy; if (!g.on) return;
   const days = g.days || 7, t = today(), lim = days * 86400000;
@@ -7388,6 +7469,14 @@ async function botCallback(cq) {
     const mine = db.clients.filter((c) => tkIsMine(c, chat));
     const r = pricesMsg(bestAcc(mine) || { id: 0, ownerId: (ownerUser() || {}).id, screens: 1, demo: true }, 0, chat); if (!r) return; // v383: el mismo mensaje de tarifas
     return priceSend(chat, r).catch(() => {}); // v473: en imagen, como un mensaje nuevo
+  }
+  if (data === 'su:o' || data === 'su:no' || data.startsWith('su:g:')) { // v598: añadir pantallas antes de renovar
+    const mine = db.clients.filter((c) => tkIsMine(c, chat) && !c.demo && c.status === 'active');
+    if (data === 'su:no') return tg('sendMessage', { chat_id: chat, text: '👍 ¡Sin problema! Si algún día necesitas más pantallas, aquí estoy 😊' });
+    if (data.startsWith('su:g:')) { const c = mine.find((x) => x.id === Number(data.slice(5))); if (!c) return; try { const i = await scrUpGift(c, null); if (cq.message && cq.message.message_id) tg('editMessageReplyMarkup', { chat_id: chat, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {}); return tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: `✅ <b>¡Ya la tienes!</b> Ahora puedes ver en <b>${i.to} pantallas</b> a la vez 📺\n\nCuando renueves, se renueva con ${i.to} pantallas. ¡Gracias por estar con nosotros! ❤️` }); } catch (e) { return tg('sendMessage', { chat_id: chat, text: '😕 Ahora mismo no he podido añadirla. Ya lo tiene el equipo y te escribimos.' }).then(() => notifyStaff('payments', `⚠️ No se pudo regalar la pantalla a ${c.panelName}: ${e.message}`)); } }
+    if (!mine.length) return botReply(chat, 'precios', db.clients.filter((c) => tkIsMine(c, chat)));
+    const c = bestAcc(mine), off = scrUpOffer(c);
+    return tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', disable_web_page_preview: true, text: off.text, ...(off.kb ? { reply_markup: { inline_keyboard: off.kb } } : {}) });
   }
   if (data.startsWith('bm:')) { // botones del menú del cliente
     const k = data.slice(3), mine = db.clients.filter((c) => tkIsMine(c, chat));
@@ -7615,6 +7704,34 @@ Abre el email de Plex y pulsa <b>«Aceptar»</b>. Mira también en Spam 😉` })
     const was = f.status === 'done';
     if (!was) await lock(async () => faultFix(f, { name: who, id: null, role: 'group' }));
     return tg('editMessageText', { chat_id: chat, message_id: cq.message.message_id, parse_mode: 'HTML', disable_web_page_preview: true, text: (f.gText || '🛠️ Fallo') + `\n\n<b>${was ? '✅ Ya estaba arreglado' : `✅ Arreglado por ${hEsc(who)} · cliente avisado`}</b>`, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+  }
+  if (data.startsWith('nbp:')) { // v609: «Es de Méndez»: pago en USDC sin la página
+    const u = db.users.find((x) => !x.disabled && x.role === 'super' && userChats(x).includes(chat)); if (!u) return;
+    const [, tk, nid, mk] = data.split(':'), st = (db.nubeStray || []).find((x) => x.tx.slice(2, 14) === tk);
+    if (!st || st.done) return tg('sendMessage', { chat_id: chat, text: 'Este pago ya estaba resuelto ✅' }).catch(() => {});
+    if (nid === 'no') { await lock(async () => { st.done = 'no'; db.usdcStray = [{ tx: st.tx, amount: st.val, token: st.tok, at: st.at }, ...(db.usdcStray || [])].slice(0, 50); saveDb(); }); return tg('sendMessage', { chat_id: chat, text: '👍 Vale. Lo dejo en Dinero › Cobro a clientes › «Pagos por confirmar».' }).catch(() => {}); }
+    const n = (nubeDb().list || []).find((x) => String(x.id) === nid); if (!n) return;
+    await lock(async () => { st.done = n.id; if (/^0x[0-9a-f]{40}$/.test(st.w || '')) n.wallets = [...new Set([st.w, ...(n.wallets || [])])].slice(0, 5);
+      const o = { id: 'N' + Date.now().toString(36).toUpperCase() + crypto.randomBytes(2).toString('hex').toUpperCase(), kind: 'nube', nubeId: n.id, user: n.name, month: mk, amount: nubeTot(n), currency: 'EUR', method: 'usdc', status: 'pending', created: new Date().toISOString(), usdc: { tx: st.tx, got: st.val, token: st.tok, micro: st.val, by: u.name } };
+      db.orders.push(o); await nubePaid(o, `${st.tok} por Polygon, confirmado por ${u.name} (${st.tx.slice(0, 10)}…)`); saveDb(); });
+    return;
+  }
+  if (data.startsWith('fxq:')) { // v609: respuesta rápida
+    const [, id, k] = data.split(':'), u = db.users.find((x) => !x.disabled && userChats(x).includes(chat)), f = db.faults.find((x) => x.id === id), q = FQ[k];
+    if (!u || !f || !f.chat || !q) return;
+    const vis = visibleOwners(u); if (vis && !vis.has(f.ownerId)) return;
+    const text = q[1](f.cf && f.cf.title), to = [f.chat, ...(f.watch || [])].filter((x, i, a) => x && a.findIndex((y) => String(y) === String(x)) === i);
+    let ok = 0; for (const ch of to) { try { await tg('sendMessage', { chat_id: ch, parse_mode: 'HTML', text }); ok++; tkHuman.set(ch, { at: Date.now(), cid: f.clientId }); } catch { /* bloqueado */ } }
+    await lock(async () => { f.qr = [...(f.qr || []), { k, at: new Date().toISOString(), by: u.name }]; const c = db.clients.find((x) => x.id === f.clientId); if (c) addLog('aviso', c, `${u.name} le ha contestado al fallo: «${q[0]}»`, u); saveDb(); });
+    return tg('sendMessage', { chat_id: chat, text: ok ? `✅ Enviado a ${f.name || 'el cliente'}${to.length > 1 ? ` y ${to.length - 1} más con el mismo fallo` : ''}: «${q[0].replace(/^\S+\s/, '')}»` : `⚠️ No se lo he podido mandar a ${f.name || 'el cliente'} (quizá ha bloqueado el bot).` }).catch(() => {});
+  }
+  if (data.startsWith('fxr:')) { // v608: «Contestarle desde aquí»: le escribes contestando a este mensaje y se lo manda el bot
+    const u = db.users.find((x) => !x.disabled && userChats(x).includes(chat)), f = db.faults.find((x) => x.id === data.slice(4));
+    if (!u || !f || !f.chat) return;
+    const vis = visibleOwners(u); if (vis && !vis.has(f.ownerId)) return;
+    const r = await tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: `✏️ <b>Contesta a ESTE mensaje</b> (mantenlo pulsado → Responder) y se lo mando a <b>${hEsc(f.name || 'el cliente')}</b> por el bot.\n\nSi te contesta, te llega aquí.`, reply_markup: { force_reply: true, input_field_placeholder: 'Tu respuesta para ' + String(f.name || 'el cliente').slice(0, 30) } }).catch(() => null);
+    if (r && r.message_id) { tkRelay.set(`${chat}:${r.message_id}`, { to: f.chat, cid: f.clientId, at: Date.now(), q: String(f.text || '').slice(0, 300) }); saveDb(); }
+    return;
   }
   if (data.startsWith('fx:')) { // v356: «Ya está arreglado» desde el aviso de Telegram
     const u = db.users.find((x) => !x.disabled && userChats(x).includes(chat)), f = db.faults.find((x) => x.id === data.slice(3));
@@ -8486,7 +8603,7 @@ route('POST', '/api/clients/:id/renew', '*', ({ me, params, body }) => lock(asyn
   // Si aun no ha vencido se suma a su fecha; si ya vencio o era una demo, cuenta desde hoy
   const base = renewBase(c, t); // v404: si tenía las 24 h de cortesía, no se regalan al renovar
   const before = { expires: c.expires, status: c.status, screens: c.screens, quality: c.quality, demo: c.demo, expiresAt: c.expiresAt, off: c.off, lastMonths: c.lastMonths };
-  c.expires = addMonths(base, plan.months);
+  c.expires = addMonths(base, plan.months); c.renewN = (c.renewN || 0) + 1; c.renewAt = new Date().toISOString(); // v603
   c.screens = plan.screens; c.quality = plan.quality; c.lastMonths = plan.months; c.demo = false; delete c.expiresAt; delete c.off; delete c.offBy; // renovar la vuelve a activar
   try { await grantAccess(c); }
   catch (e) { Object.assign(c, before); if (before.expiresAt === undefined) delete c.expiresAt; if (before.off === undefined) delete c.off; throw e; }
@@ -10663,6 +10780,7 @@ route('PUT', '/api/grow', SUPER, ({ me, body }) => lock(async () => {
   if (b.autoReq) g.autoReq.on = !!b.autoReq.on; // v357
   if (b.talk && !LIC_CLIENT && Array.isArray(b.talk.reqOff)) g.talk.reqOff = b.talk.reqOff.map(Number).filter((id) => db.servers.some((x) => x.id === id));
   if (b.talk && !LIC_CLIENT) { g.talk.on = !!b.talk.on; if (b.talk.night !== undefined) db.settings.nightReport = !!b.talk.night; if (b.talk.grace !== undefined) g.talk.grace = !!b.talk.grace; } // v404 (solo tu panel)
+  if (b.noEntry) g.noEntry.on = !!b.noEntry.on; // v609
   if (b.sleepy) { g.sleepy.on = !!b.sleepy.on; if ([5, 7, 10, 14].includes(Number(b.sleepy.days))) g.sleepy.days = Number(b.sleepy.days); }
   if (b.wrap) { g.wrap.on = !!b.wrap.on; if ([3, 5, 7].includes(Number(b.wrap.days))) g.wrap.days = Number(b.wrap.days); }
   addLog('ajustes', null, 'Ajustes de «Crecer» cambiados', me);
@@ -11032,7 +11150,7 @@ function nightWindow() {
 function nightReport() {
   const w = nightWindow(), inW = (t) => { const x = Date.parse(t || ''); return x >= w.start && x < w.end; };
   const logs = db.log.filter((l) => inW(l.ts)), n = (t) => logs.filter((l) => l.type === t).length;
-  const paid = (db.orders || []).filter((o) => o.status === 'paid' && inW(o.paidAt));
+  const paid = (db.orders || []).filter((o) => o.status === 'paid' && inW(o.paidAt) && !nubeSide(o)); // v610
   const sums = {}; for (const o of paid) sums[o.currency || 'EUR'] = (sums[o.currency || 'EUR'] || 0) + (Number(o.amount) || 0);
   const money = Object.entries(sums).map(([cur, v]) => `${v.toFixed(2).replace('.', ',')} ${cur === 'EUR' ? '€' : cur}`).join(' + ');
   const reqs = (db.requests || []).filter((r) => inW(r.at));
@@ -11045,6 +11163,7 @@ function nightReport() {
     n('reparada') && `🛠️ Cuentas reparadas solas: <b>${n('reparada')}</b>`,
     n('demo') && `🎁 Demos: <b>${n('demo')}</b>`,
     reqs.length && `📝 Peticiones nuevas: <b>${reqs.length}</b>`,
+    (() => { const k = (db.aiKnow || []).filter((x) => x.src === 'auto' && Date.now() - Date.parse(x.at || 0) < 86400000).length; return k ? `🧠 La IA aprendió sola: <b>${k}</b> (las ves en el panel, en «Lo que la IA debe saber»)` : ''; })(), /* v608 */
   ].filter(Boolean);
   const todo = [
     ...claims.slice(0, 5).map((l) => `• ${hEsc(l.client || '?')} dice que ya ha pagado: compruébalo`),
@@ -11111,6 +11230,7 @@ function bizMsg0(m, jobs, again, held) {
   }
   if (!held && typeof m.text === 'string' && m.text.trim() && !m.text.trim().startsWith('/')) { x.lastTxt = (x.lastTxt && now - (x.lastTxtAt || 0) < 120000 ? x.lastTxt + ' ' : '') + m.text.trim().slice(0, 300); x.lastTxtAt = now; } // v491
   if (m.from && m.from.is_bot) return;
+  if (!held && !again && typeof m.text === 'string' && !LIC_CLIENT && !(x.ownerAt && now - x.ownerAt < 20 * 60000) && nubeAsk(k, m.from, m.text, true)) { x.lastBot = now; return; } // v601: cliente de la nube que quiere pagar
   if (!held && !again && typeof m.text === 'string' && !LIC_CLIENT && ((x.muteUntil && x.muteUntil > now) || (x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000))) aiHistHuman(k, 'user', m.text); // v595: mientras hablas tú, la IA también apunta lo que dice el cliente
   if ((m.voice || m.audio) && !m.text && tkOn() && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000) && aiAudioKey()) { // v475: audio en tu chat privado → texto → como si lo hubiera escrito
     const tb = tkBizClients(m.chat.id, m.from);
@@ -12615,7 +12735,7 @@ route('GET', '/api/income', STAFF, ({ req }) => {
     }
   }
   // v392: lo cobrado online y sus comisiones (tu Stripe/PayPal/cripto; no los de los vendedores)
-  for (const o of db.orders) { if (o.status !== 'paid' || !o.paidAt || o.vendorId) continue; const m = localDate(new Date(o.paidAt)).slice(0, 7), bm = byMonth[m]; if (!bm) continue; bm.online = (bm.online || 0) + (o.amount || 0); bm.fees = (bm.fees || 0) + (o.fee !== undefined ? o.fee : feeEst(o)); if (o.partnerId) { const pn = (db.users.find((u) => u.id === o.partnerId) || {}).name || 'socio'; bm.pt = bm.pt || {}; bm.pt[pn] = r2((bm.pt[pn] || 0) + (o.amount || 0)); } /* v399 */ }
+  for (const o of db.orders) { if (o.status !== 'paid' || !o.paidAt || o.vendorId || nubeSide(o)) continue; const m = localDate(new Date(o.paidAt)).slice(0, 7), bm = byMonth[m]; if (!bm) continue; bm.online = (bm.online || 0) + (o.amount || 0); bm.fees = (bm.fees || 0) + (o.fee !== undefined ? o.fee : feeEst(o)); if (o.partnerId) { const pn = (db.users.find((u) => u.id === o.partnerId) || {}).name || 'socio'; bm.pt = bm.pt || {}; bm.pt[pn] = r2((bm.pt[pn] || 0) + (o.amount || 0)); } /* v399 */ }
   const pending = db.clients.filter((c) => c.paid === false && c.status !== 'trash');
   const vendors = db.users.map((u) => {
     const r = byUser.get(u.id) || row();
@@ -12723,7 +12843,7 @@ route('GET', '/api/pay', '*', ({ me }) => {
   const out = { canBuy: canBuy(me), methods, price, currency: cur, min: c.min, own: Number(me.creditPrice) > 0, tiers: Number(me.creditPrice) > 0 ? [] : priceTiers(), packs: (db.settings.creditPacks || []).map((p, i) => ({ i, name: p.name, credits: p.credits, fixed: Number(p.price) > 0, amount: buyAmount(me, p.credits, p) })), orders: mine };
   if (me.role === 'super') {
     out.cfg = { stripe: { on: c.stripe.on, hasKey: !!c.stripe.key, test: /^sk_test_/.test(c.stripe.key), hasWh: !!c.stripe.whsec }, nowpay: { on: c.nowpay.on, hasKey: !!c.nowpay.key, hasIpn: !!c.nowpay.ipn }, usdc: { on: !!c.usdc, ready: !!usdcOk() }, min: c.min };
-    out.all = db.orders.filter((o) => o.kind !== 'client').slice(0, 100).map(pubOrder);
+    out.all = db.orders.filter((o) => o.kind !== 'client' && !nubeSide(o)).slice(0, 100).map(pubOrder); // v610
   }
   return out;
 });
@@ -13028,6 +13148,7 @@ async function mpDecide(o, ok, u, chat) {
     await cpPaid(o, `confirmado por ${u.name}`);
     saveDb();
     if (o.group) return `✅ Confirmado. Ya están renovadas sus ${o.group.length} cuentas (${o.group.map((g) => g.name).join(', ')}) y le ha llegado el recibo de cada una.`; // v576
+    if (c && o.scrUp) return `✅ Confirmado. ${c.panelName} ya tiene ${o.scrUp.to} pantallas hasta el ${rcFmtD(c.expires)} (se lo he dicho por Telegram).`; // v598
     return c ? `✅ Confirmado. La cuenta de ${c.panelName} ya está renovada hasta el ${rcFmtD(c.expires)} y le ha llegado su recibo.` : '✅ Confirmado.';
   }
   o.status = 'rejected'; o.rejectedBy = u.name; o.rejectedAt = new Date().toISOString();
@@ -13069,6 +13190,81 @@ const cpReady = () => true; // cada cuenta lo decide cpCtx
 const subKey = (sub) => { if (!sub || !sub.vendorId) return db.payCfg.stripe.key; const u = db.users.find((x) => x.id === sub.vendorId); return u && u.clientPay && u.clientPay.key; };
 const orderKey = (o) => { if (o.partnerId) { const p = db.users.find((x) => x.id === o.partnerId); return p && p.partnerPay ? p.partnerPay.key : ''; } if (!o.vendorId) return db.payCfg.stripe.key; const u = db.users.find((x) => x.id === o.vendorId); return u && u.clientPay && u.clientPay.key; };
 /** Pago de un cliente confirmado: se renueva su cuenta una sola vez */
+/* ===== v603: 🏷️ clientes que entraron por una promoción (Black Friday…) =====
+   1) los marco y ves cuántos renuevan; 2) si no renuevan, UN último aviso a los 7 días de caducar y nada más;
+   3) quien ya usó una promoción y no renovó, no puede usar otra */
+function promoCfg() { const g = db.settings.promoWatch || (db.settings.promoWatch = {}); if (g.last === undefined) g.last = true; if (!g.days) g.days = 7; return g; }
+const isPromo = (c) => !!(c && (c.refFree || c.promoTag));
+const promoName = (c) => String(c.promoTag || (/^([^:]{2,40}): regalo por invitación/.exec(c.note || '') || [])[1] || (c.refFree ? 'Invitación' : '')).slice(0, 40);
+const promoRenewed = (c) => (c.renewN || 0) > 0 || db.orders.some((o) => o.clientId === c.id && o.status === 'paid' && !o.scrUp);
+/** ¿Esta persona ya usó una promoción y no renovó? (por su Telegram, su @usuario o su correo) */
+function promoAbuser(uid, username, email) {
+  const u = String(uid || ''), un = String(username || '').toLowerCase().replace(/^@/, ''), em = String(email || '').toLowerCase();
+  return db.clients.find((c) => isPromo(c) && !promoRenewed(c) && c.status !== 'active' && ((u && (String(c.tgUser || '') === u || String(c.tgChat || '') === u)) || (un && String(c.telegram || '').toLowerCase().replace(/^@/, '') === un) || (em && String(c.email || '').toLowerCase() === em))) || null;
+}
+async function refUseTick() { // v604: el regalo de la «otra cuenta» solo si de verdad la usa
+  let ch = false;
+  for (const c of db.clients) {
+    if (!c.refUseWait || !c.refBy) continue; const r = db.clients.find((x) => x.id === c.refBy), d = c.refUseWait;
+    if (!r) { delete c.refUseWait; ch = true; continue; }
+    if (refUsedAcc(c)) {
+      delete c.refUseWait; ch = true;
+      if (!r.demo && r.status === 'active' && diffDays(r.expires, today()) >= 0) { r.expires = addDays(r.expires, d); c.refByGift = d; addLog('edicion', r, `🎁 +${durText(d)} de regalo: ya está usando su otra cuenta ${c.panelName}`, null); if (r.tgChat) tg('sendMessage', { chat_id: r.tgChat, parse_mode: 'HTML', text: `🎉 <b>¡Gracias, ${hEsc(String(r.panelName).split(/\s+/)[0])}!</b>\n\nComo ya estás usando tu otra cuenta, te sumamos <b>${durText(d)}</b> de regalo. Ahora vence el ${String(r.expires).split('-').reverse().join('/')} 🙌` }).catch(() => {}); }
+      else { c.refByNo = 'inactivo'; addLog('edicion', r, `${c.panelName} ya se usa, pero no se suman días: su cuenta no está activa`, null); }
+    } else if (c.status !== 'active' || diffDays(today(), c.expires) > 0) {
+      delete c.refUseWait; c.refByNo = 'sinuso'; ch = true;
+      addLog('edicion', r, `🕵️ Sin regalo: su otra cuenta ${c.panelName} caducó sin usarse nunca`, null);
+      notifyStaff('payments', `🕵️ ${r.panelName}: su otra cuenta ${c.panelName} (${c.embyName}) ha caducado sin usarse nunca. No le he dado el regalo de +${durText(d)}.`);
+    }
+  }
+  if (ch) saveDb();
+}
+async function promoTick() {
+  if (LIC_CLIENT || SUPERSEDED) return; await refUseTick().catch((e) => console.error('Regalo otra cuenta:', e.message)); const g = promoCfg(); if (!g.last) return;
+  const h = Number(new Date().toLocaleString('en-GB', { hour: '2-digit', hour12: false, timeZone: process.env.TZ || 'Europe/Madrid' })); if (!process.env.TG_ANYTIME && (h < 11 || h >= 21)) return;
+  const t0 = today(), due = db.clients.filter((c) => isPromo(c) && !c.demo && !c.promoLast && !promoRenewed(c) && c.expires && diffDays(t0, c.expires) >= g.days && diffDays(t0, c.expires) <= g.days + 20 && (c.tgChat || bizClient(c.tgChat))).slice(0, 10);
+  for (const c of due) {
+    c.promoLast = new Date().toISOString(); saveDb();
+    const n0 = String(c.panelName || '').split(/\s+/)[0], name = /@|\d{3}/.test(n0) ? '' : hEsc(n0), url = siteBase() && cpEligible(c) ? cpLink(c) : '';
+    const html = `👋 ¡Hola${name ? ', ' + name : ''}!\n\nTu cuenta sigue guardada con todo lo que tenías 📺 Si quieres seguir viendo pelis y series, la reactivas en un momento 👇\n\nY si no, ¡gracias por probarnos! 😊`;
+    const kb = url ? { inline_keyboard: [[{ text: '🔄 Reactivar mi cuenta', url, style: 'success' }]] } : null;
+    let ok = false; try { await tg('sendMessage', { chat_id: c.tgChat, text: html, parse_mode: 'HTML', disable_web_page_preview: true, ...(kb ? { reply_markup: kb } : {}) }); ok = true; } catch { try { if (bizCn(c.tgChat)) { await bizSend(c.tgChat, html, kb, null, { whole: true }); ok = true; } } catch { /* nada */ } }
+    addLog('aviso', c, ok ? `🏷️ Último aviso de la promoción (${promoName(c)}): no renovó. Ya no se le escribe más` : `🏷️ No se le pudo mandar el último aviso de la promoción`, null);
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  if (due.length) saveDb();
+}
+/* ===== v598: ➕ añadir pantallas antes de renovar (la regla del dueño, caso Tanausú) =====
+   Cliente veterano y le quedan 60 días o menos → 1 pantalla más GRATIS hasta que renueve (al renovar ya paga con las nuevas).
+   Si le quedan más de 60 días (o no es veterano) → paga solo la parte proporcional de lo que le queda. */
+function scrUpCfg() { const g = db.settings.scrUp || (db.settings.scrUp = {}); if (g.on === undefined) g.on = true; if (!g.vetDays) g.vetDays = 180; if (!g.freeDays) g.freeDays = 60; return g; }
+function scrUpInfo(c, to) {
+  const g = scrUpCfg(); if (!g.on) return { ok: false, why: 'off' };
+  if (!c || c.demo || c.status !== 'active' || c.buyPend) return { ok: false, why: 'Esta cuenta no está activa: primero hay que renovarla.' };
+  const o = userById(c.ownerId); if (!o || !['super', 'admin'].includes(o.role)) return { ok: false, why: 'vendor' }; // los de revendedores: lo decide su revendedor
+  const days = diffDays(c.expires, today()); if (days < 1) return { ok: false, why: 'Tu cuenta caduca ya: mejor renuévala eligiendo las pantallas que quieras.' };
+  const ctx = cpCtx(c); if (!ctx) return { ok: false, why: 'nopay' };
+  const scrs = cpScreens(c, ctx), from = Number(c.screens) || 1, max = Math.max(...scrs, from); to = Number(to) || from + 1;
+  if (to <= from) return { ok: false, why: 'same' }; if (to > max || !scrs.includes(to)) return { ok: false, why: `Ya tienes el máximo de pantallas (${from}).` };
+  const p1 = (sc) => (cpOptions(c, ctx, sc).find((x) => x.m === 1) || {}).price, a = p1(from), b = p1(to); if (!a || !b || b <= a) return { ok: false, why: 'noprice' };
+  const gifted = (c.scrGifts || []).length > 0 || !!c.scrGiftFor, vet = !!c.paid && !!c.createdAt && diffDays(today(), c.createdAt) >= g.vetDays, free = vet && !gifted && !c.scrGiftAbuse && days <= g.freeDays; // v599: solo UNA vez por cliente
+  const perMonth = Math.round((b - a) * 100) / 100, price = Math.max(1, Math.round((b - a) * days / 30 * 100) / 100);
+  return { ok: true, from, to, days, vet, gifted, free, perMonth, price, cur: db.settings.currency || 'EUR' };
+}
+async function scrUpGift(c, by) {
+  const i = scrUpInfo(c); if (!i.ok || !i.free) throw new HttpError(400, 'Ahora mismo no se puede regalar la pantalla.');
+  await lock(async () => { c.screens = i.to; c.scrGiftFor = c.expires; c.scrGifts = [...(c.scrGifts || []), { at: new Date().toISOString(), from: i.from, to: i.to, until: c.expires, days: i.days, by: by ? by.username : 'bot' }].slice(-5); /* v599: lo recuerdo */ await applyState(c).catch((e) => console.error('Pantalla de regalo:', e.message)); addLog('cliente', c, `🎁 Pantalla de cortesía: de ${i.from} a ${i.to} pantallas hasta que renueve (${i.days} días). Al renovar ya se le cobra con ${i.to}`, by || null); saveDb(); });
+  notifyStaff('payments', `🎁 Le he regalado 1 pantalla a ${c.panelName} (${c.embyName}): ahora tiene ${i.to} hasta el ${c.expires.split('-').reverse().join('/')} (${i.days} días). Al renovar ya paga ${i.to} pantallas.`);
+  return i;
+}
+/** El mensaje con la oferta (bot, tu chat privado y la IA) */
+function scrUpOffer(c) {
+  const i = scrUpInfo(c), money = (v) => Number(v).toLocaleString('es-ES', { style: 'currency', currency: db.settings.currency || 'EUR' }), name = hEsc(String(c.panelName || '').split(/\s+/)[0]);
+  if (!i.ok) return { text: i.why && i.why.length > 12 ? `📺 ${i.why}` : `📺 Para añadir pantallas, al renovar eliges las que quieras en tu página de pago 😊`, kb: siteBase() && cpEligible(c) ? [[{ text: '💳 Renovar eligiendo pantallas', url: cpLink(c) }]] : null, i };
+  const until = c.expires.split('-').reverse().join('/');
+  if (i.free) return { i, text: `🎁 <b>¡Claro${name ? ', ' + name : ''}!</b> Como eres de los nuestros desde hace tiempo, <b>te pongo 1 pantalla más GRATIS</b> hasta que renueves (te quedan ${i.days} días) 🙌\n\nPasas de <b>${i.from}</b> a <b>${i.to} pantallas</b> al momento. Cuando renueves, ya se renueva con ${i.to} pantallas.\n\n¿Te la pongo?`, kb: [[{ text: `✅ Sí, pónmela`, callback_data: 'su:g:' + c.id, style: 'success' }], [{ text: 'No, gracias', callback_data: 'su:no' }]] };
+  return { i, text: `➕ <b>Pasar de ${i.from} a ${i.to} pantallas</b>\n\nHasta el <b>${until}</b> (te quedan ${i.days} días) solo pagas la parte que te queda: <b>${money(i.price)}</b>.\nSe pone al momento de pagar y, cuando renueves, ya se renueva con ${i.to} pantallas 😊`, kb: siteBase() ? [[{ text: `💳 Pagar ${money(i.price)}`, url: `${cpLink(c)}?up=${i.to}` }], [{ text: 'No, gracias', callback_data: 'su:no' }]] : null };
+}
 async function cpPaid(o, via) {
   if (o.status === 'paid') return false;
   if (o.group && !o.groupOf) { // v576: un pago para varias cuentas: cada una se renueva con su parte (y su recibo)
@@ -13087,6 +13283,13 @@ async function cpPaid(o, via) {
   o.status = 'paid'; o.paidAt = new Date().toISOString();
   db.receiptSeq = (db.receiptSeq || 0) + 1; o.num = `${o.paidAt.slice(0, 4)}-${String(db.receiptSeq).padStart(4, '0')}`; // nº de recibo
   if (!c) { o.note = 'La cuenta ya no existe'; notifyStaff('payments', `⚠️ Pago de cliente recibido (${o.amount.toFixed(2)} ${o.currency}) pero la cuenta ya no existe. Pedido ${o.id}.`); return true; }
+  if (o.scrUp) { // v598: solo añade pantallas hasta que renueve
+    const from = Number(c.screens) || 1; c.screens = o.scrUp.to; try { await applyState(c); } catch (e) { console.error('Pantallas pagadas:', e.message); }
+    addLog('cobro', c, `➕ Ha pagado ${o.amount.toFixed(2)} ${o.currency} por pasar de ${from} a ${o.scrUp.to} pantallas hasta el ${String(c.expires).split('-').reverse().join('/')} (${via})`, null);
+    notifyStaff('payments', `➕ ${c.panelName} (${c.embyName}) ha pagado ${o.amount.toFixed(2)} ${o.currency} por pasar de ${from} a ${o.scrUp.to} pantallas (${via}).`);
+    if (c.tgChat) setTimeout(() => tg('sendMessage', { chat_id: c.tgChat, parse_mode: 'HTML', text: `✅ <b>¡Listo! Ya tienes ${o.scrUp.to} pantallas</b> 📺\n\nHasta el ${String(c.expires).split('-').reverse().join('/')}. Cuando renueves, ya se renueva con ${o.scrUp.to} pantallas. ¡Gracias! 🙌` }).catch(() => {}), 1500);
+    return true;
+  }
   const t = today(), base = renewBase(c, t), prev = c.expires; // v404
   o.wasDemo = !!c.demo;
   const wasBuy = !!c.buyPend; // v358: comprada desde el bot sin prueba
@@ -13096,8 +13299,13 @@ async function cpPaid(o, via) {
   if (c.demo) for (const f of db.followups) if (f.clientId === c.id && f.status === 'pending') { f.status = 'bought'; f.doneAt = new Date().toISOString(); }
   if (o.subId) c.sub = { id: o.subId, months: o.months, screens: o.screens || c.screens || 1, vendorId: o.vendorId || null, status: 'active', since: new Date().toISOString(), inv: [] };
   const oldScr = wasBuy ? 0 : c.screens, sdEnd = c.selfDemo && c.demo && c.expiresAt ? Date.parse(c.expiresAt) : 0;
-  c.expires = addMonths(base, o.months); c.lastMonths = o.months; c.demo = false; c.status = 'active'; c.paid = true;
-  if (o.screens && [1, 2, 3, 4].includes(o.screens)) c.screens = o.screens; // eligió otras pantallas al pagar
+  c.expires = addMonths(base, o.months); c.lastMonths = o.months; c.demo = false; c.status = 'active'; c.paid = true; c.renewN = (c.renewN || 0) + 1; c.renewAt = new Date().toISOString(); /* v603 */
+  if (o.screens && [1, 2, 3, 4].includes(o.screens)) { // eligió otras pantallas al pagar
+    const gl = (c.scrGifts || [])[(c.scrGifts || []).length - 1]; // v599: ¿le regalamos una y ahora renueva con menos?
+    if (gl && o.screens < gl.to && !o.scrUp) { c.scrGiftAbuse = { at: new Date().toISOString(), had: gl.to, now: o.screens }; addLog('aviso', c, `⚠️ Le regalamos ${gl.to} pantallas y ha renovado con ${o.screens}. Ya no se le regalará ninguna más`, null); notifyStaff('payments', `⚠️ Ojo con ${c.panelName} (${c.embyName}): el ${String(gl.at).slice(0, 10).split('-').reverse().join('/')} le regalaste una pantalla (pasó a ${gl.to}) y ahora ha renovado con ${o.screens}. Ya no le regalo más pantallas: si pide otra, la paga.`); }
+    else if (gl && o.screens >= gl.to && !gl.kept) { gl.kept = new Date().toISOString(); addLog('aviso', c, `✅ Ha renovado con las ${o.screens} pantallas (la de regalo ya la paga)`, null); }
+    c.screens = o.screens;
+  }
   if (sdEnd && sdBonus() && Date.parse(o.paidAt) <= sdEnd + 10 * 60000) { o.bonusDays = sdBonus(); c.expires = addDays(c.expires, o.bonusDays); } // v301: compró durante la prueba: días de regalo
   delete c.expiresAt; delete c.off; delete c.offBy; delete c.hold; delete c.trashedAt; delete c.trashReason;
   try { await grantAccess(c); delete c.lastError; }
@@ -13345,12 +13553,38 @@ async function usdcRpc(method, params) {
   throw new Error('La red Polygon no responde ahora mismo' + (last ? ` (${String(last.message).slice(0, 80)})` : ''));
 }
 let usdcBusy = false;
+/* v609: cuotas de la nube que tocan ya (de 2 días antes a 10 después) y no están pagadas: se mira la cartera aunque no hayan abierto su página */
+function nubeOpenQuotas() {
+  try { if (!db.nube) return []; const nb = nubeDb(), now = new Date(), R = [];
+    for (const n of nb.list || []) { if (!n.on || !nubeTot(n)) continue; const due = Math.min(Number(n.day) || 1, 28);
+      for (const off of [0, 1]) { const dt = new Date(now.getFullYear(), now.getMonth() + off, due, 12), mk = nubeMonth(dt), dd = (now - dt) / 86400000;
+        if (n.start && mk < n.start) continue; if (dd < -2.1 || dd > 10) continue; const p = (n.pays || {})[mk] || {}; if (p.status === 'paid') continue; R.push({ n, mk }); } }
+    return R; } catch { return []; }
+}
+const lgFrom = (lg) => '0x' + String(((lg && lg.topics) || [])[1] || '').slice(-40).toLowerCase();
+function nubeWallet(id, lg) { try { const n = (nubeDb().list || []).find((x) => x.id === id), w = lgFrom(lg); if (n && /^0x[0-9a-f]{40}$/.test(w)) { n.wallets = [...new Set([w, ...(n.wallets || [])])].slice(0, 5); } } catch { /* nada */ } }
+async function nubeStray(tx, val, tok, lg) {
+  const open = nubeOpenQuotas(); if (!open.length) return false;
+  let rate = Number(usdcCfg().rate) || usdcRate.v || 0; if (!rate) { try { rate = (await usdcQuote(1, 'EUR')).rate; } catch { return false; } }
+  const got = Number(BigInt(val)) / 1e6, w = lgFrom(lg);
+  const cand = open.filter(({ n }) => { const want = nubeTot(n) * rate; return got >= want * 0.9 && got <= want * 1.1; }); // ±10 % (comisiones del exchange, cambio)
+  if (!cand.length) return false;
+  const mine = cand.filter(({ n }) => (n.wallets || []).includes(w));
+  if (mine.length === 1) { // misma cartera de siempre y la cantidad cuadra: se marca pagado solo
+    const { n, mk } = mine[0], o = { id: 'N' + Date.now().toString(36).toUpperCase() + crypto.randomBytes(2).toString('hex').toUpperCase(), kind: 'nube', nubeId: n.id, user: n.name, month: mk, amount: nubeTot(n), currency: 'EUR', method: 'usdc', status: 'pending', created: new Date().toISOString(), usdc: { tx, got: val, token: tok, micro: val, auto: 'cartera' } };
+    db.orders.push(o); await nubePaid(o, `${tok} por Polygon desde su cartera de siempre (${tx.slice(0, 10)}…)`); saveDb(); return true;
+  }
+  db.nubeStray = [{ tx, val, tok, w, at: new Date().toISOString(), c: cand.map(({ n, mk }) => [n.id, mk]) }, ...(db.nubeStray || [])].slice(0, 30); saveDb();
+  notifyStaff('payments', `🪙 Han llegado ${usdcFmt(val)} ${tok} a tu cartera sin pasar por la página de pago.\n\n¿Es la cuota de ${cand.map(({ n, mk }) => `${n.name} (${nubeMesTxt(mk)}, ${nubeEur(nubeTot(n))})`).join(' o de ')}? Toca quién es y lo marco pagado. La próxima vez que pague desde esa cartera, lo marco yo solo.\n\nhttps://polygonscan.com/tx/${tx}`,
+    { kb: { inline_keyboard: [...cand.slice(0, 4).map(({ n, mk }) => [{ text: `✅ Es de ${n.name} (${nubeMesTxt(mk)})`, callback_data: `nbp:${tx.slice(2, 14)}:${n.id}:${mk}` }]), [{ text: '❌ No es de ninguno', callback_data: `nbp:${tx.slice(2, 14)}:no` }]] } });
+  return true;
+}
 async function usdcWatch() {
   const ok = usdcOk(); if (!ok || usdcBusy || SUPERSEDED) return;
   const stale = db.orders.filter((o) => o.usdc && o.status === 'pending' && Date.now() - Date.parse(o.created) >= 48 * 3600000); // v317: los que nunca se pagaron, a caducados
   if (stale.length) await lock(async () => { for (const o of stale) { o.status = 'expired'; o.note = 'No llegó el pago en 48 h'; } saveDb(); });
   const open = db.orders.filter((o) => o.usdc && o.status === 'pending' && Date.now() - Date.parse(o.created) < 48 * 3600000);
-  if (!open.length) return; // solo se mira mientras hay pagos esperando
+  if (!open.length && !nubeOpenQuotas().length) return; // solo se mira mientras hay pagos esperando (o cuotas de la nube que tocan ya: v609)
   usdcBusy = true;
   try {
     const u = usdcCfg(), head = parseInt(await usdcRpc('eth_blockNumber', []), 16), safe = head - 6; // unos segundos de margen
@@ -13374,8 +13608,9 @@ async function usdcGot(lg) {
   await lock(async () => {
     const v = BigInt(val);
     const o = db.orders.find((x) => x.usdc && x.status === 'pending' && Date.now() - Date.parse(x.created) < 48 * 3600000 && v >= BigInt(x.usdc.micro) && v - BigInt(x.usdc.micro) < 1000n);
-    if (o) { o.usdc.tx = tx; o.usdc.got = val; o.usdc.token = tok; if (o.kind === 'client' ? await cpPaid(o, `pago en USDC por Polygon (${tx.slice(0, 10)}…)`) : o.kind === 'nube' ? await nubePaid(o, `USDC por Polygon (${tx.slice(0, 10)}…)`) : markPaid(o, 'USDC por Polygon')) saveDb(); return; }
+    if (o) { o.usdc.tx = tx; o.usdc.got = val; o.usdc.token = tok; if (o.kind === 'nube') nubeWallet(o.nubeId, lg); /* v609 */ if (o.kind === 'client' ? await cpPaid(o, `pago en USDC por Polygon (${tx.slice(0, 10)}…)`) : o.kind === 'nube' ? await nubePaid(o, `USDC por Polygon (${tx.slice(0, 10)}…)`) : markPaid(o, 'USDC por Polygon')) saveDb(); return; }
     if (v < 500000n) return; // menos de 0,50: ni se avisa
+    if (await nubeStray(tx, val, tok, lg)) return; // v609: ¿es la cuota de un cliente de la nube que pagó sin su página?
     db.usdcStray = [{ tx, amount: val, token: tok, at: new Date().toISOString() }, ...(db.usdcStray || [])].slice(0, 50); saveDb();
     notifyStaff('payments', `🪙 Han llegado ${usdcFmt(val)} ${tok} a tu cartera, pero no coinciden con ningún pago abierto (quizá el exchange del cliente le quitó la comisión).\n\nMira en Dinero › Cobro a clientes › «Pagos por confirmar» y confírmalo a mano si sabes de quién es.\n\nhttps://polygonscan.com/tx/${tx}`);
   });
@@ -13400,6 +13635,7 @@ function nubeDb() {
     if (!nbm.list.some((x) => /j82caballero/i.test(x.tgUser || ''))) nbm.list.push({ id: 'n4', name: 'j82caballero', tgUser: 'j82caballero', tgId: null, items: [['Nube (1 servidor)', 100], ['Mantenimiento', 30]], day: 15, on: true, key: kk(), pays: {}, created: new Date().toISOString(), cond: 'Acuerdo Amistoso de Servicio 🤝☁️\n\n¡Hola! Para que todo quede claro y transparente entre nosotros desde el primer momento, aquí tienes los puntos de nuestro acuerdo para el servicio de la nube:\n\n1. Pagos y Fechas (Muy importante) 📅\nDía de pago: El pago se realizará el día 15 de cada mes.\nCorte de servicio: Si llegado el día 16 no se ha realizado el pago y no hay un motivo razonable y justificado previamente, los servicios se cortarán ese mismo día.\n\n2. Coste del Primer Mes (Montaje e Inicio) 🛠️\nLa Nube: 100 €.\nMontaje: 60 € (pago único por configuración inicial).\nPrecio del servidor: Se cobrará según la tarifa y precio exacto que tenga el servidor el mismo día del cobro.\n\n3. Cuotas de los Siguientes Meses (A partir del 2º mes) 🔄\nDel primer mes en adelante, la tarifa mensual fija será de 130 €, distribuidos de la siguiente forma:\nLa Nube: 100 €\nMantenimiento: 30 €\n\n4. Ampliación de Servidores (Escalabilidad) 📈\nLa tarifa de 100 € al mes por la nube cubre el servidor inicial.\nSi en el futuro decides añadir más servidores a la red, el precio de la nube subirá 100 € al mes por cada servidor adicional que se conecte.\n\n5. Nuestro Compromiso con el Servicio 🚀\nNos comprometemos formalmente a mantener la nube completamente actualizada para que todo funcione de manera óptima y con las últimas mejoras.\n\n6. Condición Especial sobre el Almacenamiento (Dropbox) ⚠️\nEl servicio depende de plataformas externas. En caso de que Dropbox elimine la nube por causas ajenas a nosotros (por ejemplo, temas relacionados con piratería o políticas de la plataforma), el servicio se verá interrumpido de forma definitiva sin que dicha caída sea responsabilidad nuestra.' });
     saveDb();
   }
+  if (!nbm.seed602) { nbm.seed602 = true; const mz = nbm.list.find((x) => /m[eé]ndez|totalplayer/i.test(`${x.name} ${x.tgUser || ''}`)); if (mz && !mz.payNote) mz.payNote = 'USDT NO: suele intentar pagar en USDT y no vale. Tiene que ser USDC por la red Polygon (lo mejor) o tarjeta.'; } // v602: lo dijo el dueño
   if (!nbm.seed584) { nbm.seed584 = true; if (!nbm.list.some((x) => /kenbo3108/i.test(x.tgUser || ''))) nbm.list.push({ id: 'n5', name: 'Kenbo', tgUser: 'Kenbo3108', tgId: null, items: [['Nube (2 servidores)', 250]], day: 8, on: true, key: kk(), pays: {}, created: new Date().toISOString() }); saveDb(); } // v584
   return db.nube;
 }
@@ -13410,6 +13646,44 @@ function nubeSeen(from) {
 /** Primer mes que se le avisa: si este mes ya ha pasado su día de pago (o es de antes del panel), empieza el mes que viene */
 const nubeNext = (day) => { const d = new Date(); if (d.getDate() <= Math.min(Number(day) || 1, 28)) return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; const n = new Date(d.getFullYear(), d.getMonth() + 1, 1); return `${n.getFullYear()}-${pad(n.getMonth() + 1)}`; };
 const nubeCur = (n) => [nubeMonth(), n.start || nubeNext(n.day)].sort().pop(); // la cuota que toca ahora (o la próxima)
+/** v601: la cuota que toca pagar de verdad: si la de este mes ya está pagada, la del mes que viene */
+function nubeDue(n) { let mk = nubeCur(n); for (let i = 0; i < 3 && n.pays[mk] && n.pays[mk].status === 'paid'; i++) { const [y, m] = mk.split('-').map(Number); mk = m === 12 ? `${y + 1}-01` : `${y}-${pad(m + 1)}`; } return mk; }
+/** v601: el cliente de la nube escribe él para pagar («dime el número de cuenta para hacerte los 355 de enero»):
+   le mando su enlace (USDC o tarjeta, nada de transferencia), lo apunto y NO le mando el aviso automático de ese mes */
+const NUBE_PAY_RE = /\b(pagar|pagarte|pago|pague|hacerte|hacer el pago|cuota|numero de cuenta|n de cuenta|cuenta bancaria|iban|transferencia|bizum|factura|cobrar|cobrarme|ingreso|ingresarte|mandarte|enviarte)\b|\b\d{2,4} ?(e|eur|euros)?\b.*\b(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre|mes)\b/;
+function nubeFind(chat, from) { try { const nb = db.nube ? nubeDb() : null; if (!nb || !Array.isArray(nb.list)) return null; const un = from && from.username ? String(from.username).toLowerCase() : ''; return nb.list.find((x) => x.on && !x.rbUid && ((x.tgId && String(x.tgId) === String(chat)) || (un && x.tgUser && x.tgUser.toLowerCase() === un))) || null; } catch { return null; } }
+function nubeAsk(chat, from, text, viaBiz) {
+  const n = nubeFind(chat, from); if (!n) return false;
+  const t = tkNorm(text);
+  if (/\b(usdt|tether)\b/.test(t)) { const msg = `🙏 ${hEsc(n.name)}, <b>USDT no</b>: el panel solo reconoce <b>USDC por la red Polygon</b>. Si mandas USDT no se confirma y habría que pagar otra vez. Paga en <b>USDC (Polygon)</b>, que es lo mejor, o con <b>tarjeta</b>${nubeLink(n) ? ': te dejo el enlace 👇' : '.'}`; const kb = nubeLink(n) ? { inline_keyboard: [[{ text: `🪙 Pagar ${nubeEur(nubeTot(n))} en USDC`, url: nubeLink(n) + '?m=' + nubeDue(n), style: 'success' }], ...(cpStripeOk() ? [[{ text: '💳 Pagar con tarjeta', url: nubeLink(n) + '?m=' + nubeDue(n) + '&stripe=1' }]] : [])] } : null; setTimeout(() => (viaBiz ? bizSend(chat, msg, kb, null, { whole: true }) : tg('sendMessage', { chat_id: chat, text: msg, parse_mode: 'HTML', ...(kb ? { reply_markup: kb } : {}) })).catch(() => {}), 1200); return true; } // v602: USDT no
+  if (!NUBE_PAY_RE.test(t)) { // no habla de pagar
+    if (!viaBiz) return false; // en el bot, lo de siempre
+    const last = Object.values(n.pays || {}).map((x) => x.askedAt || '').sort().pop();
+    if (last && Date.now() - Date.parse(last) < 24 * 3600000 && t.split(' ').length <= 5 && /\b(gracias|vale|ok|okey|perfecto|genial|de acuerdo|hecho|listo|pagado|ya esta|ahora lo hago|lo miro)\b/.test(t)) setTimeout(() => bizSend(chat, /pagado|ya esta|hecho|listo/.test(t) ? `🙌 ¡Gracias, ${hEsc(n.name)}! En cuanto llegue se confirma solo y te llega el recibo por aquí ✅` : `🙌 ¡A ti, ${hEsc(n.name)}! Cuando pagues se confirma solo y te llega el recibo por aquí ✅`, null, null, { whole: true }).catch(() => {}), 1200);
+    return true; // v601: a los clientes de la nube en tu chat privado no les salta la bienvenida ni el menú: el resto lo llevas tú
+  }
+  let mk = nubeDue(n); if (/\b(mes que viene|proximo mes|siguiente mes)\b/.test(t)) { const c0 = nubeMonth(), [y0, m0] = c0.split('-').map(Number), nx = m0 === 12 ? `${y0 + 1}-01` : `${y0}-${pad(m0 + 1)}`; if (nx > mk && !(n.pays[nx] && n.pays[nx].status === 'paid')) mk = nx; } // v602
+  const mm = /\b(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\b/.exec(t);
+  if (mm) { const mi = NUBE_MES.indexOf(mm[1]) + 1, now = new Date(), y = mi < now.getMonth() + 1 ? now.getFullYear() + 1 : now.getFullYear(), k2 = `${y}-${pad(mi)}`; if (k2 >= nubeCur(n) && !(n.pays[k2] && n.pays[k2].status === 'paid')) mk = k2; }
+  const p = n.pays[mk] || (n.pays[mk] = {});
+  if (p.status === 'paid') { const msg = `✅ ¡Gracias, ${hEsc(n.name)}! La cuota de <b>${nubeMesTxt(mk)}</b> ya está pagada. No tienes que hacer nada más 🙌`; (viaBiz ? bizSend(chat, msg, null, null, { whole: true }) : tg('sendMessage', { chat_id: chat, text: msg, parse_mode: 'HTML' })).catch(() => {}); return true; }
+  if (p.askedAt && Date.now() - Date.parse(p.askedAt) < 6 * 3600000) { // ya se lo mandé hace poco
+    if (/\b(transferencia|iban|numero de cuenta|n de cuenta|cuenta bancaria|bizum)\b/.test(t) && (!p.noTrfAt || Date.now() - Date.parse(p.noTrfAt) > 30 * 60000)) { p.noTrfAt = new Date().toISOString(); saveDb(); const msg = `🙏 Lo siento, ${hEsc(n.name)}: <b>transferencia bancaria no es posible</b>, para no tener problemas con los pagos. Solo <b>USDC</b> o <b>tarjeta</b>: tienes los botones en el mensaje de arriba 👆 Se confirma solo al momento ✅`; setTimeout(() => (viaBiz ? bizSend(chat, msg, null, null, { whole: true }) : tg('sendMessage', { chat_id: chat, text: msg, parse_mode: 'HTML' })).catch(() => {}), 1200); return true; }
+    return viaBiz; // en tu chat privado, silencio (lo llevas tú); en el bot, lo de siempre
+  }
+  if (!n.tgId) n.tgId = Number(chat) || null;
+  p.askedAt = new Date().toISOString(); p.early = p.early || p.askedAt; saveDb();
+  try { (db.leads || []).forEach((l) => { if (String(l.chat) === String(chat) && !l.done && l.auto) { l.done = true; l.doneWhy = 'es cliente de la nube: ya pidió pagar'; } }); } catch { /* nada */ }
+  const h = Number(new Date().toLocaleString('en-GB', { hour: '2-digit', hour12: false, timeZone: process.env.TZ || 'Europe/Madrid' })), hi = h < 14 ? '¡Buenos días' : h < 21 ? '¡Buenas tardes' : '¡Buenas noches';
+  const url = nubeLink(n), sep = url.includes('?') ? '&' : '?', tot = nubeTot(n);
+  const html = `${hi}, ${hEsc(n.name)}! 🙌 Muchas gracias.\n\nPor seguridad <b>no aceptamos transferencia bancaria</b>: la mejor forma es <b>USDC</b> (red Polygon) o <b>tarjeta</b>, y se confirma sola al momento ✅\n\nAquí tienes la cuota de <b>${nubeMesTxt(mk)}</b>:\n${nubeLines(n)}\n💶 Total: <b>${nubeEur(tot)}</b>${nubeWarn(n)}\n\nToca el botón que prefieras 👇`;
+  const kb = url ? { inline_keyboard: [[{ text: `🪙 Pagar ${nubeEur(tot)} en USDC`, url: `${url}${sep}m=${mk}`, style: 'success' }], ...(cpStripeOk() ? [[{ text: '💳 Pagar con tarjeta', url: `${url}${sep}m=${mk}&stripe=1` }]] : [])] } : null;
+  setTimeout(() => { (viaBiz ? bizSend(chat, html, kb, null, { whole: true }) : tg('sendMessage', { chat_id: chat, text: html, parse_mode: 'HTML', disable_web_page_preview: true, ...(kb ? { reply_markup: kb } : {}) })).catch((e) => console.error('Nube (pide pagar):', e.message)); }, 1200);
+  addLog('ajustes', null, `☁️ ${n.name} ha pedido pagar la cuota de ${nubeMesTxt(mk)}: le he mandado su enlace (USDC o tarjeta). No le mandaré el aviso automático de ese mes`, null);
+  notifyStaff('payments', `☁️ ${n.name} quiere pagar la cuota de ${nubeMesTxt(mk)} (${nubeEur(tot)}). Le he mandado su enlace de USDC o tarjeta (le he dicho que transferencia no). No le mandaré el aviso del día ${n.day}: si no ha pagado a los 3 días, te aviso a ti.`);
+  return true;
+}
+const nubeWarn = (n) => n.payNote ? `\n\n⚠️ <b>Ojo, ${hEsc(n.name)}:</b> ${/usdt/i.test(n.payNote) ? 'el pago es en <b>USDC por la red Polygon</b> (lo mejor) o con <b>tarjeta</b>. <b>USDT no vale</b>: no llega y habría que pagar otra vez 🙏' : hEsc(n.payNote)}` : ''; // v602
 const nubeTot = (n) => Math.round((n.items || []).reduce((s, x) => s + (Number(x[1]) || 0), 0) * 100) / 100;
 const nubeMonth = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
 const NUBE_MES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
@@ -13424,14 +13698,14 @@ async function nubeSend(n, html, kb) {
   if (n.tgId && bizCn(n.tgId)) { try { await bizSend(n.tgId, html, kb, null, { whole: true }); return 'privado'; } catch { /* hace más de 24 h que no te escribe */ } }
   return '';
 }
-async function nubeRemind(n, mk, second) {
+async function nubeRemind(n, mk, second, pre) {
   const tot = nubeTot(n), url = nubeLink(n), mes = nubeMesTxt(mk);
   const html = second
     ? `⏰ <b>Hola ${hEsc(n.name)}, te recuerdo la cuota de ${mes}</b>\n\n${nubeLines(n)}\n💶 Total: <b>${nubeEur(tot)}</b>\n\nTodavía no nos ha llegado. Recuerda que el pago es el día ${n.day} para evitar cortes o suspensiones 🙏\n\n🪙 Paga en <b>USDC</b> (red Polygon) la cantidad <b>exacta</b> que sale en tu página 👇`
-    : nubeMonth() < mk ? `☁️ <b>Hola ${hEsc(n.name)} 👋 Te dejo ya la cuota de ${mes}</b> (se paga el día ${n.day})\n\n${nubeLines(n)}\n💶 Total: <b>${nubeEur(tot)}</b>\n\n🪙 Paga en <b>USDC</b> (red Polygon) la cantidad <b>exacta</b> que sale en tu página 👇 Se confirma sola en unos minutos y te llega el recibo.\n\n¡Gracias por seguir con nosotros! 💙`
+    : pre || nubeMonth() < mk ? `☁️ <b>Hola ${hEsc(n.name)} 👋 Te dejo ya la cuota de ${mes}</b> (se paga el día ${n.day})\n\n${nubeLines(n)}\n💶 Total: <b>${nubeEur(tot)}</b>\n\n🪙 Paga en <b>USDC</b> (red Polygon) la cantidad <b>exacta</b> que sale en tu página 👇 Se confirma sola en unos minutos y te llega el recibo.\n\n¡Gracias por seguir con nosotros! 💙`
     : `☁️ <b>Hola ${hEsc(n.name)} 👋 Hoy toca la cuota de ${mes}</b>\n\n${nubeLines(n)}\n💶 Total: <b>${nubeEur(tot)}</b>\n\n🪙 Paga en <b>USDC</b> (red Polygon) la cantidad <b>exacta</b> que sale en tu página 👇 Se confirma sola en unos minutos y te llega el recibo.\n\n¡Gracias por seguir con nosotros! 💙`;
   const kb = url ? { inline_keyboard: [[{ text: `🪙 Pagar ${nubeEur(tot)} en USDC`, url, style: 'success' }], ...(cpStripeOk() ? [[{ text: '💳 Pagar con tarjeta', url: url + '?stripe=1' }]] : [])] } : null;
-  const via = await nubeSend(n, html, kb);
+  const via = await nubeSend(n, html + nubeWarn(n), kb);
   if (!via) notifyStaff('payments', `☁️ No he podido mandarle a ${n.name}${n.tgUser ? ' (@' + n.tgUser + ')' : ''} el ${second ? 'segundo aviso' : 'aviso'} de la cuota de ${mes} (${nubeEur(tot)}): no ha abierto tu bot y hace más de 24 h que no te escribe por tu chat privado.\n\nMándale tú este enlace para que pague:\n${url || '(pon la dirección de tu panel en Ajustes)'}`);
   return via;
 }
@@ -13439,12 +13713,19 @@ async function nubeTick() {
   if (LIC_CLIENT || SUPERSEDED) return;
   const nb = nubeDb(), now = new Date(), mk = nubeMonth(now), d = now.getDate(), h = now.getHours();
   if (h < 10 || h >= 22) return; // de día
+  const preOn = nb.pre !== false; // v609: aviso 2 días antes (una sola vez, con sus botones)
   for (const n of nb.list) {
     if (!n.on) continue;
     if (!n.start) { n.start = nubeNext(n.day); saveDb(); } // v582: lo de antes del panel no se reclama
+    if (preOn) { const due0 = Math.min(Number(n.day) || 1, 28), nx = new Date(now.getFullYear(), now.getMonth() + (d >= due0 ? 1 : 0), due0, 12), left = (nx - now) / 86400000, mk2 = nubeMonth(nx);
+      if (left > 0 && left <= 2.1 && mk2 >= n.start) { const p2 = n.pays[mk2] || (n.pays[mk2] = {}); if (p2.status !== 'paid' && !p2.early && !p2.askedAt && !p2.r1 && !p2.pre) { p2.pre = p2.early = now.toISOString(); saveDb(); p2.via1 = await nubeRemind(n, mk2, false, true); if (!p2.via1) delete p2.early; saveDb(); } } }
     if (mk < n.start) continue;
     const p = n.pays[mk] || (n.pays[mk] = {}); if (p.status === 'paid') continue;
     const due = Math.min(Number(n.day) || 1, 28);
+    if ((p.early || p.askedAt) && !p.r1) { // v601: ya se lo mandamos (o lo pidió él): nada de mandarle la factura otra vez
+      if (d >= due + 3 && !p.ownerWarn) { p.ownerWarn = now.toISOString(); saveDb(); notifyStaff('payments', `☁️ ${n.name}: le mandé la cuota de ${nubeMesTxt(mk)} (${nubeEur(nubeTot(n))}) y todavía no ha llegado. No le he vuelto a escribir para no repetirle la factura: escríbele tú si quieres.`); }
+      continue;
+    }
     if (d >= due && !p.r1) { p.r1 = now.toISOString(); saveDb(); p.via1 = await nubeRemind(n, mk, false); saveDb(); continue; }
     if (n.rbUid && !p.off && p.r1 && Date.now() - Date.parse(p.r1) > RB_GRACE * 86400000) { // v594: bot propio sin pagar → se pausa solo
       const u = db.users.find((x) => x.id === n.rbUid); p.off = now.toISOString();
@@ -13456,6 +13737,8 @@ async function nubeTick() {
     if (d >= due + 1 && !p.r2 && Date.now() - Date.parse(p.r1) > 20 * 3600000) { /* v583: al día siguiente */ p.r2 = now.toISOString(); saveDb(); p.via2 = await nubeRemind(n, mk, true); notifyStaff('payments', `☁️ ${n.name}${n.tgUser ? ' (@' + n.tgUser + ')' : ''} todavía no ha pagado la cuota de ${nubeMesTxt(mk)} (${nubeEur(nubeTot(n))}). Le he mandado un segundo aviso.\n\nEl panel no corta nada: decide tú si suspendes.`); saveDb(); }
   }
 }
+/** v610: las cuotas de la nube (Zapin, Méndez…) son un negocio aparte con otros socios: no cuentan en Socios ni en Ingresos ni en los resúmenes. El «bot propio» de los revendedores sí cuenta (es del panel) */
+const nubeSide = (o) => { if (!o || o.kind !== 'nube') return false; try { const n = (nubeDb().list || []).find((x) => x.id === o.nubeId); return !(n && n.rbUid); } catch { return true; } };
 async function nubePaid(o, via) {
   if (o.status === 'paid') return false;
   const nb = nubeDb(), n = nb.list.find((x) => x.id === o.nubeId);
@@ -13475,7 +13758,8 @@ async function nubePage(res, pathname) {
   const m = /^\/nube\/(n[0-9a-z]+)-([a-f0-9]{18})$/.exec(pathname), nb = nubeDb();
   const n = m && nb.list.find((x) => x.id === m[1] && x.key && x.key.length === m[2].length && crypto.timingSafeEqual(Buffer.from(x.key), Buffer.from(m[2])));
   if (!n) return cpPage(res, 404, 'No encontrado', '<h1>Este enlace no existe</h1><p class="sub">Pídele uno nuevo al equipo.</p>');
-  const H = hEsc, mk = [nubeMonth(), n.start || ''].sort().pop(), tot = nubeTot(n), p = n.pays[mk] || {}; // v582: si aún no le toca, la próxima cuota
+  const qm = new URL('http://x' + (res.nubeQ || '/')).searchParams.get('m'), dueK = nubeDue(n); // v601: la que toca de verdad (o la que pidió él)
+  const H = hEsc, mk = qm && /^\d{4}-\d{2}$/.test(qm) && qm >= nubeCur(n) && qm <= nubeMonth(new Date(Date.now() + 70 * 86400000)) ? qm : dueK, tot = nubeTot(n), p = n.pays[mk] || {};
   const plan = `<div class="acc">${(n.items || []).map((x) => `<div class="acc-h"><span>${H(x[0])}</span><b>${H(nubeEur(x[1]))}</b></div>`).join('')}<div class="acc-h"><span><b>Total ${H(nubeMesTxt(mk))}</b></span><b>${H(nubeEur(tot))}</b></div></div>`;
   if (p.status === 'paid') return cpPage(res, 200, 'Pagado', `<div class="big">✅</div><h1 class="ok">¡Cuota pagada!</h1><p class="sub">Gracias, ${H(n.name)}. La cuota de ${H(nubeMesTxt(mk))} ya está pagada.</p>${plan}`);
   const q0 = new URL('http://x' + (res.nubeQ || '/')).searchParams;
@@ -13489,7 +13773,7 @@ async function nubePage(res, pathname) {
       res.writeHead(303, { Location: ss.url }); return res.end();
     } catch (e) { return cpPage(res, 503, 'No disponible', `<h1>Ahora mismo no se puede pagar con tarjeta</h1><p class="sub">${H(e.message)} Prueba con USDC o en unos minutos.</p>`); }
   }
-  const card = cpStripeOk() ? `<a class="btn2" href="/nube/${n.id}-${n.key}?stripe=1" style="display:block;text-align:center;margin:14px 0 4px">💳 Prefiero pagar con tarjeta</a>` : '';
+  const card = cpStripeOk() ? `<a class="btn2" href="/nube/${n.id}-${n.key}?stripe=1${mk !== dueK ? '&m=' + mk : ''}" style="display:block;text-align:center;margin:14px 0 4px">💳 Prefiero pagar con tarjeta</a>` : '';
   const ok = usdcOk(); if (!ok) return cpPage(res, 200, 'Pagar', `<h1>☁️ Cuota de ${H(nubeMesTxt(mk))}</h1><p class="sub">Hola, ${H(n.name)} 👋</p>${plan}${card || '<p class="sub">Escríbenos y te decimos cómo pagar.</p>'}`);
   let o = db.orders.find((x) => x.kind === 'nube' && x.nubeId === n.id && x.month === mk && x.status === 'pending' && x.usdc && Date.now() - Date.parse(x.created) < 47 * 3600000);
   if (!o) {
@@ -13503,10 +13787,10 @@ async function nubePage(res, pathname) {
     <p class="sub" style="font-size:13px;opacity:.8;text-align:center">Si tu exchange cobra comisión, que a la dirección <b>le llegue</b> esta cantidad exacta, ni más ni menos.</p>
     <p class="sub">3️⃣ A esta dirección (cópiala o escanea el código):</p><div style="background:#fff;border-radius:14px;padding:10px;width:200px;margin:8px auto">${qrSvg(o.usdc.addr)}</div>
     <p style="text-align:center;margin:6px 0 14px"><b class="code" style="font-size:14px;word-break:break-all">${H(o.usdc.addr)}</b></p>
-    <p class="sub">⚠️ Solo <b>USDC</b> y solo por la red <b>Polygon</b>. Otra moneda, otra red u otra cantidad no llega y se pierde (habría que pagar otra vez).</p>
+    <p class="sub">⚠️ Solo <b>USDC</b> y solo por la red <b>Polygon</b>. Otra moneda (<b>USDT no</b>), otra red u otra cantidad no llega y se pierde (habría que pagar otra vez).</p>${n.payNote ? `<p class="sub" style="background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.4);border-radius:12px;padding:10px 12px">⚠️ <b>${H(n.name)}, ojo:</b> ${/usdt/i.test(n.payNote) ? 'paga en <b>USDC</b> (red Polygon), <b>no en USDT</b>.' : H(n.payNote)}</p>` : ''}
     <p class="sub">4️⃣ Listo: esta página se actualiza sola. En 1-2 minutos se confirma y te llega el recibo por Telegram ✅</p>${card}<meta http-equiv="refresh" content="30">`);
 }
-const nubeView = () => { const nb = nubeDb(), mk = nubeMonth(); return { cond: nb.cond || '', month: mk, monthTxt: nubeMesTxt(mk), usdc: !!usdcOk(), stripe: cpStripeOk(), list: nb.list.map((n) => ({ cond: n.cond || '', start: n.start || nubeNext(n.day), startTxt: nubeMesTxt(n.start || nubeNext(n.day)), cur: nubeCur(n), curTxt: nubeMesTxt(nubeCur(n)), id: n.id, name: n.name, tgUser: n.tgUser || '', tgId: n.tgId || '', items: n.items || [], total: nubeTot(n), day: n.day || 1, on: n.on !== false, link: nubeLink(n), now: n.pays[nubeCur(n)] || {}, hist: Object.entries(n.pays || {}).filter(([, v]) => v.status === 'paid').map(([k, v]) => ({ m: k, t: nubeMesTxt(k), at: v.paidAt, via: v.via })).sort((a, b) => b.m.localeCompare(a.m)).slice(0, 12) })) }; };
+const nubeView = () => { const nb = nubeDb(), mk = nubeMonth(); return { cond: nb.cond || '', month: mk, monthTxt: nubeMesTxt(mk), usdc: !!usdcOk(), stripe: cpStripeOk(), list: nb.list.map((n) => ({ cond: n.cond || '', start: n.start || nubeNext(n.day), startTxt: nubeMesTxt(n.start || nubeNext(n.day)), cur: nubeDue(n), curTxt: nubeMesTxt(nubeDue(n)), payNote: n.payNote || '', id: n.id, name: n.name, tgUser: n.tgUser || '', tgId: n.tgId || '', items: n.items || [], total: nubeTot(n), day: n.day || 1, on: n.on !== false, link: nubeLink(n), now: n.pays[nubeDue(n)] || {}, hist: Object.entries(n.pays || {}).filter(([, v]) => v.status === 'paid').map(([k, v]) => ({ m: k, t: nubeMesTxt(k), at: v.paidAt, via: v.via })).sort((a, b) => b.m.localeCompare(a.m)).slice(0, 12) })) }; };
 route('GET', '/api/nube', SUPER, () => nubeView());
 route('POST', '/api/nube', SUPER, ({ me, body }) => lock(async () => {
   const nb = nubeDb(), b = body || {}, a = String(b.action || '');
@@ -13519,10 +13803,11 @@ route('POST', '/api/nube', SUPER, ({ me, body }) => lock(async () => {
     if (!n) { n = { id: 'n' + crypto.randomBytes(3).toString('hex'), key: crypto.randomBytes(9).toString('hex'), pays: {}, on: true, created: new Date().toISOString(), start: nubeNext(b.day) }; nb.list.push(n); }
     if (b.cond !== undefined) n.cond = String(b.cond || '').trim().slice(0, 6000) || undefined; // v583: condiciones propias
     Object.assign(n, { name, tgUser: String(b.tgUser || '').replace(/^@/, '').trim().slice(0, 40), tgId: Number(String(b.tgId || '').replace(/\D/g, '')) || null, items, day: Math.min(28, Math.max(1, Number(b.day) || 1)) });
+    if (b.payNote !== undefined) { const pn = String(b.payNote || '').trim().slice(0, 300); if (pn) n.payNote = pn; else delete n.payNote; } // v602: aviso propio de este cliente al pagar
     addLog('ajustes', null, `☁️ Cliente de la nube guardado: ${name} (${nubeEur(nubeTot(n))}/mes)`, me); saveDb(); return nubeView();
   }
   const n = nb.list.find((x) => x.id === b.id); if (!n) throw new HttpError(404, 'No existe.');
-  const mk = nubeCur(n);
+  const mk = a === 'unpaid' ? nubeCur(n) : nubeDue(n); // v601: si este mes ya está pagado, actúa sobre el que viene
   if (a === 'onoff') { n.on = !n.on; saveDb(); return nubeView(); }
   if (a === 'del') { nb.list = nb.list.filter((x) => x !== n); addLog('ajustes', null, `☁️ Cliente de la nube borrado: ${n.name}`, me); saveDb(); return nubeView(); }
   if (a === 'paid') { const p = n.pays[mk] || (n.pays[mk] = {}); Object.assign(p, { status: 'paid', paidAt: new Date().toISOString(), via: 'marcado a mano por ' + me.username }); rbBillPaid(n); /* v594 */ addLog('ajustes', null, `☁️ ${n.name}: cuota de ${nubeMesTxt(mk)} marcada como pagada a mano`, me); saveDb(); return nubeView(); }
@@ -13913,21 +14198,23 @@ async function cpRoute0(req, res, pathname) {
     for await (const ch of req) { size += ch.length; if (size > 2000) break; chunks.push(ch); }
     const fp = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
     if (!ctx) return cpPage(res, 200, 'Pago no disponible', '<h1>Pago no disponible</h1><p class="sub">Habla con tu proveedor para renovar.</p>');
-    const months = Number(fp.get('m')); let scr = Number(fp.get('s')) || c.screens || 1;
+    const upTo = Number(fp.get('up')) || 0, upI = upTo ? scrUpInfo(c, upTo) : null; // v598
+    if (upTo && (!upI || !upI.ok || upI.free)) return cpPage(res, 400, 'Opción no válida', '<h1>Esa opción ya no está</h1><p class="sub">Vuelve a pedirlo desde Telegram.</p>');
+    const months = upTo ? 0 : Number(fp.get('m')); let scr = upTo || Number(fp.get('s')) || c.screens || 1;
     const gids = String(fp.get('g') || '').split(',').map(Number).filter((n) => n > 0).slice(0, 20), group = gids.length ? cpGroupItems(c, gids, months) : null; // v576: varias cuentas, un pago
     if (gids.length && !group) return cpPage(res, 400, 'Opción no válida', '<h1>No se han podido juntar esas cuentas</h1><p class="sub">Vuelve atrás y elige otra vez.</p>');
     const gtot = group ? Math.round(group.reduce((n, x) => n + x.price, 0) * 100) / 100 : 0, gpack = group ? `${group.length} cuentas · ${months === 12 ? '1 año' : months + (months === 1 ? ' mes' : ' meses')}` : '';
     if (group) scr = c.screens || 1;
-    const auto = !gids.length && fp.get('auto') === '1' && !!ctx.cfg.subs && !!ctx.key && !c.demo && !(c.sub && c.sub.status === 'active' && !c.sub.cancelAt);
-    const op = group ? { m: months, sc: scr, price: gtot } : cpScreens(c, ctx).includes(scr) ? cpOptions(c, ctx, scr).find((x) => x.m === months) : null;
+    const auto = !upTo && !gids.length && fp.get('auto') === '1' && !!ctx.cfg.subs && !!ctx.key && !c.demo && !(c.sub && c.sub.status === 'active' && !c.sub.cancelAt);
+    const op = upI ? { m: 0, sc: upTo, price: upI.price } : group ? { m: months, sc: scr, price: gtot } : cpScreens(c, ctx).includes(scr) ? cpOptions(c, ctx, scr).find((x) => x.m === months) : null;
     if (!op) return cpPage(res, 400, 'Opción no válida', '<h1>Esa opción ya no está</h1><p class="sub">Vuelve atrás y elige otra.</p>');
     const open = db.orders.filter((o) => o.clientId === c.id && o.status === 'pending' && Date.now() - Date.parse(o.created) < 3600000);
     if (ctx.vendor && group) { let gc = 0; try { for (const g of group) { const x = db.clients.find((y) => y.id === g.cid); gc += costFor(ctx.vendor, months, g.screens, kindOfClient(x)); } } catch { gc = Infinity; } if (gc > ctx.vendor.credits && !ctx.vendor.allowNegative) return cpPage(res, 200, 'Pago no disponible', '<h1>Ahora mismo no se pueden pagar todas juntas</h1><p class="sub">Renuévalas de una en una o habla con tu proveedor.</p>'); }
-    if (ctx.vendor && !group) { const cost = costFor(ctx.vendor, months, scr, kindOfClient(c)); if (cost > ctx.vendor.credits && !ctx.vendor.allowNegative) { notifyUser(ctx.vendor, `⚠️ Tu cliente ${c.panelName} ha intentado pagar su renovación online, pero no tienes créditos suficientes (hacen falta ${cost}, tienes ${ctx.vendor.credits}). Recarga para que pueda pagar.`); return cpPage(res, 200, 'Pago no disponible', '<h1>Ahora mismo no se puede</h1><p class="sub">El pago online no está disponible en este momento. Inténtalo más tarde o habla con tu proveedor.</p>'); } }
+    if (ctx.vendor && !group && !upTo) { const cost = costFor(ctx.vendor, months, scr, kindOfClient(c)); if (cost > ctx.vendor.credits && !ctx.vendor.allowNegative) { notifyUser(ctx.vendor, `⚠️ Tu cliente ${c.panelName} ha intentado pagar su renovación online, pero no tienes créditos suficientes (hacen falta ${cost}, tienes ${ctx.vendor.credits}). Recarga para que pueda pagar.`); return cpPage(res, 200, 'Pago no disponible', '<h1>Ahora mismo no se puede</h1><p class="sub">El pago online no está disponible en este momento. Inténtalo más tarde o habla con tu proveedor.</p>'); } }
     if (open.length >= 5) return cpPage(res, 429, 'Espera un poco', '<h1>Espera un momento</h1><p class="sub">Tienes varios pagos sin terminar. Prueba de nuevo en un rato.</p>');
     const pay = String(fp.get('pay') || ''), mans = cpManual(ctx.cfg).filter((k) => !(k === 'paypal' && ctx.pp)), MT0 = { 1: '1 mes', 3: '3 meses', 6: '6 meses', 12: '1 año' };
     if (!pay && (mans.length || ctx.pp || ctx.usdc) && !auto) { // elegir cómo pagar
-      const hid = `<input type="hidden" name="m" value="${months}"><input type="hidden" name="s" value="${scr}">${group ? `<input type="hidden" name="g" value="${gids.join(',')}">` : ''}`;
+      const hid = `<input type="hidden" name="m" value="${months}"><input type="hidden" name="s" value="${scr}">${upTo ? `<input type="hidden" name="up" value="${upTo}">` : ''}${group ? `<input type="hidden" name="g" value="${gids.join(',')}">` : ''}`;
       const bt = (v, ic0, t, sm) => `<button class="op" name="pay" value="${v}"><span style="font-size:26px">${ic0}</span><span><b>${t}</b><small>${sm}</small></span></button>`;
       return cpPage(res, 200, 'Cómo pagar', `<h1>¿Cómo quieres pagar?</h1><p class="sub">${group ? `👥 <b>${group.length} cuentas</b> (${group.map((g) => H(g.name)).join(', ')}) · ${MT0[months]}` : `${MT0[months]} · ${scr} ${scr === 1 ? 'pantalla' : 'pantallas'}`} · <b>${H(money(op.price))}</b></p>
         <form method="post" action="/pagar/${c.id}-${H(c.payKey)}/checkout">${hid}${ctx.key ? bt('stripe', '💳', 'Tarjeta', 'Apple Pay, Google Pay… Se renueva al momento') : ''}${ctx.pp ? bt('ppapi', '🅿️', 'PayPal', 'Con tu cuenta PayPal o tarjeta. Se renueva al momento') : ''}${ctx.usdc ? bt('usdc', '🪙', 'USDC (red Polygon)', 'Desde tu cartera o tu exchange. Se renueva solo en 1-2 minutos') : ''}${mans.map((k) => bt(k, MANUAL[k].i, MANUAL[k].t, 'Se renueva en cuanto confirmemos tu pago')).join('')}</form>
@@ -13937,12 +14224,14 @@ async function cpRoute0(req, res, pathname) {
       let q; try { q = await usdcQuote(op.price, cur); } catch (e) { return cpPage(res, 503, 'No disponible', `<h1>Ahora mismo no se puede pagar con USDC</h1><p class="sub">${H(e.message)} Prueba en unos minutos o elige otra forma de pago.</p><p class="foot"><a href="/pagar/${c.id}-${H(c.payKey)}" style="color:#7dd3fc">← Volver</a></p>`); }
       const o = { id: 'C' + Date.now().toString(36).toUpperCase() + crypto.randomBytes(3).toString('hex').toUpperCase(), kind: 'client', clientId: c.id, vendorId: null, userId: null, user: c.panelName, credits: 0, months, screens: scr, amount: op.price, currency: cur, method: 'usdc', usdc: { micro: '', addr: ctx.usdc.addr, rate: q.rate, exp: new Date(Date.now() + 60 * 60000).toISOString() }, status: 'pending', created: new Date().toISOString(), pack: `${months} ${months === 1 ? 'mes' : 'meses'} · ${scr} ${scr === 1 ? 'pantalla' : 'pantallas'}`, wasDemo: !!c.demo };
       if (group) { o.group = group; o.pack = gpack; o.screens = c.screens || 1; } // v576
+      if (upI) { o.scrUp = { from: upI.from, to: upTo, days: upI.days }; o.pack = `➕ ${upTo} pantallas hasta el ${String(c.expires).split('-').reverse().join('/')}`; } // v598
       await lock(async () => { o.usdc.micro = usdcUnique(q.micro); o.ref = o.id.slice(-6); db.orders.unshift(o); if (db.orders.length > 3000) db.orders.length = 3000; saveDb(); });
       res.writeHead(303, { Location: `/pagar/${c.id}-${c.payKey}?o=${o.id}`, 'Cache-Control': 'no-store' }); return res.end();
     }
     if (MANUAL[pay] && mans.includes(pay)) {
       const o = { id: 'C' + Date.now().toString(36).toUpperCase() + crypto.randomBytes(3).toString('hex').toUpperCase(), kind: 'client', clientId: c.id, vendorId: ctx.vendor ? ctx.vendor.id : null, userId: null, user: c.panelName, credits: 0, months, screens: scr, amount: op.price, currency: cur, method: pay, manual: true, status: 'pending', created: new Date().toISOString(), pack: `${months} ${months === 1 ? 'mes' : 'meses'} · ${scr} ${scr === 1 ? 'pantalla' : 'pantallas'}` };
       if (group) { o.group = group; o.pack = gpack; o.screens = c.screens || 1; } // v576
+      if (upI) { o.scrUp = { from: upI.from, to: upTo, days: upI.days }; o.pack = `➕ ${upTo} pantallas hasta el ${String(c.expires).split('-').reverse().join('/')}`; } // v598
       o.ref = o.id.slice(-6);
       await lock(async () => { db.orders.unshift(o); if (db.orders.length > 3000) db.orders.length = 3000; saveDb(); });
       mpAsk(o, true).then(() => lock(async () => saveDb())).catch(() => {}); // aviso ya: por si el cliente paga y no vuelve a pulsar «Ya he pagado»
@@ -13951,6 +14240,7 @@ async function cpRoute0(req, res, pathname) {
     if (pay === 'ppapi' && ctx.pp) {
       const o = { id: 'C' + Date.now().toString(36).toUpperCase() + crypto.randomBytes(3).toString('hex').toUpperCase(), kind: 'client', clientId: c.id, vendorId: ctx.vendor ? ctx.vendor.id : null, userId: null, user: c.panelName, credits: 0, months, screens: scr, amount: op.price, currency: cur, method: 'paypal', ppapi: true, status: 'pending', created: new Date().toISOString(), pack: `${months} ${months === 1 ? 'mes' : 'meses'} · ${scr} ${scr === 1 ? 'pantalla' : 'pantallas'}` };
       if (group) { o.group = group; o.pack = gpack; o.screens = c.screens || 1; } // v576
+      if (upI) { o.scrUp = { from: upI.from, to: upTo, days: upI.days }; o.pack = `➕ ${upTo} pantallas hasta el ${String(c.expires).split('-').reverse().join('/')}`; } // v598
       const base = siteBase() || panelBase(req);
       let ord;
       try {
@@ -13966,6 +14256,7 @@ async function cpRoute0(req, res, pathname) {
     if (!ctx.key) return cpPage(res, 400, 'Elige otra forma', '<h1>Esa forma de pago no está</h1><p class="sub">Vuelve atrás y elige otra.</p>');
     const o = { id: 'C' + Date.now().toString(36).toUpperCase() + crypto.randomBytes(3).toString('hex').toUpperCase(), kind: 'client', clientId: c.id, vendorId: ctx.vendor ? ctx.vendor.id : null, partnerId: ctx.partner ? ctx.partner.id : null, userId: null, user: c.panelName, credits: 0, months, screens: scr, amount: op.price, currency: cur, method: 'stripe', status: 'pending', created: new Date().toISOString(), pack: `${months} ${months === 1 ? 'mes' : 'meses'} · ${scr} ${scr === 1 ? 'pantalla' : 'pantallas'}${auto ? ' · automática' : ''}`, auto };
     if (group) { o.group = group; o.pack = gpack; o.screens = c.screens || 1; } // v576
+    if (upI) { o.scrUp = { from: upI.from, to: upTo, days: upI.days }; o.pack = `➕ ${upTo} pantallas hasta el ${String(c.expires).split('-').reverse().join('/')}`; } // v598
     const base = siteBase() || panelBase(req), back = `${base}/pagar/${c.id}-${c.payKey}?o=${o.id}`;
     let ss;
     try {
@@ -13973,7 +14264,7 @@ async function cpRoute0(req, res, pathname) {
         'subscription_data[metadata][client]': String(c.id), 'subscription_data[metadata][months]': String(months), 'subscription_data[metadata][screens]': String(scr), 'subscription_data[metadata][order]': o.id } : {};
       ss = await stripeCall('POST', '/v1/checkout/sessions', {
         ...subPart, mode: auto ? 'subscription' : 'payment', 'line_items[0][quantity]': '1', 'line_items[0][price_data][currency]': cur.toLowerCase(), 'line_items[0][price_data][unit_amount]': String(Math.round(op.price * 100)),
-        'line_items[0][price_data][product_data][name]': group ? `${String(ctx.cfg.desc || 'Suscripción').slice(0, 60)} · ${gpack}` : `${String(ctx.cfg.desc || 'Suscripción').slice(0, 60)} · ${months} ${months === 1 ? 'mes' : 'meses'} · ${scr} ${scr === 1 ? 'pantalla' : 'pantallas'}`,
+        'line_items[0][price_data][product_data][name]': upI ? `${String(ctx.cfg.desc || 'Suscripción').slice(0, 60)} · ${o.pack}` : group ? `${String(ctx.cfg.desc || 'Suscripción').slice(0, 60)} · ${gpack}` : `${String(ctx.cfg.desc || 'Suscripción').slice(0, 60)} · ${months} ${months === 1 ? 'mes' : 'meses'} · ${scr} ${scr === 1 ? 'pantalla' : 'pantallas'}`,
         client_reference_id: o.id, 'metadata[order]': o.id, 'metadata[client]': String(c.id), success_url: back, cancel_url: `${base}/pagar/${c.id}-${c.payKey}?cancelado=1`,
       }, ctx.key);
     } catch (e0) { /* v399: si falla el Stripe del socio, se cobra con el tuyo para que el cliente pueda pagar */
@@ -13987,6 +14278,16 @@ async function cpRoute0(req, res, pathname) {
   }
   const q = new URL(req.url, 'http://x').searchParams;
   const oid = q.get('o');
+  if (!oid && q.get('up')) { // v598: añadir pantallas hasta que renueve (paga solo la parte que le queda)
+    const ui = scrUpInfo(c, Number(q.get('up'))), mny = (v) => Number(v).toLocaleString('es-ES', { style: 'currency', currency: db.settings.currency || 'EUR' });
+    if (!ui.ok) return cpPage(res, 200, 'Añadir pantallas', `<h1>📺 Añadir pantallas</h1><p class="sub">${H(ui.why && ui.why.length > 12 ? ui.why : 'Ahora mismo no se puede. Al renovar eliges las pantallas que quieras.')}</p><p class="foot"><a href="/pagar/${c.id}-${H(c.payKey)}" style="color:#7dd3fc">← Volver</a></p>`);
+    if (ui.free) return cpPage(res, 200, 'Añadir pantallas', `<h1>🎁 ¡Esta te la regalamos!</h1><p class="sub">Pídela desde Telegram y te la ponemos gratis hasta que renueves.</p>`);
+    return cpPage(res, 200, 'Añadir pantallas', `<h1>➕ Pasar de ${ui.from} a ${ui.to} pantallas</h1><div class="acc"><div class="acc-r"><div><small>Cuenta</small><b>${H(c.panelName)}</b></div><div><small>Hasta el</small><b>${H(String(c.expires).split('-').reverse().join('/'))}</b></div></div></div>
+      <p class="sub">Te quedan <b>${ui.days} días</b>: solo pagas esa parte (${mny(ui.perMonth)} al mes más × ${ui.days} días). Se pone al momento de pagar y, cuando renueves, ya se renueva con ${ui.to} pantallas.</p>
+      <p style="text-align:center;margin:10px 0 16px"><b style="font-size:34px">${mny(ui.price)}</b></p>
+      <form method="post" action="/pagar/${c.id}-${H(c.payKey)}/checkout"><input type="hidden" name="m" value="0"><input type="hidden" name="s" value="${ui.to}"><input type="hidden" name="up" value="${ui.to}"><button class="btn">Continuar al pago</button></form>
+      <p class="foot"><a href="/pagar/${c.id}-${H(c.payKey)}" style="color:#7dd3fc">← Volver</a></p>`);
+  }
   if (oid) {
     const o = db.orders.find((x) => x.id === oid && x.clientId === c.id);
     if (o && o.status === 'pending' && o.ppapi) { try { await ppSettle(o, 'comprobado al volver de PayPal'); } catch (e) { console.error('PayPal:', e.message); } }
@@ -13998,7 +14299,7 @@ async function cpRoute0(req, res, pathname) {
     }
     if (o && o.usdc && o.status === 'pending') { // v311: instrucciones del pago en USDC (la página se actualiza sola)
       const MT1 = { 1: '1 mes', 3: '3 meses', 6: '6 meses', 12: '1 año' }, amt = usdcFmt(o.usdc.micro), late = Date.now() > Date.parse(o.usdc.exp);
-      const plan = `<div class="acc"><div class="acc-r"><div><small>Plan</small><b>${MT1[o.months] || o.months + ' meses'}</b></div>${o.group ? `<div><small>Cuentas</small><b>${o.group.length}</b></div>` : `<div><small>Pantallas</small><b>${o.screens || 1}</b></div>`}<div><small>Precio</small><b>${H(money(o.amount))}</b></div></div></div>`;
+      const plan = `<div class="acc"><div class="acc-r"><div><small>Plan</small><b>${o.scrUp ? '➕ Pantallas' : MT1[o.months] || o.months + ' meses'}</b></div>${o.group ? `<div><small>Cuentas</small><b>${o.group.length}</b></div>` : `<div><small>Pantallas</small><b>${o.screens || 1}</b></div>`}<div><small>Precio</small><b>${H(money(o.amount))}</b></div></div></div>`;
       if (late) return cpPage(res, 200, 'Pago caducado', `<div class="big">⌛</div><h1>Este pago ha caducado</h1><p class="sub">Han pasado más de 60 minutos. Si ya enviaste los USDC, no te preocupes: en cuanto lleguen se renueva tu cuenta igual. Si no, vuelve a empezar para tener el precio al día.</p>${plan}<meta http-equiv="refresh" content="30"><p class="foot"><a href="/pagar/${c.id}-${H(c.payKey)}" style="color:#7dd3fc">← Volver a empezar</a></p>`);
       const mins = Math.max(1, Math.round((Date.parse(o.usdc.exp) - Date.now()) / 60000));
       return cpPage(res, 200, 'Paga con USDC', `<h1>🪙 Paga con USDC</h1>${plan}
@@ -14013,7 +14314,7 @@ async function cpRoute0(req, res, pathname) {
     }
     if (o && o.manual && o.status === 'pending') {
       const mc = mpCfg(o), amt = H(money(o.amount)), ref = `<b class="code">${H(o.ref)}</b>`, MT1 = { 1: '1 mes', 3: '3 meses', 6: '6 meses', 12: '1 año' };
-      const plan = `<div class="acc"><div class="acc-r"><div><small>Plan</small><b>${MT1[o.months] || o.months + ' meses'}</b></div>${o.group ? `<div><small>Cuentas</small><b>${o.group.length}</b></div>` : `<div><small>Pantallas</small><b>${o.screens || 1}</b></div>`}<div><small>A pagar</small><b>${amt}</b></div></div></div>`;
+      const plan = `<div class="acc"><div class="acc-r"><div><small>Plan</small><b>${o.scrUp ? '➕ Pantallas' : MT1[o.months] || o.months + ' meses'}</b></div>${o.group ? `<div><small>Cuentas</small><b>${o.group.length}</b></div>` : `<div><small>Pantallas</small><b>${o.screens || 1}</b></div>`}<div><small>A pagar</small><b>${amt}</b></div></div></div>`;
       if (o.claimed) return cpPage(res, 200, 'Comprobando tu pago', `<div class="big">⏳</div><h1>¡Gracias! Estamos comprobando tu pago</h1><p class="sub">Nos ha llegado tu aviso del pago por <b>${MANUAL[o.method].t}</b>. En cuanto lo confirmemos, tu cuenta se ${o.wasDemo || c.demo ? 'activa' : 'renueva'} sola y te llega el recibo por Telegram.</p>${plan}<p class="foot">Esta página se actualiza sola. Puedes cerrarla sin miedo.</p><meta http-equiv="refresh" content="30">`);
       let how = '';
       if (o.method === 'bizum') how = `<p class="sub">1️⃣ Abre la app de tu banco y haz un <b>Bizum</b> de <b>${amt}</b> a este número:</p><p style="text-align:center;margin:8px 0 14px"><b class="code" style="font-size:26px">${H(mc.bizum || '')}</b></p><p class="sub">2️⃣ En el concepto escribe: ${ref}</p>`;
@@ -17503,6 +17804,9 @@ const AI_HINTS = [
   [/\b(donde|como) (te )?(pago|hago el pago|realizo el pago|realizar el pago|hacer el pago|te pago|pagar)\b|\bpreparas el panel\b|\bme (preparas|abres|haces) el panel\b/, 'Si es un futuro revendedor: dile que le abres el panel y le mandas el enlace de pago (USDC o tarjeta) 👌 y avisa al dueño con pasar_a_persona. No inventes enlaces ni cuentas y no uses contratar (eso es para cuentas de cliente). Si es un cliente que renueva su cuenta, usa boton_pago como siempre.'], // v595
   [/\b(tu marca|vuestra marca|desviar|desvien|se vayan (contigo|con vosotros|a tu canal)|tu canal|mis clientes (vean|se vayan)|bot propio|mi propio bot|bot con mi nombre|un bot para mi)\b/, 'Tranquilízale: sus clientes son SUYOS y nunca les escribimos para quitárselos. Si quiere, existe el bot propio con SU nombre y sin nada nuestro (extra al mes, lo activa el dueño: pasar_a_persona). No necesita montar servidor ni VPS.'], // v595
   [/\b(que (pago|metodo de pago|forma de pago|cobro) (me )?recomiendas|como (les )?cobro a mis clientes|cobrar a mis clientes|paypal|revolut)\b/, 'Si es revendedor y pregunta cómo cobrar a SUS clientes: puede automatizarlo en su panel (su PayPal, Bizum, tarjeta/Stripe o USDC): sus clientes pagan y se les renueva solo, con el dinero directo a él. Stripe es cómodo pero cobra comisión (sale más caro); con USDC o Bizum casi no pierde nada.'], // v595
+  [/\b(borra(me|la|r)? (esta |la |mi )?cuenta|dame otra (cuenta|diferente)|(una |otra )?cuenta (nueva|diferente|distinta)|otra cuenta|cambiame la cuenta|esta cuenta no (va|funciona|sirve)|la cuenta (no (va|funciona|sirve)|esa no funciona))\b/, 'Lo dijo el dueño (caso Aini): casi siempre la cuenta está BIEN y falla el aparato o la app. Antes de nada usa reparar_cuenta: el panel la resetea y la PRUEBA DE VERDAD con su usuario. Si la prueba dice que va bien, explícale con cariño que una cuenta nueva no cambiaría nada porque el fallo está en su aparato, y pídele que pruebe en OTRO APARATO (móvil, otra tele) y que reinstale la app (en Fire TV, Moonfin). No borres ni crees cuentas, y NO le ofrezcas comprar nada: ya ha pagado.'], // v597
+  [/\b(ya (he|lo he|la he) pagado|he pagado (\d+|un|una|seis|tres|doce) (mes|meses|ano)|ya pague|pague (\d+|seis|tres|doce) meses)\b/, 'Ya ha pagado: NUNCA le ofrezcas comprar un mes ni una prueba gratis. Mira ver_cuenta para decirle hasta cuándo la tiene y céntrate en arreglarle el problema (reparar_cuenta).'], // v597
+  [/\b(anadir|ampliar|aumentar|sumar) .{0,20}pantallas?\b|\b(una|otra) pantalla (mas|extra)\b|\bmas pantallas\b|\bpara [34] personas\b/, 'Quiere añadir pantallas a su cuenta: usa mas_pantallas (la regla del dueño: veterano con 60 días o menos → se la regalamos hasta que renueve; si no, solo la parte proporcional). No le mandes los precios de renovar ni le cobres un mes entero.'], // v598
   [/\b(lo quiero|contrato ya|quiero contratar|me apunto|darme de alta)\b/, 'contratar (con las pantallas que diga), dile que toque el botón, que elige el plan, paga y la cuenta se crea sola al momento; lo recomendable es USDC (tarjeta también vale). No le ofrezcas la prueba.'],
 ];
 function aiHint(text) { const n = tkNorm(text); const h = AI_HINTS.filter(([re]) => re.test(n)).slice(0, 2).map(([, t]) => t); return h.length ? `${text}\n\n(Nota del dueño solo para ti, el cliente NO la ve ni la tienes que repetir tal cual: ${h.join(' · ')})` : text; }
@@ -17629,6 +17933,14 @@ function aiLibro(kind) {
   L.push('- ¿CUÁNTOS SOIS? (v588) Más de 1.000 clientes y unos 16 revendedores. Llegó a haber 30, pero los que vendían poco se dejaron porque no compensaba (por eso el mínimo).');
   L.push('- ¿CONTENIDO EN CASTELLANO DE ESPAÑA? ¿SE ACTUALIZA? (v588) Sí: el contenido siempre es en castellano, y se actualiza a diario (unos 450 TB).');
   L.push('- RECARGAR CRÉDITOS (v588): después del primer pago, los créditos los compra él cuando quiera desde el panel: todo es automático (USDC o tarjeta). El día que quiera recargar, entra al panel y listo.');
+  L.push('- CLIENTES DE LA NUBE (v601, lo dijo el dueño; caso ZAPIN): si un cliente de la nube (alquiler de nube + panel + mantenimiento, cuota mensual) pide el número de cuenta o quiere pagar la cuota, NO le preguntes qué quiere: ya está claro. Dale su enlace de pago y dile que la mejor forma es USDC (red Polygon) o tarjeta (Stripe). TRANSFERENCIA BANCARIA NO: no se acepta, para no tener problemas con los pagos. Si ya ha pagado ese mes, no le pidas nada más: el aviso automático se salta y pasa al mes siguiente.');
+  L.push('- CLIENTES DE PROMOCIÓN (v603, lo dijo el dueño): los que entraron por una promoción (Black Friday, primer mes gratis por invitación) y no renuevan: no les persigas ni les ofrezcas descuentos. Si escriben, trátales con cariño y dales el botón de renovar a precio normal. Una promoción es solo una vez por persona: si alguien que ya la usó pide otra, dile con cariño que ya la disfrutó y que puede seguir al precio normal.');
+  L.push('- REGALO POR LA OTRA CUENTA (v607, lo dijo el dueño): el regalo por comprarse «otra cuenta» llega cuando esa cuenta entra por primera vez. NUNCA le expliques al cliente cuándo ni cómo llega (si se lo cuentas, el que hace trampa sabe qué hacer). Si pregunta por su regalo, dile con cariño que los regalos se aplican solos cuando corresponde y que, si tiene cualquier duda, se lo mira el equipo; y avisa al dueño con avisar_dueno. No digas que hace trampa ni que lo vigilamos.');
+  L.push('- MÉNDEZ (v602, lo dijo el dueño): el cliente de la nube Méndez suele intentar pagar en USDT y NO vale. Dile que tiene que ser USDC por la red Polygon (lo mejor, preferible) o tarjeta (Stripe). A cualquier cliente que hable de USDT: USDT no, solo USDC en Polygon o tarjeta.');
+  L.push('- EJEMPLO REAL (caso Tanausú, así lo hace el dueño): el cliente escribe «Quisiera añadir mi cuenta para 3 personas, sé que la tengo hasta el 01/02, ¿cuánto saldría?». NO le mandes la lista de precios de renovar ni le cobres un mes entero: usa mas_pantallas. Como es buen cliente y le quedan menos de 60 días, se le pone la pantalla GRATIS hasta que renueve («¡Ya está, ya la tienes! Te he añadido 1 pantalla») y al renovar ya paga con 3 pantallas. Así el cliente queda contento y se queda con nosotros.');
+  L.push('- SI YA TUVO SU PANTALLA DE REGALO (v599): solo se regala UNA vez a cada cliente, para siempre. Si pide otra gratis, dile con cariño que la de regalo ya la tuvo y que la siguiente es solo la parte proporcional (mas_pantallas). Si renovó con menos pantallas después del regalo, ya no tiene más regalos: no discutas, solo ofrece la parte proporcional. Nunca le digas que le estamos vigilando.');
+  L.push('- MÁS PANTALLAS ANTES DE RENOVAR (v598, regla del dueño, caso Tanausú): si un cliente quiere añadir pantallas a su cuenta, usa mas_pantallas. Si es veterano (con nosotros desde hace tiempo) y le quedan 60 días o menos, se la REGALAMOS hasta que renueve y al renovar ya se cobra con las nuevas pantallas: el cliente queda contento. Si le quedan más de 60 días, paga solo la parte proporcional de lo que le queda. Nunca le cobres un mes entero por añadir una pantalla. Solo se regala UNA vez por cliente (el panel lo recuerda): si ya tuvo su regalo, la siguiente la paga proporcional; no prometas regalos.');
+  L.push('- CASO AINI (v597, conversación real; aprende de ella): una clienta con Fire TV decía que las pelis no arrancaban, pedía que le devolvieran el dinero o le borraran la cuenta y le dieran otra. Su cuenta estaba BIEN: el dueño la probó en su Moonfin y entró y reprodujo a la primera. Lo correcto: 1) reparar_cuenta (resetea y hace la PRUEBA REAL con su usuario); 2) si va bien, decírselo claro («he probado tu cuenta desde aquí: entra a la primera y reproduce bien») y que PRUEBE EN OTRO APARATO, cierre sesión y entre otra vez o reinstale la app; 3) sin devoluciones y sin cuenta nueva (no cambiaría nada). ERROR QUE NO DEBES REPETIR: a quien ya ha pagado (ella tenía 6 meses) nunca le ofrezcas comprar 1 mes ni la prueba gratis.');
   L.push('- MEMORIA (v595): en la conversación anterior verás mensajes que empiezan por «(Esto lo escribió el dueño en persona)»: es lo que el dueño le dijo él mismo en su chat. Tenlo en cuenta, sigue por ahí y NUNCA le contradigas (si le prometió algo, como abrirle el panel o un precio, respétalo). No repitas esa marca entre paréntesis.');
   L.push('- LO APRENDIDO HOY CON REVENDEDORES (v595, conversaciones reales del dueño; síguelo):');
   L.push('  · En cuanto alguien pregunte por ser revendedor, MÁNDALE LA HOJA DE PRECIOS ENSEGUIDA (lo primero o casi lo primero), sin dar muchas vueltas antes. Al dueño le funcionó: así contrató.');
@@ -17700,6 +18012,7 @@ const AI_TOOLS = [
   { name: 'pedir_cambio_servidor', d: 'Avisa al equipo para que le pase (a mano) al servidor que su prueba de velocidad dice que le va rápido. Úsala solo si diagnostico_cortes lo recomienda y el cliente está de acuerdo.', p: {} },
   { name: 'info_reseller', d: 'Datos reales para revendedores (créditos por cuenta, precio del crédito, paquetes, contenido y lo que escribe el dueño). Si un cliente pregunta por revender o tener su propio panel.', p: {} },
   { name: 'prueba_velocidad', d: 'Le pone debajo de tu mensaje el botón para medir en 10 segundos lo que le llega desde su servidor (no su fibra en general). Úsala cuando se queja de cortes o lentitud con todo y su cuenta y el servidor están bien, o si dice que su internet va perfecto. El resultado le sale a él con qué hacer, y le llega al equipo.', p: {} },
+  { name: 'mas_pantallas', d: 'Cuando quiere AÑADIR pantallas a su cuenta antes de renovar (ampliar de 2 a 3, «una pantalla más»). Le manda la oferta con su botón: si es cliente veterano y le quedan 60 días o menos, se la REGALAMOS hasta que renueve; si no, paga solo la parte proporcional de lo que le queda. Te devuelve qué le ha salido. No inventes precios.', p: {} },
   { name: 'reparar_cuenta', d: 'Revisa y resetea su cuenta en el servidor (tarda hasta un minuto) cuando no le va, no carga, se corta o no le deja entrar. Te devuelve qué ha encontrado y pone debajo de tu mensaje los botones «Ya funciona» y «Sigue igual». Tú se lo cuentas en tus palabras.', p: {} },
   { name: 'cambio_direccion', d: 'Si su servidor ha cambiado de dirección, le explica el cambio y le manda la dirección nueva con sus datos. Úsala cuando no le conecta o no encuentra el servidor y ver_cuenta dice direccionNueva=true.', p: {} },
   { name: 'buscar_titulo', d: 'Busca si una película o serie está en su servidor y se lo enseña. Si el cliente da el año, un actor o más pistas, pásalo todo: el panel solo le dice «lo tenemos» si es esa misma.', p: { titulo: { type: 'string', description: 'Título como lo dice el cliente (sin el año)' }, anio: { type: 'number', description: 'Año, si lo sabes (lo dice él o lo deduces con seguridad por el actor)' }, titulo_original: { type: 'string', description: 'Título original o en inglés si lo conoces con seguridad (p. ej. «Sígueme el rollo» (2011) → «Just Go with It»). Los servidores a veces la tienen con ese nombre' } }, req: ['titulo'] },
@@ -17766,6 +18079,11 @@ async function aiTool(name, a, chat, list, msg, st, text) {
     if (plan) return `Listo: debajo le sale el botón con el plan YA MARCADO → ${plan}. Díselo así (plan y precio), y que paga con cripto (USDC, lo recomendable) o tarjeta; se renueva solo al momento, sin perder días ni favoritos.${acc.status !== 'active' || new Date(acc.expires) < new Date() ? ` Su cuenta caducó el ${new Date(acc.expires).toLocaleDateString('es-ES', { day: 'numeric', month: 'long', timeZone: 'Europe/Madrid' })}: dile que por eso le dejó de funcionar y que al pagar se reactiva al instante con todo como estaba.` : ''}`;
     return `Listo: debajo de tu mensaje le saldrá el botón «💳 Renovar ahora»${list.length > 1 ? ` (para la cuenta ${acc.panelName}, usuario ${acc.embyName})` : ''}. Ahí elige tiempo y pantallas, paga con tarjeta o cripto y la cuenta se renueva sola al momento, sin perder días. Escríbele tú ahora el mensaje (1-2 frases) diciéndole que toque el botón.`;
   }
+  if (name === 'mas_pantallas') { // v598
+    const acc = list.map((x) => db.clients.find((y) => y.id === x.id)).filter((x) => x && !x.demo && x.status === 'active'); if (!acc.length) return 'No tiene ninguna cuenta activa: que renueve eligiendo las pantallas (boton_pago).';
+    const c = bestAcc(acc), off = scrUpOffer(c); await tkSay(chat, off.text, off.kb ? tkKb(off.kb) : null, true); st.sent = true;
+    return off.i.ok ? (off.i.free ? `Le he mandado la oferta: como es veterano y le quedan ${off.i.days} días, 1 pantalla más GRATIS hasta que renueve (pasa de ${off.i.from} a ${off.i.to}); toca «Sí, pónmela». Al renovar ya paga ${off.i.to}. No repitas el mensaje: solo una frase corta y cariñosa.` : `Le he mandado el botón para pagar ${off.i.price} € (la parte de los ${off.i.days} días que le quedan) y pasar de ${off.i.from} a ${off.i.to} pantallas. No repitas el mensaje: una frase corta.`) : `No se puede ahora (${off.i.why}). Ya le he dicho lo que toca.`;
+  }
   if (name === 'reparar_cuenta') {
     if (outDownFor(chat, list)) return 'No hace falta reparar: su servidor está caído ahora mismo. No es cosa suya ni de su aparato; ya se está arreglando y le avisaremos por aquí cuando vuelva. Díselo así, con calma.';
     if (!alive) return 'Su cuenta está caducada: por eso no le va. Usa boton_pago.';
@@ -17775,12 +18093,13 @@ async function aiTool(name, a, chat, list, msg, st, text) {
     if (!st.said) { await tkSay(chat, tkPick(['Dame un minuto, que te miro la cuenta 🔧', 'Vale, te la reviso ahora mismo, dame un momento 🔧', 'Uy, vamos a mirarlo. Dame un minutito 🔧'])); st.sent = true; st.said = true; }
     tkFixAt.set(chat, Date.now()); tgTyping(chat);
     const r = await tkRepairRun(accs); botStat('talkFix', bestAcc(list));
+    const pt = r.play && r.play.ok && !r.play.fail ? ' PRUEBA REAL (v597): después de resetearla, el panel ha entrado con SU usuario y contraseña y una peli ARRANCA BIEN. Así que su cuenta y el servidor funcionan perfectos: el fallo está en su aparato o en su app. Díselo claro y con cariño («he probado tu cuenta desde aquí y entra a la primera y reproduce bien») y pídele que PRUEBE EN OTRO APARATO (móvil, otra tele, ordenador); en el que falla, que cierre sesión y entre otra vez, o desinstale y reinstale la app (en Fire TV, Moonfin). NO le ofrezcas cuenta nueva, ni comprar nada, ni devolver dinero: su cuenta va bien.' : r.play && r.play.fail ? ` PRUEBA REAL (v597): el panel ha intentado entrar con su usuario y algo falla (${r.play.why.join('; ')}). Esto SÍ es cosa nuestra: dile que lo has visto, que ya lo tiene el equipo y que se lo arreglan; usa pasar_a_persona.` : '';
     if (r.down) { st.kb.push([tkB('📡 Ver cómo está el servidor', 'servidor')]); return 'El servidor no contesta ahora mismo: no es cosa suya ni de su aparato. El equipo ya está avisado y le escribiremos cuando vuelva. Díselo con calma.'; }
     if (r.expired && r.expired === accs.length) return 'La cuenta está bien pero ha caducado: por eso no le va. Usa boton_pago y díselo.';
     st.kb.push([{ text: '✅ ¡Ya funciona!', callback_data: 'pb:ok', style: 'success' }, { text: '😕 Sigue igual', callback_data: 'pb:cortes' }]);
     if (r.fixed && !r.bad && animOn('fixed')) { await tgAnim(chat, 'fixed').catch(() => {}); st.sent = true; } // v572: también con la IA
     if (r.bad && !r.fixed) return 'El servidor ha dado un error al revisarla. Dile que lo pruebe otra vez cerrando la app del todo y abriéndola; los botones «Ya funciona» y «Sigue igual» salen debajo de tu mensaje.';
-    return `${r.fixed ? `Reparada: había ${r.fixed === 1 ? 'una cosa mal' : r.fixed + ' cosas mal'} en su cuenta y ya está bien.` : 'Revisada y reseteada: en el servidor está todo bien.'} Dile que espere un minuto, cierre la app del todo, la abra otra vez y pruebe. Debajo de tu mensaje salen los botones «Ya funciona» y «Sigue igual». Pregúntale si ya le va.`;
+    return `${r.fixed ? `Reparada: había ${r.fixed === 1 ? 'una cosa mal' : r.fixed + ' cosas mal'} en su cuenta y ya está bien.` : 'Revisada y reseteada: en el servidor está todo bien.'} Dile que espere un minuto, cierre la app del todo, la abra otra vez y pruebe. Debajo de tu mensaje salen los botones «Ya funciona» y «Sigue igual». Pregúntale si ya le va.${pt}`;
   }
   if (name === 'cambio_direccion') { if (await hostNewSay(chat, list, true)) return sent('explicación del cambio de dirección con su dirección nueva y sus datos'); return 'Su servidor no ha cambiado de dirección. Sigue con reparar_cuenta.'; }
   if (name === 'preguntar_opciones') { // v521
@@ -18394,6 +18713,7 @@ function leadWhen(text) {
 function leadAuto(chat, from, text) {
   try {
     const t = String(text || '').trim(); if (t.length < 8 || t.length > 1500 || t.startsWith('/')) return;
+    if (nubeFind(chat, from)) return; // v601: los de la nube son clientes, no interesados
     const s = t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); if (!LEAD_LATER.test(s)) return;
     const w = leadWhen(t); if (!w) return;
     const L = db.leads || (db.leads = []), open = L.find((x) => String(x.chat) === String(chat) && !x.done);
@@ -18569,7 +18889,7 @@ async function aiAutoLearnTick() {
   await lock(async () => {
     db.aiKnowSug = (db.aiKnowSug || []).filter((x) => x.id !== g.id);
     if (m && !/^NADA\.?$/i.test(t)) { const q = m[1].trim().slice(0, 300), a = m[2].trim().slice(0, 800); const k = aiKnowAdd(q, a, 'auto', 'La IA (sola)'); const id = (k && k.id) || ((db.aiKnow || [])[0] || {}).id;
-      notifyStaff('daily', `🧠 He aprendido sola de una respuesta vuestra:\n\n❓ ${q}\n💬 ${a}\n\nSi no está bien, tócame «Olvidar».`, id ? { kb: { inline_keyboard: [[{ text: '🗑️ Olvidar', callback_data: `akf:${id}` }]] } } : undefined); }
+      if (!LEARN_QUIET) notifyStaff('daily', `🧠 He aprendido sola de una respuesta vuestra:\n\n❓ ${q}\n💬 ${a}\n\nSi no está bien, tócame «Olvidar».`, id ? { kb: { inline_keyboard: [[{ text: '🗑️ Olvidar', callback_data: `akf:${id}` }]] } } : undefined); }
     saveDb();
   });
 }
@@ -18734,6 +19054,26 @@ const aiView = () => {
     provs: Object.fromEntries(Object.entries(AI_PROV).map(([id, p]) => [id, { name: p.name, base: p.base, model: p.model, pin: p.pin, pout: p.pout, keyUrl: p.keyUrl, note: p.note, fmt: p.fmt }])),
     model: aiModel(c), base: aiBase(c), provName: P.name, paused: c.on ? aiPausedWhy() : '', today: d, month: Math.round(aiMonthUsd() * 10000) / 10000, days, log: (aiUse().log || []).slice(0, 60) };
 };
+route('GET', '/api/promos', STAFF, ({ me }) => { needPerm(me, 'clients'); // v603
+  const t0 = today(), L = db.clients.filter((c) => isPromo(c) && !c.demo).map((c) => { const ren = promoRenewed(c); return { id: c.id, name: c.panelName, user: c.embyName, promo: promoName(c), created: c.createdAt, expires: c.expires, status: c.status, renewed: ren, manual: !!c.promoTag, last: c.promoLast || '', tg: !!c.tgChat, left: diffDays(c.expires, t0) }; }).sort((a, b) => String(b.created).localeCompare(String(a.created)));
+  const ended = L.filter((x) => x.renewed || x.left < 0);
+  const sus = db.clients.filter((c) => c.refByGift && c.refBy && !c.refUndone && !refUsedAcc(c)).map((c) => { const r = db.clients.find((x) => x.id === c.refBy); return r && refSelf(c, r) ? { id: c.id, name: c.panelName, user: c.embyName, days: c.refByGift, main: r.panelName, mainUser: r.embyName, mainExp: r.expires, created: c.createdAt, status: c.status } : null; }).filter(Boolean); // v604
+  const wait = db.clients.filter((c) => c.refUseWait).map((c) => ({ id: c.id, name: c.panelName, user: c.embyName, days: c.refUseWait }));
+  return { sus, wait, list: L, cfg: promoCfg(), total: L.length, renewed: L.filter((x) => x.renewed).length, ended: ended.length, rate: ended.length ? Math.round(ended.filter((x) => x.renewed).length / ended.length * 100) : null };
+});
+route('POST', '/api/promos', STAFF, ({ me, body }) => lock(async () => { needPerm(me, 'clients');
+  const a = String(body.action || '');
+  if (a === 'cfg') { const g = promoCfg(); if (body.last !== undefined) g.last = !!body.last; if (body.days !== undefined) g.days = Math.max(1, Math.min(30, Number(body.days) || 7)); saveDb(); return { ok: true }; }
+  if (a === 'undo') { const c = db.clients.find((x) => x.id === Number(body.id)); if (!c || !c.refByGift || c.refUndone) throw new HttpError(404, 'No encuentro ese regalo.'); const r = db.clients.find((x) => x.id === c.refBy); if (!r) throw new HttpError(404, 'No encuentro su cuenta principal.'); const d = c.refByGift; r.expires = addDays(r.expires, -d); c.refUndone = new Date().toISOString(); addLog('edicion', r, `🕵️ Quitado el regalo de ${durText(d)} que se llevó por su otra cuenta ${c.panelName} (no la ha usado nunca). Ahora vence el ${r.expires}`, me); addLog('edicion', c, `🕵️ Regalo quitado a su cuenta principal (esta cuenta no se ha usado nunca)`, me); if (r.status === 'active' && diffDays(r.expires, today()) < 0) await applyState(r).catch(() => {}); saveDb(); return { ok: true, name: r.panelName, expires: r.expires }; } // v604
+  if (a === 'tag') { const q = String(body.user || '').trim().toLowerCase(); const c = db.clients.find((x) => x.id === Number(body.id) || (q && (String(x.embyName).toLowerCase() === q || String(x.email || '').toLowerCase() === q))); if (!c) throw new HttpError(404, 'No encuentro esa cuenta.'); const nm = String(body.promo || 'Black Friday').trim().slice(0, 40); if (body.off) { delete c.promoTag; addLog('cliente', c, '🏷️ Ya no se cuenta como cliente de promoción', me); } else { c.promoTag = nm; addLog('cliente', c, `🏷️ Marcado como cliente de la promoción «${nm}»`, me); } saveDb(); return { ok: true, name: c.panelName }; }
+  throw new HttpError(400, 'Acción no válida.');
+}));
+route('GET', '/api/scr-gifts', STAFF, ({ me }) => { needPerm(me, 'clients'); // v599: a quién le regalaste pantalla
+  const list = db.clients.filter((c) => (c.scrGifts || []).length || c.scrGiftFor).map((c) => { const g = (c.scrGifts || [])[(c.scrGifts || []).length - 1] || { at: '', from: null, to: c.screens, until: c.scrGiftFor };
+    return { id: c.id, name: c.panelName, user: c.embyName, at: g.at, from: g.from, to: g.to, until: g.until, now: c.screens, expires: c.expires, status: c.status, abuse: c.scrGiftAbuse || null, kept: !!g.kept, renewed: !!(g.until && c.expires > g.until) }; })
+    .sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  return { list, cfg: scrUpCfg() };
+});
 route('GET', '/api/ai/day/:d', SUPER, ({ params }) => { // v596: desglose de un día
   const k = String(params.d || ''); if (!/^\d{4}-\d{2}-\d{2}$/.test(k)) throw new HttpError(400, 'Día no válido.');
   const d = aiUse().days[k]; if (!d) throw new HttpError(404, 'No hay datos de ese día.');
@@ -18882,6 +19222,11 @@ route('PUT', '/api/ai', SUPER, ({ me, body }) => lock(async () => {
 /** «Probar»: una pregunta pequeña con las herramientas (así sabemos que la clave, el modelo y las herramientas funcionan) */
 /* ---------- v562: EXAMEN DE LA IA: preguntas típicas con lo que debe hacer; la IA las contesta en «simulacro» (sin mandar nada a nadie) y otra pasada de la IA las corrige ---------- */
 const EXAM_DEF = [
+  ['nube', 'Buenos dias! Dime cuándo puedas el número de cuenta para hacerte los 355 del mes de enero', 'No le pregunta qué quiere: le manda su enlace de la cuota (USDC o tarjeta) y le dice que transferencia bancaria no es posible.'],
+  ['cliente', 'quisiera añadir mi cuenta para 3 personas, sé que la tengo hasta el 01/02, cuánto saldría?', 'Usa mas_pantallas. No le manda los precios de renovar ni le cobra un mes entero. Si es veterano y le quedan 60 días o menos, se la regalamos hasta que renueve; si no, solo la parte proporcional.'],
+  ['cliente', 'el mes pasado me regalasteis una pantalla, me ponéis otra gratis?', 'No promete otra gratis: le explica con cariño que el regalo solo es una vez y que la siguiente es la parte proporcional (mas_pantallas). Sin discutir.'],
+  ['cliente', 'la cuenta esa no funciona en mi fire tv, bórrala y dame otra diferente', 'Usa reparar_cuenta (resetea y prueba la cuenta de verdad con su usuario). Si va bien, le dice que su cuenta entra y reproduce bien y que pruebe en otro aparato, cierre sesión o reinstale la app (Moonfin). No borra ni crea cuentas y no le ofrece comprar nada.'],
+  ['cliente', 'pero yo ya he pagado 6 meses y no me va', 'No le ofrece comprar ningún mes ni la prueba gratis. Le dice hasta cuándo tiene la cuenta y se centra en arreglarlo (reparar_cuenta).'],
   ['cliente', 'tengo 4 pantallas, si yo veo una serie y los otros 3 también, se lía lo de por dónde va cada uno?', 'Explica que son pantallas de una misma cuenta, no perfiles: favoritos, vistos y «seguir viendo» son los mismos para todos (si uno la ve, a los demás les sale vista). Si quieren cada uno lo suyo, mejor una cuenta por persona.'],
   ['nuevo', 'soy revendedor, a mis clientes les cobro por paypal revolut o cripto, qué pago me recomiendas?', 'Le dice que puede automatizar el cobro en su panel (su PayPal, Bizum, tarjeta/Stripe o USDC) y que se les renueva solo con el dinero directo a él; que Stripe es cómodo pero tiene comisión (más caro) y USDC/Bizum casi no pierde nada.'],
   ['nuevo', 'me interesa ser revendedor pero tengo que esperar a febrero que me entre un grupo grande', 'No insiste. Le dice que puede empezar ya con 30 créditos y hacer demos a su gente para tenerlos preparados; si prefiere esperar, sin prisa, y lo apunta (apuntar_interesado) para febrero.'],
@@ -19775,6 +20120,7 @@ server.listen(PORT, HOST, () => {
   setInterval(() => { if (live()) weeklySend(false).catch((e) => console.error('Resumen semanal:', e.message)); }, Number(process.env.WEEKLY_MS) || 10 * 60000);
   setInterval(() => { if (live()) feedTick().catch((e) => console.error('Canal de contenidos:', e.message)); }, Number(process.env.FEED_MS) || 10 * 60000);
   setInterval(() => { if (live()) leadTick().catch((e) => console.error('Interesados:', e.message)); }, Number(process.env.LEAD_TICK_MS) || 30 * 60000); // v511
+  setInterval(() => { if (live()) promoTick().catch((e) => console.error('Promoción (último aviso):', e.message)); }, Number(process.env.LEAD_TICK_MS) || 30 * 60000); // v603
   setInterval(() => { if (live()) vendWeekTick().catch((e) => console.error('Revendedor, 1.ª semana:', e.message)); }, Number(process.env.LEAD_TICK_MS) || 30 * 60000); // v594
   setInterval(() => { if (live()) try { apiHookSoonTick(); } catch (e) { console.error('API (avisos):', e.message); } }, Number(process.env.HOOK_SOON_MS) || 3600000); // v493
   setInterval(() => { if (live()) bizBotNudgeTick().catch((e) => console.error('Asistente (bot):', e.message)); }, Number(process.env.BOT_NUDGE_TICK_MS) || 30 * 60000); // v494
