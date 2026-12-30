@@ -1186,6 +1186,15 @@ table.acc tr.k-fallido td,table.acc tr.k-fallido2fa td,table.acc tr.k-bloqueado 
 .llk-ct{display:flex;flex-direction:column;gap:2px;padding:12px;border-radius:14px;background:var(--raised);margin-bottom:16px}.llk-ct small{color:var(--muted)}.llk-ct b{font-size:17px}
 .llk .btn{width:100%;justify-content:center}
 @media (max-width:560px){.vptiles.lict{grid-template-columns:1fr 1fr;gap:10px}.licgrid{grid-template-columns:1fr}.lbig b{font-size:18px}.licnav b{min-width:0}}
+/* v632: «Paneles alquilados» en el móvil: que nada se salga de la pantalla */
+.licgrid{grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr))}.licgrid>*{min-width:0}.licc{min-width:0;max-width:100%;overflow:hidden}
+.licc header{min-width:0}.licc .who b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.licc .lpill{flex:none;max-width:42%;overflow:hidden;text-overflow:ellipsis}
+.lbig{min-width:0}.lbig>div{min-width:0}.lbig .r{flex:none;max-width:52%}.lbig em{display:block;white-space:normal}
+.lmeta{min-width:0}.lmeta>*{min-width:0;max-width:100%}.lmeta span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.licc .lst{min-width:0}.licc .lst summary{min-width:0}.licc .lst summary small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.licc .acts .btn{flex:1 1 auto;justify-content:center}
+.lcal{min-width:0;max-width:100%}.lcal>div{min-width:0}.lcal button{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (max-width:560px){.licc{padding:12px}.lbig b{font-size:17px}.licc .who b{font-size:15px}}
 /* Diseños del resumen */
 .dpick{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px;margin:34px 0 8px;padding-top:18px;border-top:1px dashed var(--line);color:var(--muted);font-size:13px}
 .dpick>span{display:inline-flex;align-items:center;gap:6px}.dpick .ic{width:15px;height:15px}
@@ -9488,6 +9497,10 @@ document.addEventListener('submit', async (e) => {
 /* ---------- Novedades: lo que ha ido cambiando en el panel (lo más nuevo arriba) ---------- */
 let MAIN_PANEL = true; /* v404: false en los paneles alquilados */
 const NEWS = [
+  { v: 633, d: '2026-12-30', items: [], own: ['🧠 Caso ALEX: la IA ya no le pone el botón de pagar a quien ya tiene la cuenta pagada (más de mes y medio) si no pide renovar, ni a quien dice «ya lo tengo», «ya pagué» o «pillo para 3 meses» (= ya está cubierto). Le contesta hasta cuándo tiene su cuenta y se alegra con él.'] },
+  { v: 632, d: '2026-12-30', items: [], own: ['📱 «Paneles alquilados» bien en el móvil: las tarjetas ya no se salen de la pantalla (nombre, estado, precio, funciones y botones caben).'] },
+  { v: 631, d: '2026-12-30', items: [], own: ['🎁 Caso JAVI: «¿Tenéis pruebas de Emby?», «¿hay prueba?», «¿puedo probar?», «una demo»… ahora se entiende a la primera (de día y de noche): le llega «¡Claro! Puedes probarlo GRATIS» con el botón de la prueba, la ayuda para instalar y los precios.', '🤖 Al pasarle la conversación a la IA (botón o «IA»), contesta la IA de verdad, no el menú del panel.', '🧠 La IA aprendió: «¿qué app usáis?» y «¿puedo usar la app con más servidores?» (sí, se añaden varios en la misma app).'] },
+  { v: 630, d: '2026-12-30', items: [], own: ['☁️ Caso ZAPIN 3: si un cliente de la nube te dice «ya lo tienes pagado» o te manda la captura del pago, el panel lo apunta y NO le vuelve a mandar esa cuota. A ti te llega un botón: «✅ Sí, pagada (y le mando el recibo)», «Pagada, sin mandarle nada» o «No ha pagado».'] },
   { v: 629, d: '2026-12-30', items: [], own: ['🤝 Caso MULLER 6: la IA aprendió a cerrar el contrato como lo hiciste: al «de acuerdo», directa al pago (USDC o enlace de Stripe), repitiendo el total en una línea; «unos 24 horas desde que pagas»; al recibir la captura, gracias + «vamos a ello» y te avisa al momento; pide en un solo mensaje lo que haga falta para montarlo; y deja claro el siguiente pago del día 1.'] },
   { v: 628, d: '2026-12-30', items: [], own: ['🧠 Caso MULLER 5: la IA aprendió sus dudas y cómo las contestaste: servidor de unos 47 € (uno mejor, 25 € más), 100 clientes y 25-35 a la vez, el precio de TODO en un solo mensaje (primer mes unos 232 €, después unos 202 €/mes con panel y servidor), que es administrador de su Emby y su panel y lo gestiona todo él, y que el formato de la nube no se toca porque es igual para todos.', '🛠️ El presupuesto del montaje usa el servidor de unos 47 € (antes 60-105 €).'] },
   { v: 627, d: '2026-12-29', items: [], own: ['🤖 Para que siga la IA en el chat de un cliente vale escribir «IA» a secas (o /ia, o 🤖). Tu mensaje se borra solo.'] },
