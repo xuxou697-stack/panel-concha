@@ -1139,13 +1139,19 @@ function accessOf(client) {
 /** Las cuentas del panel son siempre usuarios normales de Emby: nunca administradores ni con permisos de gestion */
 /** ¿Bloquear las descargas a los clientes? Encendido salvo que lo apagues en Servidores */
 const noDl = () => !db.settings || db.settings.noDownload !== false;
+/** v634 (lo pidió el socio): las TV Samsung (app de Tizen) dan «error de reproducción» si no pueden convertir el vídeo.
+ *  Excepción: a quien ve en una Samsung se le deja convertir (sin tope de velocidad, así no baja la calidad por eso).
+ *  Se puede apagar para todos en Servidores, o forzar en cada cliente (c.tcOk: true = sí, false = nunca). */
+const SAMSUNG_RE = /samsung|tizen/i;
+const tcSamsungOn = () => !db.settings || db.settings.tcSamsung !== false;
+function tcAllowed(c) { if (!c) return false; const m = c.profileOf ? db.clients.find((x) => x.id === c.profileOf) : null, b = m || c; if (b.tcOk === true || c.tcOk === true) return true; if (b.tcOk === false || c.tcOk === false) return false; return tcSamsungOn() && !!(b.samsungAt || c.samsungAt); }
 function lockDown(pol, client) {
   pol.IsAdministrator = false;
   pol.EnableContentDeletion = false;
   pol.EnableContentDeletionFromFolders = [];
   pol.EnableRemoteControlOfOtherUsers = false;
   pol.EnableLiveTvManagement = false;
-  pol.EnableVideoPlaybackTranscoding = false; // ningun cliente puede transcodificar video: es lo que mas carga el servidor
+  pol.EnableVideoPlaybackTranscoding = tcAllowed(client); // ningun cliente puede transcodificar video (es lo que mas carga el servidor), salvo las TV Samsung (v634)
   pol.RemoteClientBitrateLimit = 0; // sin tope de velocidad en el servidor: un tope bajo obliga a convertir el video
   if (db.settings.hideUsers !== false) { pol.IsHidden = true; pol.IsHiddenRemotely = true; } // v309: que nadie vea la lista de usuarios en la pantalla de entrada
   if (noDl() || (client && client.demo)) { pol.EnableContentDownloading = false; pol.EnableSyncTranscoding = false; pol.EnableMediaConversion = false; } // sin descargas (v296: las demos, siempre)
@@ -1244,7 +1250,7 @@ async function grantAccess(client) {
   await profApply(client, pol, true); // v452: perfiles, igual que el principal
   const now = await readPolicy(s, client.embyId);
   if (now.IsAdministrator) throw new Error('Emby sigue marcando la cuenta como administrador. Revísala en Emby.');
-  if (now.EnableVideoPlaybackTranscoding === true) throw new Error('Emby no ha desactivado la transcodificación de vídeo de la cuenta. Revísala en Emby.');
+  if (now.EnableVideoPlaybackTranscoding === true && !tcAllowed(client)) throw new Error('Emby no ha desactivado la transcodificación de vídeo de la cuenta. Revísala en Emby.');
   if ((acc.all || acc.folders.length) && !polHasLibs(now)) throw new Error('Emby no ha asignado las bibliotecas a la cuenta. Revisa en Servidores, Contenido, que las bibliotecas del paquete siguen existiendo.');
   // El paquete son bibliotecas concretas: Emby no puede dejarla con acceso a todas, ni sin ninguna de las elegidas
   if (!acc.all && now.EnableAllFolders) throw new Error('Emby ha dejado la cuenta con acceso a TODAS las bibliotecas en vez de solo las de su paquete. Entra en Servidores, Contenido, vuelve a marcar las bibliotecas y guarda; después pulsa Reparar en la cuenta.');
@@ -1312,7 +1318,7 @@ async function profApply(client, pol, grant, disable) {
     await emby(s, 'POST', `/Users/${p.embyId}/Policy`, pp);
     const now = await readPolicy(s, p.embyId);
     if (now.IsAdministrator) throw new Error(`Emby sigue marcando el perfil ${p.embyName} como administrador. Revísalo en Emby.`);
-    if (now.EnableVideoPlaybackTranscoding === true) throw new Error(`Emby no ha desactivado la transcodificación del perfil ${p.embyName}. Revísalo en Emby.`);
+    if (now.EnableVideoPlaybackTranscoding === true && !tcAllowed(client)) throw new Error(`Emby no ha desactivado la transcodificación del perfil ${p.embyName}. Revísalo en Emby.`);
     if (!grant && polHasLibs(now)) throw new Error(`Emby no ha retirado las bibliotecas del perfil ${p.embyName}. Se volverá a intentar en la próxima revisión.`);
   }
 }
@@ -7812,6 +7818,7 @@ Abre el email de Plex y pulsa <b>«Aceptar»</b>. Mira también en Spam 😉` })
     const html = (text, kb) => tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text, disable_web_page_preview: true, reply_markup: kb });
     if (k0 !== 'uno' && k0 !== 'sigue' && k0 !== 'otro' && k0 !== 'ud') probWait.delete(chat);
     { const dd = tkDiag.get(String(chat)); if (dd && dd.pending && (k === 'ok' || k0 === 'sigue')) { const f = dd.pending; dd.pending = null; await lock(async () => { cutLearnAdd(chat, c, f, k === 'ok'); saveDb(); }); } } // v502: aprende qué lo arregló
+    if (k === 'ok') { try { const xs = bizSt()[String(chat)]; if (xs) { xs.happyAt = Date.now(); saveDb(); } } catch { /* nada */ } } // v636 (caso MIGUEL): ya se ha alegrado una vez
     if (k === 'menu') return html('🛠️ <b>¿Qué te pasa?</b>\n\nToca una opción y te digo cómo arreglarlo 👇', probKb());
     if (k === 'ok' && c && aiInviteOk(c) && await aiInvitePing(c, 'Le acabamos de arreglar la cuenta y nos dice que ya le funciona. Alégrate con él en una frase y dile que disfrute.').catch(() => false)) { probWait.delete(chat); return; } // v476
     if (k === 'ok') { probWait.delete(chat); return tg('sendMessage', { chat_id: chat, text: '🎉 ¡Genial! Nos alegra mucho.\n\nQue disfrutes 🍿', message_effect_id: '5046509860389126442', reply_markup: { inline_keyboard: [[{ text: '🏠 Menú', callback_data: 'bm:menu' }]] } }).catch(() => tg('sendMessage', { chat_id: chat, text: '🎉 ¡Genial! Que disfrutes 🍿' })); }
@@ -8928,7 +8935,7 @@ async function repairClient(me, c) {
   }
   if (before && before.IsAdministrator) say(false, 'Era administrador en Emby: se le han quitado esos permisos.');
   if (before && before.RemoteClientBitrateLimit > 0) say(false, `Tenía en Emby un tope de velocidad de ${Math.round(before.RemoteClientBitrateLimit / 1e5) / 10} Mbit/s: se ha quitado.`);
-  if (before) say(before.EnableVideoPlaybackTranscoding === false, before.EnableVideoPlaybackTranscoding === false ? 'La transcodificación de vídeo ya estaba desactivada.' : 'Tenía permitida la transcodificación de vídeo: se ha desactivado.');
+  if (before && tcAllowed(c)) say(true, 'Ve en una TV Samsung: tiene permitido convertir el vídeo (excepción de las Samsung).'); else if (before) say(before.EnableVideoPlaybackTranscoding === false, before.EnableVideoPlaybackTranscoding === false ? 'La transcodificación de vídeo ya estaba desactivada.' : 'Tenía permitida la transcodificación de vídeo: se ha desactivado.');
   await applyState(c);
   const after = await readPolicy(s, c.embyId);
   if (shouldHave) {
@@ -9189,7 +9196,7 @@ route('GET', '/api/audit', STAFF, async () => {
       }
       if (u.Name !== c.embyName) problems.push(`en Emby ahora se llama "${u.Name}"`);
       if (pol.IsAdministrator) problems.push('es administrador en Emby y no debería');
-      if (pol.EnableVideoPlaybackTranscoding !== false) problems.push('tiene permitida la transcodificación de vídeo');
+      if (pol.EnableVideoPlaybackTranscoding !== false && !tcAllowed(c)) problems.push('tiene permitida la transcodificación de vídeo');
       if (noDl() && s.kind !== 'plex' && s.kind !== 'iptv' && pol.EnableContentDownloading !== false) problems.push('puede descargar el contenido');
       if (pol.RemoteClientBitrateLimit > 0) problems.push(`tiene en Emby un tope de velocidad de ${Math.round(pol.RemoteClientBitrateLimit / 1e5) / 10} Mbit/s, que obliga a convertir el vídeo`);
       if (c.status === 'active' && !c.off && !pol.IsDisabled && hasLibs && c.quality && packageReady(s, c.quality)) {
@@ -11275,6 +11282,9 @@ async function bizHandBack(k, why) {
   const lm = x.lastMsg; if (!lm || !lm.text || lm.at < lastOwner) return 'idle'; // lo último lo escribiste tú: la IA sigue en cuanto el cliente vuelva a escribir
   try { const h = aiHist.get(String(k)); if (h && h.m && h.m.length) { const last = h.m[h.m.length - 1]; if (last.role === 'user' && String(last.content).slice(0, 60) === lm.text.slice(0, 60)) h.m.pop(); } } catch { /* nada */ } // que no lo lea dos veces
   const mm = { message_id: 0, business_connection_id: lm.cid || x.cid, chat: { id: Number(k), type: 'private', first_name: lm.fn || lm.from.first_name || '' }, from: { ...lm.from, id: lm.from.id || Number(k), is_bot: false }, date: Math.floor(Date.now() / 1000), text: lm.text };
+  if (!LIC_CLIENT && (licOwnerFind(Number(k), mm.from) || nubeFind(Number(k), mm.from))) { /* v638: a un socio, la IA de socio (sin menús ni precios) */
+    const cn = bizCn(Number(k)) || bizConns()[mm.business_connection_id], j2 = []; if (cn) { socioTalk(mm, cn, x, j2, licOwnerFind(Number(k), mm.from), nubeFind(Number(k), mm.from)); for (const f of j2) await f(); }
+    addLog('ajustes', null, `🤖 La IA retoma la conversación con ${lm.from.first_name || k} (${why || 'botón'})`, null); return 'ok'; }
   let done = false; // v631 (caso JAVI): al pasársela, contesta la IA de verdad (no el menú del panel)
   try { if (aiCfg().on && aiCfg().biz !== false) { const tb = tkBizClients(Number(k), mm.from), bc = mm.business_connection_id; if (tb.list.length && aiFor(tb.list, Number(k))) done = !!(await tkBizRun(bc, Number(k), tb.list, () => aiTalk(Number(k), tb.list, lm.text, mm))); else if (!tb.list.length) done = !!(await tkBizRun(bc, Number(k), [], () => aiGuestTalk(Number(k), mm.from, lm.text, mm))); } } catch (e) { console.error('Que siga la IA:', e.message); }
   if (!done) { const j2 = []; await lock(async () => { bizMsg(mm, j2, false, false); }); for (const f of j2) await f(); }
@@ -11297,7 +11307,7 @@ function bizMsg(m, jobs, again, held) {
     const b = bizCfg(), cn = m && bizConns()[m.business_connection_id], now = Date.now();
     if (b.on && cn && cn.on && cn.can && m.chat && m.chat.type === 'private' && !m.sender_business_bot && m.from && !m.from.is_bot && String(m.from.id) !== String(cn.user)) {
       const x = bizSt()[String(m.chat.id)] || {}, t = String(m.text || m.caption || '').trim(), q = (Number(b.quiet) || 3) * 3600000, H12 = 12 * 3600000;
-      if (!t.startsWith('/') && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < q) && !(x.wait && x.wait.exp > now) && !(x.menuAt && now - x.menuAt < H12) && !(x.hiAt && now - x.hiAt < H12) && !(t && !LIC_CLIENT && (NUBE_LEAD(t) || DEMO_ASK(t))) && !(x.nubeLeadAt && now - x.nubeLeadAt < 6 * 3600000)) pre = { chat: m.chat.id, from: m.from }; /* v615: al que quiere la Nube, sin la tarjeta de bienvenida de cuentas */
+      if (!t.startsWith('/') && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < q) && !(x.wait && x.wait.exp > now) && !(x.menuAt && now - x.menuAt < H12) && !(x.hiAt && now - x.hiAt < H12) && !(t && !LIC_CLIENT && (NUBE_LEAD(t) || DEMO_ASK(t) || bizProbText(t))) && !(!LIC_CLIENT && (licOwnerFind(m.chat.id, m.from) || nubeFind(m.chat.id, m.from))) && !(x.nubeLeadAt && now - x.nubeLeadAt < 6 * 3600000)) pre = { chat: m.chat.id, from: m.from }; /* v615: al que quiere la Nube, sin la tarjeta de bienvenida de cuentas */
     }
   } catch { pre = null; }
   try { const cn0 = m && bizConns()[m.business_connection_id]; if (!again && cn0 && m.chat && m.chat.type === 'private' && m.from && !m.from.is_bot && !m.sender_business_bot && String(m.from.id) !== String(cn0.user) && typeof m.text === 'string') leadAuto(m.chat.id, m.from, m.text); } catch { /* nada */ } // v594
@@ -11344,11 +11354,15 @@ function bizMsg0(m, jobs, again, held) {
   }
   if (!held && !again && typeof m.text === 'string' && !LIC_CLIENT && !(x.ownerAt && now - x.ownerAt < 20 * 60000) && nubeAsk(k, m.from, m.text, true)) { x.lastBot = now; return; } // v601: cliente de la nube que quiere pagar
   if (!held && !again && typeof m.text === 'string' && !LIC_CLIENT && ((x.muteUntil && x.muteUntil > now) || (x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000))) aiHistHuman(k, 'user', m.text); // v595: mientras hablas tú, la IA también apunta
-  if (!LIC_CLIENT && !again && typeof m.text === 'string' && !(x.ownerAt && now - x.ownerAt < 3 * 3600000)) { /* v615 (caso MULLER): quiere la NUBE (el catálogo para SU servidor), no una cuenta */
+  if (!LIC_CLIENT && !again && typeof m.text === 'string' && !(x.ownerAt && now - x.ownerAt < 3 * 3600000) && !nubeFind(k, m.from) && !licOwnerFind(k, m.from)) { /* v638: los socios ya la tienen · v615 (caso MULLER): quiere la NUBE (el catálogo para SU servidor), no una cuenta */
     if (x.nubeLeadAt && now - x.nubeLeadAt < 6 * 3600000) { aiHistHuman(k, 'user', m.text); return; } // ya te lo pasé: lo llevas tú, sin menús
     if (NUBE_LEAD(m.text)) { x.nubeLeadAt = now; x.menuAt = now; const fr = m.from, t0 = m.text; jobs.push(() => bizSeq(m.chat.id, () => nubeLeadSay(m.chat.id, fr, t0, true))); return; }
   }
-  if (!LIC_CLIENT && !again) { const nb0 = nubeFind(k, m.from); if (nb0) { nubeClaim(nb0, m, k); return; } } // v630: si dice «ya lo tienes pagado» o manda la captura, no se le vuelve a pedir
+  if (!LIC_CLIENT && !again) { const nb0 = nubeFind(k, m.from); if (nb0) { if (!nubeClaim(nb0, m, k)) socioTalk(m, cn, x, jobs, null, nb0); return; } } // v630: si dice «ya lo tienes pagado» o manda la captura, no se le vuelve a pedir
+  if (!again && typeof m.text === 'string' && BIZ_HAPPY(m.text)) { /* v636 (caso MIGUEL): «de puta madre», «ahora sí que sí», «y encima en 4K»: está contento, no pregunta. Una sola alegría; las demás, un ❤️ en su mensaje */
+    if (x.happyAt && now - x.happyAt < 3 * 3600000) { if (tkOn()) bizReact(m.chat.id, m.message_id, '❤'); aiHistHuman(k, 'user', m.text); saveDb(); return; }
+    x.happyAt = now; }
+  if (!LIC_CLIENT) { const lo = licOwnerFind(k, m.from); if (lo) { if (!again) { licOwnerSaid(lo, m, k); socioTalk(m, cn, x, jobs, lo, nubeFind(k, m.from)); } return; } } /* v635 (caso MULLER 7): el dueño de un panel alquilado NUNCA recibe el menú de clientes ni se le piden usuario y contraseña; si pregunta por la fecha, a ti te llega su fecha real */
   if (!LIC_CLIENT && nubeFind(k, m.from)) return; // v612 (caso ZAPIN): a un cliente de la nube NUNCA le salta el «¡Te leo! ¿sobre qué es?» ni el menú, tampoco con mensajes de la noche: eso lo llevas tú lo que dice el cliente
   if ((m.voice || m.audio) && !m.text && tkOn() && !(x.muteUntil && x.muteUntil > now) && !(x.ownerAt && now - x.ownerAt < (Number(b.quiet) || 3) * 3600000) && aiAudioKey()) { // v475: audio en tu chat privado → texto → como si lo hubiera escrito
     const tb = tkBizClients(m.chat.id, m.from);
@@ -11524,7 +11538,7 @@ async function bizHostGo(chat, from, c) {
 /* v479: con la IA, quien avisa de un fallo en tu chat privado y aún no sabemos quién es: le pedimos su usuario (natural) y sigue la IA */
 const aiPanelFirst = () => aiCfg().panelFirst !== false; // v533: primero el panel de siempre (botones, pasos, animaciones); la IA solo cuando el panel no sabe qué contestar
 const aiBizOn = () => { const a = aiCfg(); return !!(a.on && !a.learnOnly && a.key && a.biz !== false && !LIC_CLIENT && tkOn() && !aiPausedWhy()); };
-const BIZ_PROB = /\b(contenido|no (esta|va|se ve|se oye|funciona|carga|me va|me deja)( bien)?|mal|error|falla\w*|fallo\w*|problema\w*|sin (sonido|audio|subtitulos|imagen)|subtitulo\w*|audio|sonido|idioma|doblaje|pixelad\w*|pantalla negra|se (me )?(corta|para|queda|congela|cuelga)\w*|congela\w*|tirones|caid[oa]s?|no (me )?conecta\w*|conectar\w*|no (me )?entra|corte\w*|se corta\w*|parones|se para\w*|cargando|buffer\w*|va lento|lentitud)\b/;
+const BIZ_PROB = /\b(contenido|no (esta|va|se ve|se oye|funciona|carga|me va|me deja)( bien)?|mal|error|falla\w*|fallo\w*|problema\w*|sin (sonido|audio|subtitulos|imagen)|subtitulo\w*|audio|sonido|idioma|doblaje|pixelad\w*|pantalla negra|se (me )?(corta|para|queda|congela|cuelga)\w*|congela\w*|tirones|caid[oa]s?|no (me )?conecta\w*|conectar\w*|no (me )?entra|corte\w*|se corta\w*|parones|se para\w*|cargando|buffer\w*|va lento|lentitud|(me )?va regular|ralentiz\w*|lent[oa]s?|se traba\w*|trabad[oa]s?|a saltos|se atasca\w*|antes (me )?iba bien)\b/;
 const bizProbText = (t) => { const n = tkNorm(t); return n.length >= 4 && n.length < 400 && BIZ_PROB.test(n) && !bizNewText(t); };
 async function bizFixAccAsk(chat, from, text) {
   const x = bizSt()[String(chat)] || (bizSt()[String(chat)] = {}); x.wait = { k: 'ren', fix: true, t: String(text || '').slice(0, 400), exp: Date.now() + 45 * 60000, tries: 0, user: '' }; x.menuAt = Date.now(); x.fixAskAt = Date.now(); saveDb();
@@ -12568,6 +12582,10 @@ function recordPeak(c, n) {
 }
 function recordConn(c, x) {
   if (!c || !x || !x.UserId) return;
+  if (SAMSUNG_RE.test(String(x.DeviceName || '') + ' ' + String(x.Client || '')) && !c.samsungAt) { // v634: la primera vez que entra con una Samsung → se le deja convertir vídeo
+    c.samsungAt = new Date().toISOString(); addLog('edicion', c, `📺 Entra con una TV Samsung (${String(x.DeviceName || x.Client || '').slice(0, 40)}): se le deja convertir vídeo para que no le dé error de reproducción`, null); saveDb();
+    if (tcSamsungOn() && c.tcOk !== false) setTimeout(() => { lock(async () => { const cc = db.clients.find((y) => y.id === c.id); if (cc && cc.status === 'active') await applyState(cc).catch((e) => console.error('Samsung:', e.message)); saveDb(); }).catch(() => {}); }, 2000);
+  }
   const act = Date.parse(x.LastActivityDate || '') || 0;
   if (!x.NowPlayingItem && Date.now() - act > 3 * 60000) return; // sesion abierta pero sin uso reciente: no cuenta
   const all = connLoad(), list = all[c.id] || (all[c.id] = []);
@@ -13871,6 +13889,39 @@ function nubeDue(n) { let mk = nubeCur(n); for (let i = 0; i < 3 && n.pays[mk] &
 /** v601: el cliente de la nube escribe él para pagar («dime el número de cuenta para hacerte los 355 de enero»):
    le mando su enlace (USDC o tarjeta, nada de transferencia), lo apunto y NO le mando el aviso automático de ese mes */
 const NUBE_PAY_RE = /\b(pagar|pagarte|pago|pague|hacerte|hacer el pago|cuota|numero de cuenta|n de cuenta|cuenta bancaria|iban|transferencia|bizum|factura|cobrar|cobrarme|ingreso|ingresarte|mandarte|enviarte)\b|\b\d{2,4} ?(e|eur|euros)?\b.*\b(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre|mes)\b/;
+/* v638 (lo pidió el dueño: «que conteste la IA todo lo que pueda, pero siempre bien»): a los socios (dueño de panel alquilado o cliente de la nube) les contesta la IA, sin menús, sin precios ni pruebas y sin pedir contraseñas */
+const aiSocio = new Map();
+function socioCtx(lic, nb) {
+  const L = ['', '══════ QUIEN TE ESCRIBE ES UN SOCIO, NO UN CLIENTE DE CUENTAS ══════'];
+  const nm = (lic && lic.name) || (nb && nb.name) || 'el socio';
+  if (lic) { const left = diffDays(lic.until, today()); L.push(`- Es ${nm}, dueño de un PANEL ALQUILADO${lic.url ? ` (${lic.url})` : ''}. Su licencia está pagada hasta el ${String(lic.until).split('-').reverse().join('/')} (${left < 0 ? 'caducada hace ' + (-left) + ' días' : 'quedan ' + left + ' días'}).`); }
+  if (nb) { const mk = nubeDue(nb), p = (nb.pays || {})[mk] || {}; L.push(`- Tiene la NUBE con nosotros: ${(nb.items || []).map((x) => x[0] + ' ' + nubeEur(x[1])).join(' + ')} = ${nubeEur(nubeTot(nb))} al mes, se paga el día ${nb.day || 1}. Cuota de ${nubeMesTxt(mk)}: ${p.status === 'paid' ? 'PAGADA' : p.claimAt ? 'dice que ya la ha pagado (lo está mirando el dueño)' : 'pendiente'}.`); }
+  L.push('- Háblale de tú a tú, cercano y CORTO. NUNCA le mandes el menú de clientes, precios de cuentas, pruebas gratis ni «contratar», y NUNCA le pidas su usuario ni su contraseña.',
+    '- Ayúdale con su panel y su servidor siguiendo los casos MULLER 7, ZAPIN y MIGUEL del libro: UN paso cada vez, esperando a que te diga «hecho». Si te manda una captura, dile qué casilla tocar.',
+    '- Si te dice que su panel caduca: es la fecha de la licencia; mira arriba la fecha que tiene. Si paga la nube al mes, tranquilízale: no se le corta, el dueño lo revisa (ya le ha llegado el aviso).',
+    '- Usa pasar_a_persona si es de dinero que no cuadra, una queja, quiere cambiar algo de su servidor o su contrato, o no estás seguro. Mejor pasarlo que inventar.');
+  return L.join('\n');
+}
+function socioTalk(m, cn, x, jobs, lic, nb) {
+  const text = String(m.text || m.caption || '').trim(), now = Date.now(), k = String(m.chat.id), q = (Number(bizCfg().quiet) || 3) * 3600000;
+  if (!text || !cn) return;
+  if ((x.muteUntil && x.muteUntil > now) || (x.ownerAt && now - x.ownerAt < q)) { aiHistHuman(k, 'user', text); return; } // lo llevas tú
+  if (!aiGuestOn(m.chat.id) || (aiCfg().biz === false)) { aiHistHuman(k, 'user', text); return; }
+  aiSocio.set(k, socioCtx(lic, nb)); x.menuAt = now; saveDb();
+  const ch = m.chat.id, fr = m.from, mm = m;
+  jobs.push(() => bizSeq(ch, () => tkBizRun(cn.id, ch, [], async () => { try { await aiGuestTalk(ch, fr, text, mm); } finally { aiSocio.delete(k); } })));
+}
+const BIZ_HAPPY = (t) => { const n = tkNorm(t); if (!n || n.length > 70 || /\?/.test(String(t))) return false; if (/\b(no|sigue|pero|aunque|todavia|aun|otra vez|igual)\b/.test(n)) return false; return /\b(ya (me )?(funciona|va)|me (ha )?funcionado|funciona|va (bien|de lujo|perfect\w*|genial|fino|de maravilla)|de puta madre|de lujo|genial|perfect\w*|ahora si|solucionad\w*|arreglad\w*|todo bien|en 4k|a tope|maravill\w*|brutal|top|guay)\b/.test(n); };
+/* v635 (caso MULLER 7): ¿quien escribe es el dueño de un panel alquilado? Por su Telegram guardado o por el «Contacto» de la licencia (@usuario o número) */
+function licOwnerFind(chat, from) { try { if (LIC_CLIENT || !Array.isArray(db.licenses)) return null; const un = from && from.username ? String(from.username).toLowerCase() : '', id = String(chat);
+  return db.licenses.find((l) => { if (l.tgId && String(l.tgId) === id) return true; const ct = String(l.contact || '').toLowerCase(); if (!ct) return false; if (un && new RegExp('(^|[^a-z0-9_])@?' + un.replace(/[^a-z0-9_]/g, '') + '($|[^a-z0-9_])').test(ct)) { l.tgId = id; return true; } return /^\d{5,}$/.test(ct.trim()) && ct.trim() === id; }) || null; } catch { return null; } }
+const LIC_DATE_Q = /\b(caduc\w*|vence\w*|venc\w*|licencia|expira\w*|se (me )?(corta|acaba)\w*|quedan? \d+ dias?|pagad[oa] hasta)\b/;
+function licOwnerSaid(l, m, chat) {
+  const t = tkNorm(m.text || m.caption || ''); if (!t || !LIC_DATE_Q.test(t)) return;
+  const st = bizSt()[String(chat)] || (bizSt()[String(chat)] = {}); if (st.licAskAt && Date.now() - st.licAskAt < 6 * 3600000) return; st.licAskAt = Date.now(); saveDb();
+  const left = diffDays(l.until, today()), d = String(l.until).split('-').reverse().join('/');
+  notifyStaff('payments', `🔔 ${l.name || 'Un panel alquilado'} (dueño de panel) pregunta por la fecha de su panel: «${String(m.text || m.caption || '').slice(0, 160)}»\n\nSu licencia: pagado hasta el ${d} (${left < 0 ? 'caducada hace ' + (-left) + ' días' : 'le quedan ' + left + ' días'}).\nSi no es la fecha buena, cámbiala en Paneles alquilados › ${l.name || 'su panel'} y el aviso de su panel se quita solo.`);
+}
 function nubeFind(chat, from) { try { const nb = db.nube ? nubeDb() : null; if (!nb || !Array.isArray(nb.list)) return null; const un = from && from.username ? String(from.username).toLowerCase() : ''; return nb.list.find((x) => x.on && !x.rbUid && ((x.tgId && String(x.tgId) === String(chat)) || (un && x.tgUser && x.tgUser.toLowerCase() === un))) || null; } catch { return null; } }
 function nubeAsk(chat, from, text, viaBiz) {
   const n = nubeFind(chat, from); if (!n) return false;
@@ -13884,8 +13935,8 @@ function nubeAsk(chat, from, text, viaBiz) {
   if (!NUBE_PAY_RE.test(t)) { // no habla de pagar
     if (!viaBiz) return false; // en el bot, lo de siempre
     const last = Object.values(n.pays || {}).map((x) => x.askedAt || '').sort().pop();
-    if (last && Date.now() - Date.parse(last) < 24 * 3600000 && t.split(' ').length <= 5 && /\b(gracias|vale|ok|okey|perfecto|genial|de acuerdo|hecho|listo|pagado|ya esta|ahora lo hago|lo miro)\b/.test(t)) setTimeout(() => bizSend(chat, /pagado|ya esta|hecho|listo/.test(t) ? `🙌 ¡Gracias, ${hEsc(n.name)}! En cuanto llegue se confirma solo y te llega el recibo por aquí ✅` : `🙌 ¡A ti, ${hEsc(n.name)}! Cuando pagues se confirma solo y te llega el recibo por aquí ✅`, null, null, { whole: true }).catch(() => {}), 1200);
-    return true; // v601: a los clientes de la nube en tu chat privado no les salta la bienvenida ni el menú: el resto lo llevas tú
+    if (last && Date.now() - Date.parse(last) < 24 * 3600000 && t.split(' ').length <= 5 && /\b(gracias|vale|ok|okey|perfecto|genial|de acuerdo|hecho|listo|pagado|ya esta|ahora lo hago|lo miro)\b/.test(t)) return setTimeout(() => bizSend(chat, /pagado|ya esta|hecho|listo/.test(t) ? `🙌 ¡Gracias, ${hEsc(n.name)}! En cuanto llegue se confirma solo y te llega el recibo por aquí ✅` : `🙌 ¡A ti, ${hEsc(n.name)}! Cuando pagues se confirma solo y te llega el recibo por aquí ✅`, null, null, { whole: true }).catch(() => {}), 1200);
+    return false; // v638: lo demás lo contesta la IA como socio (socioTalk), sin bienvenida ni menú · v601
   }
   let mk = nubeDue(n); if (/\b(mes que viene|proximo mes|siguiente mes)\b/.test(t)) { const c0 = nubeMonth(), [y0, m0] = c0.split('-').map(Number), nx = m0 === 12 ? `${y0 + 1}-01` : `${y0}-${pad(m0 + 1)}`; if (nx > mk && !(n.pays[nx] && n.pays[nx].status === 'paid')) mk = nx; } // v602
   const mm = /\b(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\b/.exec(t);
@@ -13943,7 +13994,8 @@ async function nubeNewsTick() {
 }
 /* v630 (caso ZAPIN 3): el cliente de la nube dice que ya ha pagado («Enero 2027 · Listo ya lo tienes pagado» con la captura) → se apunta y NO se le vuelve a mandar la cuota; a ti te llega un botón para marcarla pagada */
 const NUBE_PAID_RE = /\b(pagad[oa]|ya (te )?(lo )?(he )?pag\w*|te he pagado|te lo he pagado|hecho el pago|pago hecho|ya esta|listo|enviad[oa]|mandad[oa]|transferid[oa]|abonad[oa]|ahi (lo )?tienes)\b/;
-function nubeClaim(n, m, k) {
+function nubeClaim(n, m, k) { const mk0 = nubeDue(n), b0 = ((n.pays || {})[mk0] || {}).claimAt; nubeClaim0(n, m, k); return ((n.pays || {})[mk0] || {}).claimAt !== b0; } // v638: dice si lo ha apuntado
+function nubeClaim0(n, m, k) {
   const t = tkNorm(String(m.text || m.caption || '')), pic = !!(m.photo || (m.document && /image|pdf/i.test(String(m.document.mime_type || ''))));
   const mk = nubeDue(n), due = Math.min(Number(n.day) || 1, 28), [y, mo] = mk.split('-').map(Number), dd = (Date.now() - new Date(y, mo - 1, due, 12).getTime()) / 86400000;
   const near = dd > -12 && dd < 15; // la captura cuenta si está cerca del día de pago
@@ -16919,6 +16971,9 @@ route('POST', '/api/clients/:id/iptv/kill', '*', async ({ me, params, body }) =>
   return { ok: true };
 });
 /* ---------- Descargas de los clientes: rutas ---------- */
+route('PUT', '/api/tcsamsung', SUPER, ({ me, body }) => lock(async () => { db.settings.tcSamsung = !!body.on; addLog('ajustes', null, `TV Samsung: ${body.on ? 'pueden convertir vídeo' : 'sin convertir vídeo, como todos'}`, me); saveDb(); return { ok: true, on: tcSamsungOn() }; })); // v634
+route('POST', '/api/tcsamsung/apply', SUPER, () => { const L = db.clients.filter((c) => c.samsungAt && c.status === 'active' && !c.profileOf); (async () => { for (const c of L) { await lock(async () => { const cc = db.clients.find((y) => y.id === c.id); if (cc) await applyState(cc).catch(() => {}); saveDb(); }); await new Promise((r) => setTimeout(r, 300)); } })().catch(() => {}); return { ok: true, n: L.length }; });
+route('PUT', '/api/clients/:id/tc', STAFF, ({ me, params, body }) => lock(async () => { const c = db.clients.find((x) => x.id === Number(params.id)); if (!c) throw new HttpError(404, 'No encuentro ese cliente.'); const m = String(body.mode || 'auto'); if (m === 'on') c.tcOk = true; else if (m === 'off') c.tcOk = false; else delete c.tcOk; addLog('edicion', c, `🎞️ Convertir vídeo: ${m === 'on' ? 'permitido siempre' : m === 'off' ? 'nunca' : 'automático (sí si ve en una Samsung)'}`, me); if (c.status === 'active') await applyState(c).catch(() => {}); saveDb(); return { ok: true, tc: tcAllowed(c) }; })); // v634
 route('GET', '/api/nodownload', SUPER, () => ({ on: noDl(), job: dlJob }));
 route('PUT', '/api/hideusers', SUPER, ({ me, body }) => lock(async () => { db.settings.hideUsers = !!body.on; addLog('ajustes', null, `Usuarios en la pantalla de entrada de Emby: ${body.on ? 'ocultos' : 'visibles'}`, me); saveDb(); return { ok: true, job: hideApplyAll(me) }; })); // v309
 route('GET', '/api/hideusers', SUPER, () => ({ on: db.settings.hideUsers !== false, job: hideJob }));
@@ -18213,6 +18268,19 @@ function aiLibro(kind) {
   L.push('- SERVIDOR PARA 100 CLIENTES (v619, lo mandó el dueño): lo que tiene que tener un servidor para unos 100 clientes (a la vez, unas 35 personas): conexión de 1 Gbit/s con tráfico ilimitado (es lo más importante: cada persona viendo gasta de 10 a 20 Mbit/s en Full HD y bastante más en 4K); procesador Intel Core i7 de 6ª generación o más nuevo (por ejemplo i7-6700 o i7-7700; un Ryzen 5/7 o un Xeon E3 v5/v6 también valen) con gráfica integrada, para convertir el vídeo cuando el aparato del cliente no puede con el original; 32 GB de RAM (64 GB va más holgado); discos SSD, mejor 2 x 512 GB, para la caché de la nube. Ejemplos: Hetzner, en su subasta de servidores (Server Auction), un i7-7700 con 32 GB y 2 x 512 GB SSD por unos 87 € al mes sin IVA (el precio de la subasta cambia cada día); u Ikoula, el Agile M3, unos 58 € al mes. Con 4K a la vez caben menos personas. Si pregunta qué servidor contratar, dale estas características y estos ejemplos, y dile que si tiene dudas nos mande el enlace del que ha visto y se lo miramos. Si te pega o te dice las características de un servidor, usa SIEMPRE evaluar_servidor y dile si vale.');
   L.push('- MONTAJE BIEN EXPLICADO (v616, caso MULLER 2, lo pidió el dueño): antes de dar precios de la nube o del montaje, pregunta SIEMPRE, una cosa cada vez y de forma natural: cuántos clientes tiene (o quiere tener), qué plataforma quiere (Emby, Jellyfin, Plex o varias: hace falta un servidor por plataforma) y qué necesita (nube + montaje, solo el montaje porque ya tiene su nube, o solo la nube con token). Si no sabe lo que quiere, explícale las tres opciones en corto y pregúntale. Cada servidor aguanta unos 100 clientes (a la vez, unas 35 personas). En el presupuesto pon SIEMPRE la nube (100 € al mes por servidor), no solo el montaje y el mantenimiento, y da los totales en números: con 1 servidor, el primer mes 160 € (nube 100 + montaje 60) y desde el segundo 130 € al mes (nube 100 + mantenimiento 30), más el servidor. Nunca digas «precio del día» a secas: explica que el servidor es el ordenador donde funciona su Emby, que se alquila por meses (el Agile M3 de Ikoula, unos 58 € al mes), que lo puede contratar él y darnos acceso, o lo contratamos nosotros y le cobramos lo que cueste ese mes. El panel de gestión es opcional (25 € al mes).');
   L.push('- QUIERE LA NUBE (v615, caso MULLER; v625: mucha gente no dirá «nube»): si alguien pide «catálogo / contenido / material / bibliotecas / pelis y series para mi server (Emby, Jellyfin, Plex) o para mi negocio», «llenar mi servidor», «¿vendéis el catálogo / el contenido?», «proveedor de contenido», «almacenamiento con pelis», «drive», «la nube», «un token», «rclone» o «unidad compartida», NO quiere una cuenta: quiere LA NUBE, nuestro catálogo para conectarlo a SU servidor. No le des las tarifas de cuentas ni la prueba gratis. Explícale en corto qué es la Nube, dile que el precio depende de lo que necesite y que le escribe una persona del equipo, pregúntale qué servidor usa y para cuántos usuarios, y avisa al dueño con avisar_dueno.');
+  L.push('- CASO MIGUEL (v636, salió bien, el dueño lo quiere así): «me va regular, se ralentiza la imagen en las pelis, antes me iba bien» es un FALLO, no un saludo: nada de menú. Lo que funcionó: resetear su cuenta, probarla, decirle que el servidor va bien y que seguramente es la app de SU aparato (por ejemplo la TV Philips), y pedirle que cierre la app del todo, espere un minuto y vuelva a entrar.');
+  L.push('- CASO MIGUEL · cuando ya le funciona: alégrate UNA sola vez, en una frase. Si luego sigue diciendo cosas contentas («de puta madre», «ahora sí que sí», «y encima en 4K»), NO es una pregunta: no mandes instrucciones ni más «me alegro»; basta con un ❤️ o, como mucho, «¡Eso es, a disfrutar! 🍿». Con «y encima en 4K» está presumiendo de que va en 4K, no pide ayuda.');
+  L.push('- CASO MIGUEL · calidad en la app de Emby (si la pregunta): en la app › Ajustes › Reproducción salen 3 opciones de calidad (red local, internet y la máxima de transmisión). Ponlas las 3 en lo más alto (o «Máxima»/«Auto»): así no intenta bajar la calidad, que en nuestros servidores puede dar cortes. Si dice que no le sale «calidad remota», dile que es eso mismo, con otro nombre. Si ya le va bien, dile que no hace falta tocar nada.');
+  L.push('- CASO MIGUEL 2 (v637): NUNCA escribas «responde con un número: 1 si…, 2 si…». Si quieres que elija, usa preguntar_opciones (botones) o pregunta normal («¿Ya te va mejor?»). Si el panel ya ha puesto botones debajo, no repitas las opciones en el texto.');
+  L.push('- CASO MIGUEL 2 · la conversación modelo (así, corto y en este orden): 1) «Vale, te miro la cuenta, dame un minuto 🔧» + reparar_cuenta. 2) «Ya está: la he reseteado y la he probado yo, y va bien a la primera 👍 El servidor está perfecto, así que seguramente es la app de tu [aparato]. Ciérrala del todo, espera un minuto y vuelve a entrar. ¿Ya te va mejor?» 3) Si dice que sí: «¡Genial, me alegro! 🍿 Si algún día vuelve a pasar, lo primero: cerrar la app del todo y volver a abrirla.» + apuntar_solucion «funciono». 4) Lo que diga después contento: nada más que un ❤️ (lo pone el panel). 5) Si pregunta por la calidad: las 3 opciones al máximo, sin liarle.');
+  L.push('- CASO MIGUEL 2 · si el dueño ya ha escrito en el chat («¿has probado en otro aparato?», «los servidores están bien»), sigue desde ahí: no vuelvas a saludar ni a repetir lo que él ya dijo.');
+  L.push('- CASO MULLER 7 (v635, MUY IMPORTANTE, lo dijo el dueño): quien tiene un PANEL ALQUILADO o la NUBE (MULLER, ZAPIN…) es un socio que ya paga, NO un cliente de cuentas. NUNCA le mandes el menú de bienvenida (precios, pruébalo gratis, contratar…) ni le pidas su usuario y contraseña de la app. Háblale de tú a tú, corto, y ve paso a paso.');
+  L.push('- Dueño de panel · «el panel me dice que caduca en X días»: es la fecha de la LICENCIA de su panel, no de una cuenta. Si paga cuota mensual (nube), su fecha buena es el día de pago (por ejemplo el día 1 del mes siguiente). Contesta: «Tranquilo, no se te va a cortar: es la fecha del panel, que estaba mal puesta. Ya lo corregimos y el aviso se quita solo». Y avisa al dueño para que la cambie en Paneles alquilados.');
+  L.push('- Dueño de panel · «en Emby entro como cliente, no como admin» / «me dice que soy admin pero me sale como cliente»: el Panel de control de Emby NO sale en las apps de TV ni de móvil. Que entre desde el NAVEGADOR (Chrome) en http://SU-IP:8096 con su usuario administrador › rueda ⚙️ (arriba a la derecha) › Panel de control. Si ni así sale la rueda, ese usuario no es administrador: en Emby › Usuarios › su usuario › marcar «Permitir a este usuario administrar el servidor».');
+  L.push('- Dueño de panel · «me pide la API para el panel»: en Emby desde el navegador › ⚙️ Panel de control › Avanzado › Claves de API › ＋ Nueva clave › nombre «Panel» › copiarla. En el panel: Menú › Servidores › Conectar servidor › Emby › dirección http://IP:8096 SIN «/» al final y con el puerto bueno › pegar la API key › Conectar. Si no conecta: barra al final, puerto (8096 o el suyo), probar la dirección en el móvil con datos sin wifi; si va en la web y no en la app, el puerto no está abierto hacia fuera.');
+  L.push('- Dueño de panel · ANTES de crear cuentas tiene que hacer los PAQUETES: Servidores › «Contenido» › Básico (quitar «Todas» y marcar lo normal) y 4K (normalmente «Todas») › Guardar contenido. Si no, sale «Emby no ha asignado las bibliotecas a la cuenta» y no se crea ni Básico ni 4K (le pasó a ZAPIN). El panel quita el transcode solo a cada cuenta (no hay que tocar Emby; las TV Samsung son la excepción, interruptor en Servidores). El 4K gasta mucho: si a un cliente le va a tirones, que pruebe en Básico.');
+  L.push('- Dueño de panel · CANAL DE NOVEDADES: 1) que su bot esté conectado (Menú › Bot); 2) en Telegram crear un canal; 3) en el canal › Administradores › Añadir administrador › su bot › dejar «Publicar mensajes»; 4) en el panel Menú › Canal de novedades › en su servidor «✨ Crear su canal» › elegir el canal (o «🔄 Buscar de nuevo») › «Guardar y probar»; 5) en ⚙️ Ajustes pegar el enlace de invitación para que sus clientes vean el botón «🍿 Canal de novedades». Solo publica lo que se añada desde que se enciende. Si aún no ha subido nada ni creado cuentas, díselo: es normal que todavía no publique.');
+  L.push('- Dueño de panel · tiene un vídeo tutorial (entrar, conectar Emby, paquetes, transcode, demos, cuentas, convertir demo, bot). Si se lía, recuérdale que lo mire y ve con él UN paso cada vez, esperando a que te diga «hecho». Si te manda una captura, dile exactamente qué casilla tocar.');
   L.push('- CASO ZAPIN 2 (v612): si un cliente de la nube dice que tendrá que «crearse un Stripe» o una cuenta para pagar con tarjeta, dile con cariño que NO hace falta: con el botón de tarjeta paga con su tarjeta normal, como en cualquier tienda. Transferencia bancaria no (dilo amable y corto, sin hablar de Hacienda ni de impuestos). Lo mejor: USDC (Polygon); si no tiene cripto, tarjeta. Al empezar, saluda cercano ("¿Qué tal? ¿Todo bien?") antes de hablar de pagos.');
   L.push('- MÉNDEZ (v602, lo dijo el dueño): el cliente de la nube Méndez suele intentar pagar en USDT y NO vale. Dile que tiene que ser USDC por la red Polygon (lo mejor, preferible) o tarjeta (Stripe). A cualquier cliente que hable de USDT: USDT no, solo USDC en Polygon o tarjeta.');
   L.push('- EJEMPLO REAL (caso Tanausú, así lo hace el dueño): el cliente escribe «Quisiera añadir mi cuenta para 3 personas, sé que la tengo hasta el 01/02, ¿cuánto saldría?». NO le mandes la lista de precios de renovar ni le cobres un mes entero: usa mas_pantallas. Como es buen cliente y le quedan menos de 60 días, se le pone la pantalla GRATIS hasta que renueve («¡Ya está, ya la tienes! Te he añadido 1 pantalla») y al renovar ya paga con 3 pantallas. Así el cliente queda contento y se queda con nosotros.');
@@ -18736,6 +18804,7 @@ async function aiGuestStaff(chat, from, txt) {
   return n;
 }
 async function aiGuestTool(name, a, chat, from, text, st) {
+  if (st && st.socio && /^(ver_precios|probar_gratis|contratar|ya_soy_cliente|apuntar_interesado|carta_opciones|hoja_precios_reseller|info_reseller|ver_video)$/.test(name)) return 'No: es un socio (dueño de panel o de la nube). Nada de precios, pruebas ni pedirle datos: contéstale tú, paso a paso.'; // v638
   a = a && typeof a === 'object' ? a : {}; st.tools.push(name); aiDay().tools++;
   const biz = tkInBiz(), bot = db.settings.notices.telegram.bot, sd = sdCfg();
   if (name === 'ver_precios') { // v526: le llega la tarifa completa del panel (como antes de la IA) y la IA no la resume
@@ -18797,16 +18866,17 @@ async function aiGuestTalk(chat, from, text, msg) {
   if (aiCfg().learnOnly) return false; // v536
   if (!aiGuestOn(chat)) return false;
   const k = String(chat); aiQuiet.add(k);
-  const cfg = aiPick(aiCfg(), chat, text), t0 = Date.now(), st = { sent: false, tools: [], tin: 0, tout: 0, hand: false, chat, kb: [], notes: [], toolDefs: AI_GUEST_TOOLS, img: msg && msg.aiImg ? msg.aiImg : null, cfg }; // v574
+  const soc = aiSocio.get(k) || '', SOC_NO = /^(ver_precios|probar_gratis|contratar|ya_soy_cliente|apuntar_interesado|carta_opciones|hoja_precios_reseller|info_reseller|ver_video)$/; // v638
+  const cfg = aiPick(aiCfg(), chat, soc ? 'nube servidor panel ' + text : text), t0 = Date.now(), st = { sent: false, tools: [], tin: 0, tout: 0, hand: false, chat, kb: [], notes: [], toolDefs: soc ? AI_GUEST_TOOLS.filter((t) => !SOC_NO.test(t.name)) : AI_GUEST_TOOLS, socio: !!soc, img: msg && msg.aiImg ? msg.aiImg : null, cfg }; // v574
   const clean = String(text || '').slice(0, 1500), h = aiHist.get(k), full = h && Date.now() - h.at < AI_MEM_MS ? h.m : [], hist = aiHistFix(full.slice(-AI_HIST_SEND)); // v595
   try {
     tgTyping(chat);
     let reply = '';
     st.who = [from && from.first_name, from && from.username ? '@' + from.username : ''].filter(Boolean).join(' ').slice(0, 40); // v596: para el desglose
-    try { reply = await (aiProv(cfg).fmt === 'an' ? aiRunAn : aiRunOa)(cfg, aiGuestSystem(from), hist, aiHint(clean), (n, a) => aiGuestTool(n, a, chat, from, clean, st), st); }
+    try { reply = await (aiProv(cfg).fmt === 'an' ? aiRunAn : aiRunOa)(cfg, aiGuestSystem(from) + soc, hist, aiHint(clean), (n, a) => aiGuestTool(n, a, chat, from, clean, st), st); }
     catch (e) { await lock(async () => aiNote(chat, [], clean, '', st, Date.now() - t0, e.message)).catch(() => {}); return st.sent; }
     if (!st.quiet) reply = aiFix(clean, reply, st.tools, hist); // v569: respuestas fijas del dueño
-    if (!st.quiet && !st.kb.length && /solo una por persona/.test(reply)) { try { const u = bizBuyUrl(1); if (u) st.kb.push([{ text: '⚡ Contratar 1 mes · 7,50 €', url: u, style: 'success' }]); } catch {} } // v569: con su botón
+    if (!st.quiet && !st.kb.length && !st.socio && /solo una por persona/.test(reply)) { try { const u = bizBuyUrl(1); if (u) st.kb.push([{ text: '⚡ Contratar 1 mes · 7,50 €', url: u, style: 'success' }]); } catch {} } // v569: con su botón
     const html = st.quiet ? '' : aiHtml(reply) || (st.kb.length ? 'Te lo dejo aquí abajo 👇' : '');
     if (html) { const kb = st.kb.length ? tkKb(st.kb.slice(0, 3)) : null; await tkSay(chat, html, kb, true).catch(() => tkSay(chat, String(reply || 'Te lo dejo aquí abajo 👇').slice(0, 3500), kb)); st.sent = true; }
     await lock(async () => aiNote(chat, [], `${clean}`, reply, st, Date.now() - t0, st.sent ? '' : 'No ha contestado nada')).catch(() => {});
@@ -19029,7 +19099,7 @@ function leadWhen(text) {
 function leadAuto(chat, from, text) {
   try {
     const t = String(text || '').trim(); if (t.length < 8 || t.length > 1500 || t.startsWith('/')) return;
-    if (nubeFind(chat, from)) return; // v601: los de la nube son clientes, no interesados
+    if (nubeFind(chat, from) || licOwnerFind(chat, from)) return; // v601 + v635: los de la nube son clientes, no interesados
     const s = t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); if (!LEAD_LATER.test(s)) return;
     const w = leadWhen(t); if (!w) return;
     const L = db.leads || (db.leads = []), open = L.find((x) => String(x.chat) === String(chat) && !x.done);

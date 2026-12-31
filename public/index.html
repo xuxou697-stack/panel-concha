@@ -8053,7 +8053,7 @@ function vServidores() {
     </div>`;
   };
   const legend = `<div class="sv-legend"><span>${ic('power')}ON/OFF: admite cuentas nuevas o está pausado</span><span>${ic('refresh')}Comprobar</span>${sup ? `<span>${ic('bolt')}Reiniciar Emby</span><span>${ic('power')}Reiniciar VPS (con agente)</span>` : ''}<span>${ic('info')}Detalles</span>${can ? `<span>${ic('trash')}Quitar</span>` : ''}</div>`;
-  return head('Servidores Emby', 'Tus servidores de un vistazo. En «Contenido» eliges qué bibliotecas incluye el paquete Básico y cuáles el 4K.', can ? `<button class="btn primary" data-act="server-new">${ic('plus')}Conectar otro servidor</button>` : '') + tiles + svDlBox() + svHideBox() + svProfBox() + legend + `<div class="sv-list">${rows.map(card).join('')}</div>`;
+  return head('Servidores Emby', 'Tus servidores de un vistazo. En «Contenido» eliges qué bibliotecas incluye el paquete Básico y cuáles el 4K.', can ? `<button class="btn primary" data-act="server-new">${ic('plus')}Conectar otro servidor</button>` : '') + tiles + svDlBox() + svTcBox() + svHideBox() + svProfBox() + legend + `<div class="sv-list">${rows.map(card).join('')}</div>`;
 }
 /** Descargas de los clientes: un interruptor para bloquearlas en todas las cuentas (Emby, Jellyfin y Plex) */
 function svDlBox() {
@@ -8061,6 +8061,13 @@ function svDlBox() {
   const on = !S.d.settings || S.d.settings.noDownload !== false;
   return `<div class="dlbox${on ? ' on' : ''}"><span class="dl-ic" aria-hidden="true">${on ? '🚫' : '⬇️'}</span><div class="dl-t"><b>Descargas de los clientes</b><small>${on ? 'Bloqueadas: los clientes no pueden descargar películas ni series en Emby, Jellyfin ni Plex. Las cuentas nuevas y renovadas ya salen así.' : 'Permitidas: los clientes pueden descargar el contenido en sus aparatos.'}</small></div>
     <button type="button" class="ap-big${on ? ' on' : ''}" data-act="dl-tog" aria-pressed="${on}" aria-label="Bloquear descargas"><i></i></button></div>`;
+}
+/** v634: excepción de las TV Samsung: les dejamos convertir vídeo para que no les dé error de reproducción */
+function svTcBox() {
+  if (!isSuper()) return '';
+  const on = !S.d.settings || S.d.settings.tcSamsung !== false;
+  return `<div class="dlbox${on ? ' on' : ''}"><span class="dl-ic" aria-hidden="true">📺</span><div class="dl-t"><b>TV Samsung: dejarles convertir vídeo</b><small>${on ? 'Encendido: a quien ve en una TV Samsung se le deja convertir el vídeo (sin tope de velocidad, así no baja la calidad), para que no le dé «error de reproducción». Los demás, como siempre: sin convertir.' : 'Apagado: nadie puede convertir vídeo, tampoco las Samsung (algunas darán error de reproducción).'}</small></div>
+    <button type="button" class="ap-big${on ? ' on' : ''}" data-act="tc-tog" aria-pressed="${on}" aria-label="TV Samsung"><i></i></button></div>`;
 }
 /** v309: ocultar los usuarios en la pantalla de entrada de Emby/Jellyfin (nadie ve la lista de tus clientes) */
 function svHideBox() {
@@ -9497,6 +9504,11 @@ document.addEventListener('submit', async (e) => {
 /* ---------- Novedades: lo que ha ido cambiando en el panel (lo más nuevo arriba) ---------- */
 let MAIN_PANEL = true; /* v404: false en los paneles alquilados */
 const NEWS = [
+  { v: 638, d: '2026-12-31', items: ['🤝 La IA ahora también contesta a tus socios (dueños de panel alquilado y clientes de la nube) en tu chat: de tú a tú, paso a paso, sin menús, sin precios ni pruebas y sin pedir contraseñas. Sabe su fecha de licencia y su cuota de la nube.', '💶 Los pagos de la nube siguen igual: el enlace de pago, «ya lo he pagado» y la captura los lleva el panel como siempre.', '✋ Si escribes tú, la IA se calla como siempre; con «🤖 Que conteste la IA ahora» sigue ella como socio.', '🧠 Para los socios usa el modelo listo (Sonnet), para que conteste siempre bien.'] },
+  { v: 637, d: '2026-12-31', items: ['🧠 La IA ya no pide «responde con un número (1 o 2)»: usa botones o pregunta normal.', '🧠 La IA tiene la conversación modelo del caso MIGUEL (revisar, resetear, cerrar la app, alegrarse una vez y apuntar qué funcionó), y sigue desde lo que tú ya hayas escrito sin repetirlo.'] },
+  { v: 636, d: '2026-12-31', items: ['😊 Cuando un cliente ya está contento («de puta madre», «ahora sí», «y encima en 4K»), el panel se alegra una sola vez y luego solo pone un ❤️ en sus mensajes: nada de «me alegro» repetido ni instrucciones que no ha pedido.', '🛠️ «Me va regular», «se ralentiza», «va lento», «se traba», «antes me iba bien» se entienden como un fallo: va directo a arreglarlo, sin el menú de bienvenida.', '🧠 La IA ha aprendido el caso MIGUEL: qué funcionó y cómo explicar la calidad en la app de Emby.'] },
+  { v: 635, d: '2026-12-31', items: ['🤝 Los dueños de un panel alquilado ya no reciben en tu chat el menú de clientes ni se les pide usuario y contraseña. Se les reconoce por su Telegram (en Paneles alquilados › Su Telegram).', '📅 Si un dueño de panel pregunta «me caduca en X días», te llega un aviso con la fecha real de su licencia para que la corrijas si está mal.', '🧠 La IA ha aprendido el caso MULLER: Emby como admin, API key, paquetes de Contenido, canal de novedades y la fecha del panel.'] },
+  { v: 634, d: '2026-12-30', items: [], own: ['📺 Excepción de las TV Samsung: a quien entra con una Samsung se le deja convertir el vídeo (sin tope de velocidad, así no baja la calidad) para que no le dé «error de reproducción». Se detecta sola la primera vez que entra. Interruptor en Servidores › «TV Samsung: dejarles convertir vídeo».'] },
   { v: 633, d: '2026-12-30', items: [], own: ['🧠 Caso ALEX: la IA ya no le pone el botón de pagar a quien ya tiene la cuenta pagada (más de mes y medio) si no pide renovar, ni a quien dice «ya lo tengo», «ya pagué» o «pillo para 3 meses» (= ya está cubierto). Le contesta hasta cuándo tiene su cuenta y se alegra con él.'] },
   { v: 632, d: '2026-12-30', items: [], own: ['📱 «Paneles alquilados» bien en el móvil: las tarjetas ya no se salen de la pantalla (nombre, estado, precio, funciones y botones caben).'] },
   { v: 631, d: '2026-12-30', items: [], own: ['🎁 Caso JAVI: «¿Tenéis pruebas de Emby?», «¿hay prueba?», «¿puedo probar?», «una demo»… ahora se entiende a la primera (de día y de noche): le llega «¡Claro! Puedes probarlo GRATIS» con el botón de la prueba, la ayuda para instalar y los precios.', '🤖 Al pasarle la conversación a la IA (botón o «IA»), contesta la IA de verdad, no el menú del panel.', '🧠 La IA aprendió: «¿qué app usáis?» y «¿puedo usar la app con más servidores?» (sí, se añaden varios en la misma app).'] },
@@ -10977,7 +10989,7 @@ function licShowToken(name, token) {
 function licNew() {
   openDlg({ title: 'Nueva licencia', submit: 'Crear licencia',
     body: `<label class="f">Nombre de quien alquila<input name="name" required maxlength="60" placeholder="Juanito"></label>
-      <div class="row2"><label class="f">Dirección de su panel (opcional)<input name="url" maxlength="200" placeholder="https://juanito.duckdns.org"></label><label class="f">Su contacto (opcional)<input name="contact" maxlength="80" placeholder="Telegram @juanito"></label></div>
+      <div class="row2"><label class="f">Dirección de su panel (opcional)<input name="url" maxlength="200" placeholder="https://juanito.duckdns.org"></label><label class="f">Su Telegram (@usuario)<input name="contact" maxlength="80" placeholder="@juanito"><small class="muted">Con él, en tu chat no le sale el menú de clientes y te avisa si pregunta por su fecha.</small></label></div>
       <div class="row2"><label class="f">Precio al mes (€)<input type="number" name="price" min="0" step="0.5" value="0"></label><label class="f">Empieza el<input type="date" name="start" value="${S.d.today}"></label></div>
       ${licPlatPick(['emby'])}
       ${licFeatPick(LIC_FEATS.map((x) => x[0]))}
@@ -11008,7 +11020,7 @@ function licEdit(id) {
   const l = licOf(id); if (!l) return;
   openDlg({ title: 'Editar ' + l.name, submit: 'Guardar',
     body: `<label class="f">Nombre<input name="name" required maxlength="60" value="${esc(l.name)}"></label>
-      <div class="row2"><label class="f">Dirección de su panel<input name="url" maxlength="200" value="${esc(l.url)}"></label><label class="f">Su contacto<input name="contact" maxlength="80" value="${esc(l.contact)}"></label></div>
+      <div class="row2"><label class="f">Dirección de su panel<input name="url" maxlength="200" value="${esc(l.url)}"></label><label class="f">Su Telegram (@usuario)<input name="contact" maxlength="80" value="${esc(l.contact)}" placeholder="@juanito"><small class="muted">Con él, en tu chat no le sale el menú de clientes y te avisa si pregunta por su fecha.</small></label></div>
       <div class="row2"><label class="f">Precio al mes (€)<input type="number" name="price" min="0" step="0.5" value="${l.price || 0}"></label><label class="f">Pagado hasta (cambiar a mano)<input type="date" name="until" value="${l.until}" required></label></div>
       ${licPlatPick(licPlats(l))}
       ${licFeatPick(licFeats(l))}
@@ -13233,6 +13245,9 @@ document.addEventListener('click', (e) => {
     case 'hide-tog': { const on = !(!S.d.settings || S.d.settings.hideUsers !== false);
       dConfirm(on ? '¿Ocultar los usuarios?' : '¿Mostrar los usuarios?', on ? 'Nadie verá la lista de usuarios en la pantalla de entrada de tu servidor: cada cliente escribe su usuario y contraseña (como en las guías del bot). Se cambia ahora en todas las cuentas y te aviso por Telegram al terminar. Tu usuario administrador ocúltalo tú en Emby.' : 'En la pantalla de entrada se volverá a ver la lista de usuarios con sus nombres. Se cambia ahora en todas las cuentas.', on ? '🙈 Ocultar' : '👀 Mostrar',
         () => api('PUT', '/api/hideusers', { on }).then(() => reload()), on ? 'Ocultando en todas las cuentas…' : 'Mostrando en todas las cuentas…'); } break;
+    case 'tc-tog': { const on = !(!S.d.settings || S.d.settings.tcSamsung !== false); // v634
+      dConfirm(on ? '¿Dejar convertir vídeo a las TV Samsung?' : '¿Quitar la excepción de las Samsung?', on ? 'A quien ve en una TV Samsung se le deja convertir el vídeo para que no le dé error de reproducción. Se cambia ahora en sus cuentas.' : 'Las TV Samsung volverán a no poder convertir vídeo (a algunas les dará error de reproducción).',
+        () => api('PUT', '/api/tcsamsung', { on }).then(() => api('POST', '/api/tcsamsung/apply', {})).then(() => reload()), on ? 'Cambiando…' : 'Cambiando…'); } break;
     case 'dl-tog': { const on = !(!S.d.settings || S.d.settings.noDownload !== false);
       dConfirm(on ? '¿Bloquear las descargas?' : '¿Permitir las descargas?', on ? 'Los clientes no podrán descargar películas ni series. Se cambia ahora en todas las cuentas (tarda unos minutos) y te aviso por Telegram al terminar.' : 'Los clientes podrán volver a descargar el contenido. Se cambia ahora en todas las cuentas y te aviso por Telegram al terminar.', on ? '🚫 Bloquear' : '⬇️ Permitir',
         () => api('PUT', '/api/nodownload', { on }).then(() => api('POST', '/api/nodownload/apply', {})).then(() => reload()), on ? 'Bloqueando en todas las cuentas…' : 'Permitiendo en todas las cuentas…'); } break;
