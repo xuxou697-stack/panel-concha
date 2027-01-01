@@ -13875,6 +13875,11 @@ function nubeDb() {
   }
   if (!nbm.seed602) { nbm.seed602 = true; const mz = nbm.list.find((x) => /m[eé]ndez|totalplayer/i.test(`${x.name} ${x.tgUser || ''}`)); if (mz && !mz.payNote) mz.payNote = 'USDT NO: suele intentar pagar en USDT y no vale. Tiene que ser USDC por la red Polygon (lo mejor) o tarjeta.'; } // v602: lo dijo el dueño
   if (!nbm.seed584) { nbm.seed584 = true; if (!nbm.list.some((x) => /kenbo3108/i.test(x.tgUser || ''))) nbm.list.push({ id: 'n5', name: 'Kenbo', tgUser: 'Kenbo3108', tgId: null, items: [['Nube (2 servidores)', 250]], day: 8, on: true, key: kk(), pays: {}, created: new Date().toISOString() }); saveDb(); } // v584
+  if (!nbm.seed639) { nbm.seed639 = true; /* v639: MULLER (lo pidió el dueño el 1/1/2027): paga el día 1; enero ya lo pagó el 30/12/2026 (232 € con el montaje), así que el primer aviso es para febrero */
+    if (!nbm.list.some((x) => /mullerdj00/i.test(x.tgUser || '') || String(x.tgId) === '5508062436')) { let i = nbm.list.length + 1; while (nbm.list.some((x) => x.id === 'n' + i)) i++;
+      nbm.list.push({ id: 'n' + i, name: 'MULLER', tgUser: 'Mullerdj00', tgId: 5508062436, items: [['Nube', 100], ['Mantenimiento', 30], ['Panel', 25], ['Servidor', 47]], day: 1, on: true, key: kk(), pays: {}, start: '2027-02', created: new Date().toISOString(), payNote: 'El «Servidor» cambia según lo que valga ese mes (ahora 47 €): el dueño lo ajusta antes del día 30. Contratado el 30/12/2026; el primer mes (232 €, con el montaje de 60 €) ya está pagado.' }); }
+    try { if (Array.isArray(db.licenses)) for (const l of db.licenses) { if (!/muller/i.test(`${l.name || ''} ${l.contact || ''}`)) continue; if (!l.until || l.until < '2027-02-01') l.until = '2027-02-01'; if (!/mullerdj00/i.test(l.contact || '')) l.contact = ((l.contact || '').trim() ? l.contact.trim() + ' · ' : '') + '@Mullerdj00'; l.tgId = '5508062436'; } } catch { /* nada */ }
+    addLog('ajustes', null, '☁️ MULLER apuntado en Clientes de la nube (día 1, 202 €; primer aviso para febrero) y su panel alquilado pagado hasta el 01/02/2027', null); saveDb(); }
   return db.nube;
 }
 /** v583: si alguien de la nube no tiene puesto su ID de Telegram, lo aprendemos la primera vez que escribe (por su @usuario) */
