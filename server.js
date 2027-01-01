@@ -13791,8 +13791,18 @@ async function nubeStray(tx, val, tok, lg) {
   const open = nubeOpenQuotas(); if (!open.length) return false;
   let rate = Number(usdcCfg().rate) || usdcRate.v || 0; if (!rate) { try { rate = (await usdcQuote(1, 'EUR')).rate; } catch { return false; } }
   const got = Number(BigInt(val)) / 1e6, w = lgFrom(lg);
-  const cand = open.filter(({ n }) => { const want = nubeTot(n) * rate; return got >= want * 0.9 && got <= want * 1.1; }); // ±10 % (comisiones del exchange, cambio)
-  if (!cand.length) return false;
+  const cand = open.filter(({ n, mk }) => { const want = (nubeTot(n) - (Number(((n.pays || {})[mk] || {}).partEur) || 0)) * rate; return got >= want * 0.9 && got <= want * 1.1; }); // ±10 % (comisiones del exchange, cambio) · v643: o lo que le faltaba
+  if (!cand.length) { /* v643: PAGO A MEDIAS desde su cartera de siempre: se apunta, le decimos cuánto falta (con su botón) y a ti te aviso */
+    const mine0 = open.filter(({ n }) => (n.wallets || []).includes(w));
+    if (mine0.length === 1 && got > 0.5) { const { n, mk } = mine0[0], p = n.pays[mk] || (n.pays[mk] = {}), eur = Math.round(got / rate * 100) / 100, tot = nubeTot(n);
+      p.partEur = Math.round(((Number(p.partEur) || 0) + eur) * 100) / 100; p.parts = [...(p.parts || []), { tx, val, at: new Date().toISOString() }]; saveDb();
+      const left = Math.round((tot - p.partEur) * 100) / 100;
+      if (left <= tot * 0.02) { const o = { id: 'N' + Date.now().toString(36).toUpperCase() + crypto.randomBytes(2).toString('hex').toUpperCase(), kind: 'nube', nubeId: n.id, user: n.name, month: mk, amount: tot, currency: 'EUR', method: 'usdc', status: 'pending', created: new Date().toISOString(), usdc: { tx, got: val, token: tok } }; db.orders.push(o); await nubePaid(o, `${tok} por Polygon en varios pagos`); saveDb(); return true; }
+      const url = nubeLink(n), sep = url.includes('?') ? '&' : '?';
+      nubeSend(n, `🙌 ¡Gracias, ${hEsc(n.name)}! Nos han llegado <b>${nubeEur(eur)}</b> de la cuota de <b>${nubeMesTxt(mk)}</b>.\n\nSolo falta <b>${nubeEur(left)}</b> para completarla. Cuando puedas, con el botón te sale la cantidad exacta 👇`, url ? { inline_keyboard: [[{ text: `🪙 Pagar lo que falta (${nubeEur(left)})`, url: `${url}${sep}m=${mk}` }], ...(cpStripeOk() ? [[{ text: '💳 Lo que falta, con tarjeta', url: `${url}${sep}m=${mk}&stripe=1` }]] : [])] } : null).catch(() => {});
+      notifyStaff('payments', `🪙 ${n.name} ha pagado una parte de la cuota de ${nubeMesTxt(mk)}: ${usdcFmt(val)} ${tok} (≈ ${nubeEur(eur)}). Lleva ${nubeEur(p.partEur)} de ${nubeEur(tot)}: le faltan ${nubeEur(left)}. Ya le he dicho cuánto falta, con su botón.`);
+      return true; }
+    return false; }
   const mine = cand.filter(({ n }) => (n.wallets || []).includes(w));
   if (mine.length === 1) { // misma cartera de siempre y la cantidad cuadra: se marca pagado solo
     const { n, mk } = mine[0], o = { id: 'N' + Date.now().toString(36).toUpperCase() + crypto.randomBytes(2).toString('hex').toUpperCase(), kind: 'nube', nubeId: n.id, user: n.name, month: mk, amount: nubeTot(n), currency: 'EUR', method: 'usdc', status: 'pending', created: new Date().toISOString(), usdc: { tx, got: val, token: tok, micro: val, auto: 'cartera' } };
@@ -13877,9 +13887,11 @@ function nubeDb() {
   if (!nbm.seed584) { nbm.seed584 = true; if (!nbm.list.some((x) => /kenbo3108/i.test(x.tgUser || ''))) nbm.list.push({ id: 'n5', name: 'Kenbo', tgUser: 'Kenbo3108', tgId: null, items: [['Nube (2 servidores)', 250]], day: 8, on: true, key: kk(), pays: {}, created: new Date().toISOString() }); saveDb(); } // v584
   if (!nbm.seed639) { nbm.seed639 = true; /* v639: MULLER (lo pidió el dueño el 1/1/2027): paga el día 1; enero ya lo pagó el 30/12/2026 (232 € con el montaje), así que el primer aviso es para febrero */
     if (!nbm.list.some((x) => /mullerdj00/i.test(x.tgUser || '') || String(x.tgId) === '5508062436')) { let i = nbm.list.length + 1; while (nbm.list.some((x) => x.id === 'n' + i)) i++;
-      nbm.list.push({ id: 'n' + i, name: 'MULLER', tgUser: 'Mullerdj00', tgId: 5508062436, items: [['Nube', 100], ['Mantenimiento', 30], ['Panel', 25], ['Servidor', 47]], day: 1, on: true, key: kk(), pays: {}, start: '2027-02', created: new Date().toISOString(), payNote: 'El «Servidor» cambia según lo que valga ese mes (ahora 47 €): el dueño lo ajusta antes del día 30. Contratado el 30/12/2026; el primer mes (232 €, con el montaje de 60 €) ya está pagado.' }); }
+      nbm.list.push({ id: 'n' + i, name: 'MULLER', tgUser: 'Mullerdj00', tgId: 5508062436, items: [['Nube', 100], ['Mantenimiento', 30], ['Panel', 25], ['Servidor', 47]], day: 1, on: true, key: kk(), pays: {}, start: '2027-02', created: new Date().toISOString(), note: 'El «Servidor» cambia según lo que valga ese mes (ahora 47 €): el dueño lo ajusta antes del día 30. Contratado el 30/12/2026; el primer mes (232 €, con el montaje de 60 €) ya está pagado.' }); }
     try { if (Array.isArray(db.licenses)) for (const l of db.licenses) { if (!/muller/i.test(`${l.name || ''} ${l.contact || ''}`)) continue; if (!l.until || l.until < '2027-02-01') l.until = '2027-02-01'; if (!/mullerdj00/i.test(l.contact || '')) l.contact = ((l.contact || '').trim() ? l.contact.trim() + ' · ' : '') + '@Mullerdj00'; l.tgId = '5508062436'; } } catch { /* nada */ }
     addLog('ajustes', null, '☁️ MULLER apuntado en Clientes de la nube (día 1, 202 €; primer aviso para febrero) y su panel alquilado pagado hasta el 01/02/2027', null); saveDb(); }
+  if (!nbm.seed641) { nbm.seed641 = true; const ph = nbm.list.find((x) => /j82caballero/i.test(x.tgUser || '')); if (ph && !ph.tgId) { ph.tgId = 505398934; addLog('ajustes', null, '☁️ j82caballero (Phoenix): puesto su ID de Telegram (505398934), ya le pueden llegar sus avisos', null); } saveDb(); } // v641: lo dio el dueño
+  if (!nbm.seed642) { nbm.seed642 = true; for (const x of nbm.list) { if (x.payNote && /^El «Servidor» cambia/.test(x.payNote)) { x.note = x.payNote; delete x.payNote; } } saveDb(); } // v642: esa nota era para ti, no para el cliente
   return db.nube;
 }
 /** v583: si alguien de la nube no tiene puesto su ID de Telegram, lo aprendemos la primera vez que escribe (por su @usuario) */
@@ -13900,7 +13912,7 @@ function socioCtx(lic, nb) {
   const L = ['', '══════ QUIEN TE ESCRIBE ES UN SOCIO, NO UN CLIENTE DE CUENTAS ══════'];
   const nm = (lic && lic.name) || (nb && nb.name) || 'el socio';
   if (lic) { const left = diffDays(lic.until, today()); L.push(`- Es ${nm}, dueño de un PANEL ALQUILADO${lic.url ? ` (${lic.url})` : ''}. Su licencia está pagada hasta el ${String(lic.until).split('-').reverse().join('/')} (${left < 0 ? 'caducada hace ' + (-left) + ' días' : 'quedan ' + left + ' días'}).`); }
-  if (nb) { const mk = nubeDue(nb), p = (nb.pays || {})[mk] || {}; L.push(`- Tiene la NUBE con nosotros: ${(nb.items || []).map((x) => x[0] + ' ' + nubeEur(x[1])).join(' + ')} = ${nubeEur(nubeTot(nb))} al mes, se paga el día ${nb.day || 1}. Cuota de ${nubeMesTxt(mk)}: ${p.status === 'paid' ? 'PAGADA' : p.claimAt ? 'dice que ya la ha pagado (lo está mirando el dueño)' : 'pendiente'}.`); }
+  if (nb) { const mk = nubeDue(nb), p = (nb.pays || {})[mk] || {}; L.push(`- Tiene la NUBE con nosotros: ${(nb.items || []).map((x) => x[0] + ' ' + nubeEur(x[1])).join(' + ')} = ${nubeEur(nubeTot(nb))} al mes, se paga el día ${nb.day || 1}. Cuota de ${nubeMesTxt(mk)}: ${p.status === 'paid' ? 'PAGADA' : p.claimAt ? 'dice que ya la ha pagado (lo está mirando el dueño)' : p.partEur ? `pagada una parte (${nubeEur(p.partEur)}), falta ${nubeEur(nubeTot(nb) - p.partEur)}` : 'pendiente'}. Cuotas pagadas: ${Object.entries(nb.pays || {}).filter(([, v]) => v.status === 'paid').map(([k]) => nubeMesTxt(k)).slice(-6).join(', ') || 'ninguna apuntada todavía'}. Si no sabe pagar en USDC, explícale los 3 pasos (comprar USDC, red Polygon, cantidad exacta) u ofrécele la tarjeta.`); }
   L.push('- Háblale de tú a tú, cercano y CORTO. NUNCA le mandes el menú de clientes, precios de cuentas, pruebas gratis ni «contratar», y NUNCA le pidas su usuario ni su contraseña.',
     '- Ayúdale con su panel y su servidor siguiendo los casos MULLER 7, ZAPIN y MIGUEL del libro: UN paso cada vez, esperando a que te diga «hecho». Si te manda una captura, dile qué casilla tocar.',
     '- Si te dice que su panel caduca: es la fecha de la licencia; mira arriba la fecha que tiene. Si paga la nube al mes, tranquilízale: no se le corta, el dueño lo revisa (ya le ha llegado el aviso).',
@@ -13928,10 +13940,39 @@ function licOwnerSaid(l, m, chat) {
   notifyStaff('payments', `🔔 ${l.name || 'Un panel alquilado'} (dueño de panel) pregunta por la fecha de su panel: «${String(m.text || m.caption || '').slice(0, 160)}»\n\nSu licencia: pagado hasta el ${d} (${left < 0 ? 'caducada hace ' + (-left) + ' días' : 'le quedan ' + left + ' días'}).\nSi no es la fecha buena, cámbiala en Paneles alquilados › ${l.name || 'su panel'} y el aviso de su panel se quita solo.`);
 }
 function nubeFind(chat, from) { try { const nb = db.nube ? nubeDb() : null; if (!nb || !Array.isArray(nb.list)) return null; const un = from && from.username ? String(from.username).toLowerCase() : ''; return nb.list.find((x) => x.on && !x.rbUid && ((x.tgId && String(x.tgId) === String(chat)) || (un && x.tgUser && x.tgUser.toLowerCase() === un))) || null; } catch { return null; } }
+/* v643 (el dueño: «agrégame todo»): más detalles en las conversaciones de la nube */
+const NUBE_USDC_HELP = /\b(no se|no sabria|no entiendo|como)\b.{0,40}\b(pagar|pago|compr\w*|envi\w*|mand\w*|hacer|funciona)\b.{0,40}\b(usdc|cripto\w*|polygon|crypto)\b|\bque es (el )?(usdc|polygon)\b|\b(usdc|polygon)\b.{0,30}\b(no se|ni idea|no entiendo)\b/;
+const NUBE_HIST = /\b(que|cuanto|cuantas?|cuales?) (te )?(he|llevo|tengo) pagad\w*|\b(mis|los) (pagos|recibos|facturas)\b|\bhistorial\b|\bque (meses|cuotas) (tengo|llevo)\b|\bestoy al dia\b|\bvoy al dia\b/;
+function nubeUsdcHelp(n) {
+  const card = cpStripeOk();
+  return `😊 ¡Tranquilo, ${hEsc(n.name)}! Es fácil, en 3 pasos:\n\n1️⃣ En tu exchange o cartera (Binance, Coinbase, Bit2Me…) compra <b>USDC</b>. Es un dólar digital: 1 USDC ≈ 1 $.\n2️⃣ Pulsa el botón de pagar: te sale la <b>cantidad exacta</b> y la dirección.\n3️⃣ En tu exchange, «Enviar / Retirar» USDC, elige la red <b>Polygon</b> (a veces sale como MATIC o POL), pega la dirección y la cantidad exacta.\n\nSe confirma solo en unos minutos y te llega el recibo ✅${card ? '\n\n¿Prefieres no liarte? Paga con <b>tarjeta</b>, como en cualquier tienda 💳' : ''}`;
+}
+function nubeHistTxt(n) {
+  const h = Object.entries(n.pays || {}).filter(([, v]) => v.status === 'paid').sort((a, b) => b[0].localeCompare(a[0])).slice(0, 6);
+  if (!h.length) return `🧾 ${hEsc(n.name)}, todavía no tengo pagos tuyos apuntados en el panel. Si has pagado algo, dímelo y lo miramos 🙏`;
+  const due = nubeDue(n), pd = (n.pays || {})[due] || {};
+  return `🧾 <b>Tus últimos pagos, ${hEsc(n.name)}</b>\n\n${h.map(([k, v]) => `✅ ${nubeMesTxt(k)}${v.paidAt ? ` · pagado el ${String(v.paidAt).slice(0, 10).split('-').reverse().join('/')}` : ''}`).join('\n')}\n\n${pd.status === 'paid' ? '💙 Vas al día.' : `📅 La próxima es la de <b>${nubeMesTxt(due)}</b> (${nubeEur(nubeTot(n))}), el día ${n.day}.`}`;
+}
+function nubeChanges(n) { // lo que ha cambiado desde la última factura (p. ej. el servidor de MULLER)
+  const prev = Array.isArray(n.billItems) ? n.billItems : null; if (!prev) return '';
+  const P = new Map(prev.map((x) => [String(x[0]).toLowerCase(), Number(x[1]) || 0])), out = [];
+  for (const [l, v] of n.items || []) { const k = String(l).toLowerCase(); if (!P.has(k)) out.push(`• ${hEsc(l)}: <b>${nubeEur(v)}</b> (nuevo)`); else if (Math.abs(P.get(k) - (Number(v) || 0)) > 0.004) out.push(`• ${hEsc(l)}: <b>${nubeEur(v)}</b> (antes ${nubeEur(P.get(k))})`); P.delete(k); }
+  for (const [k, v] of P) if (v) out.push(`• ${hEsc(k.charAt(0).toUpperCase() + k.slice(1))}: ya no va (antes ${nubeEur(v)})`);
+  return out.length ? `📌 <b>Este mes cambia:</b>\n${out.join('\n')}` : '';
+}
+function nubeYear(n, mk) { // en la factura de enero: su año con nosotros
+  if (!/-01$/.test(mk)) return ''; const y = Number(mk.slice(0, 4)) - 1, c = Object.entries(n.pays || {}).filter(([k, v]) => k.startsWith(y + '-') && v.status === 'paid').length;
+  return c ? `💙 En ${y} pagaste ${c} ${c === 1 ? 'cuota' : 'cuotas'} con nosotros. ¡Gracias por tu confianza!` : '';
+}
 function nubeAsk(chat, from, text, viaBiz) {
   const n = nubeFind(chat, from); if (!n) return false;
   const t = tkNorm(text);
   if (/\b(usdt|tether)\b/.test(t)) { const msg = `🙏 ${hEsc(n.name)}, <b>USDT no</b>: el panel solo reconoce <b>USDC por la red Polygon</b>. Si mandas USDT no se confirma y habría que pagar otra vez. Paga en <b>USDC (Polygon)</b>, que es lo mejor, o con <b>tarjeta</b>${nubeLink(n) ? ': te dejo el enlace 👇' : '.'}`; const kb = nubeLink(n) ? { inline_keyboard: [[{ text: `🪙 Pagar ${nubeEur(nubeTot(n))} en USDC`, url: nubeLink(n) + '?m=' + nubeDue(n), style: 'success' }], ...(cpStripeOk() ? [[{ text: '💳 Pagar con tarjeta', url: nubeLink(n) + '?m=' + nubeDue(n) + '&stripe=1' }]] : [])] } : null; setTimeout(() => (viaBiz ? bizSend(chat, msg, kb, null, { whole: true }) : tg('sendMessage', { chat_id: chat, text: msg, parse_mode: 'HTML', ...(kb ? { reply_markup: kb } : {}) })).catch(() => {}), 1200); return true; } // v602: USDT no
+  if (NUBE_USDC_HELP.test(t) || NUBE_HIST.test(t)) { // v643: «no sé pagar en USDC» / «¿qué te he pagado?»
+    const hist = !NUBE_USDC_HELP.test(t), url = nubeLink(n), msg = hist ? nubeHistTxt(n) : nubeUsdcHelp(n), sep = url.includes('?') ? '&' : '?', mk0 = nubeDue(n), paid0 = ((n.pays || {})[mk0] || {}).status === 'paid';
+    const kb = url && !paid0 ? { inline_keyboard: [[{ text: `🪙 Pagar ${nubeEur(nubeTot(n))} en USDC`, url: `${url}${sep}m=${mk0}` }], ...(cpStripeOk() ? [[{ text: '💳 Prefiero pagar con tarjeta', url: `${url}${sep}m=${mk0}&stripe=1` }]] : [])] } : null;
+    setTimeout(() => { (viaBiz ? bizSend(chat, msg, kb, null, { whole: true }) : tg('sendMessage', { chat_id: chat, text: msg, parse_mode: 'HTML', ...(kb ? { reply_markup: kb } : {}) })).catch(() => {}); }, 1200); return true;
+  }
   if (/\bstripe\b/.test(t) && /\b(crear|crearme|hacer|hacerme|abrir|abrirme|registr\w*|cuenta)\b/.test(t)) { // v612 (caso ZAPIN): no tiene que crearse nada
     const url = nubeLink(n), sep = url.includes('?') ? '&' : '?', mk0 = nubeDue(n), msg = `😊 ${hEsc(n.name)}, <b>no tienes que crearte nada</b>: con el botón de tarjeta pagas con tu tarjeta de siempre (Visa, Mastercard…), como en cualquier tienda. Tarda un minuto y se confirma solo ✅`;
     const kb = url && cpStripeOk() ? { inline_keyboard: [[{ text: `💳 Pagar ${nubeEur(nubeTot(n))} con tarjeta`, url: `${url}${sep}m=${mk0}&stripe=1` }]] } : null;
@@ -13975,8 +14016,10 @@ const nubeLines = (n) => (n.items || []).map((x) => `▫️ ${hEsc(x[0])}: <b>${
 /** Le escribe por el bot; si no ha abierto el bot, por tu chat privado; y si tampoco se puede, te lo pasa a ti para que se lo mandes */
 async function nubeSend(n, html, kb) {
   if (n.rbUid) { const u = db.users.find((x) => x.id === n.rbUid); const ch = u && userChats(u)[0]; if (ch) n.tgId = Number(ch) || n.tgId; } // v594: cuota del bot propio → a su Telegram enlazado
+  if (n.tgId && !n.rbUid && bizCn(n.tgId)) { try { const r0 = await bizSend(n.tgId, html, kb, null, { whole: true }); if (r0) return 'privado'; } catch { /* hace más de 24 h que no te escribe: va por el bot */ } }
+ // v640: primero por tu chat privado (lo ves en tu conversación); si no se puede, por el bot
   if (n.tgId) { try { const r = await tg('sendMessage', { chat_id: n.tgId, text: html, parse_mode: 'HTML', disable_web_page_preview: true, ...(kb ? { reply_markup: kb } : {}) }); if (r) return 'bot'; } catch { /* no ha abierto el bot */ } }
-  if (n.tgId && bizCn(n.tgId)) { try { await bizSend(n.tgId, html, kb, null, { whole: true }); return 'privado'; } catch { /* hace más de 24 h que no te escribe */ } }
+  if (n.tgId && n.rbUid && bizCn(n.tgId)) { try { const r1 = await bizSend(n.tgId, html, kb, null, { whole: true }); if (r1) return 'privado'; } catch { /* nada */ } }
   return '';
 }
 /* v625: a primeros de mes (día 5), a cada cliente de la nube: lo que entró el mes pasado. UNA vez al mes */
@@ -14010,14 +14053,39 @@ function nubeClaim0(n, m, k) {
   notifyStaff('payments', `☁️ ${n.name} dice que ya ha pagado la cuota de ${nubeMesTxt(mk)} (${nubeEur(nubeTot(n))})${pic ? ' y ha mandado la captura' : ''}: «${p.claimTxt}».\n\nNo le volveré a mandar esa cuota. ¿La marco pagada?`,
     { kb: { inline_keyboard: [[{ text: '✅ Sí, pagada (y le mando el recibo)', callback_data: `nbc:${n.id}:${mk}:t` }], [{ text: '✅ Pagada, sin mandarle nada', callback_data: `nbc:${n.id}:${mk}:s` }], [{ text: '❌ No ha pagado', callback_data: `nbc:${n.id}:${mk}:n` }]] } });
 }
+/* v642 (lo pidió el dueño: saludo, a cada uno SU factura, primero USDC y luego tarjeta): la cuota sale como una factura en imagen, en UN solo mensaje */
+const nubeHola = () => { const h = Number(new Date().toLocaleString('en-GB', { hour: '2-digit', hour12: false, timeZone: process.env.TZ || 'Europe/Madrid' })); return h < 14 ? 'Buenos días' : h < 21 ? 'Buenas tardes' : 'Buenas noches'; };
+const nubeFacNo = (n, mk) => `SP-${mk}-${String(n.id || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(-4)}`;
+function nubeBill(n, mk) { // la factura: sus conceptos, el total, cuándo vence y cómo pagar
+  const rows = (n.items || []).filter((x) => Number(x[1])).map((x) => [String(x[0]), nubeEur(x[1])]); rows.push(['Total a pagar', nubeEur(nubeTot(n)), true]);
+  const [y, m] = mk.split('-').map(Number), due = `${Math.min(Number(n.day) || 1, 28)} de ${NUBE_MES[m - 1]} de ${y}`;
+  return rowsCard(`Factura · ${n.name}`, 'PENDIENTE', [245, 158, 11], nubeEur(nubeTot(n)), `Cuota de ${nubeMesTxt(mk)} · se paga el ${due}`, rows, `${botName()} · Nº ${nubeFacNo(n, mk)} · USDC (Polygon) o tarjeta`);
+}
+async function nubeSendPic(n, png, cap, kb) { // v642: igual que nubeSend, pero con la factura en imagen (primero tu chat privado)
+  if (n.rbUid) { const u = db.users.find((x) => x.id === n.rbUid); const ch = u && userChats(u)[0]; if (ch) n.tgId = Number(ch) || n.tgId; }
+  if (!n.tgId || !png) return '';
+  if (!n.rbUid && bizCn(n.tgId)) { try { await bizPhoto(n.tgId, png, cap, kb, 'factura.png'); return 'privado'; } catch { /* más de 24 h sin escribirte: por el bot */ } }
+  try { const r = await tgPhoto(n.tgId, png, cap, kb, true); if (r) return 'bot'; } catch { /* no ha abierto el bot */ }
+  if (n.rbUid && bizCn(n.tgId)) { try { await bizPhoto(n.tgId, png, cap, kb, 'factura.png'); return 'privado'; } catch { /* nada */ } }
+  return '';
+}
 async function nubeRemind(n, mk, second, pre) {
-  const tot = nubeTot(n), url = nubeLink(n), mes = nubeMesTxt(mk);
-  const html = second
-    ? `⏰ <b>Hola ${hEsc(n.name)}, te recuerdo la cuota de ${mes}</b>\n\n${nubeLines(n)}\n💶 Total: <b>${nubeEur(tot)}</b>\n\nTodavía no nos ha llegado. Recuerda que el pago es el día ${n.day} para evitar cortes o suspensiones 🙏\n\n🪙 Paga en <b>USDC</b> (red Polygon) la cantidad <b>exacta</b> que sale en tu página 👇`
-    : pre || nubeMonth() < mk ? `☁️ <b>Hola ${hEsc(n.name)} 👋 Te dejo ya la cuota de ${mes}</b> (se paga el día ${n.day})\n\n${nubeLines(n)}\n💶 Total: <b>${nubeEur(tot)}</b>\n\n🪙 Paga en <b>USDC</b> (red Polygon) la cantidad <b>exacta</b> que sale en tu página 👇 Se confirma sola en unos minutos y te llega el recibo.\n\n¡Gracias por seguir con nosotros! 💙`
-    : `☁️ <b>Hola ${hEsc(n.name)} 👋 Hoy toca la cuota de ${mes}</b>\n\n${nubeLines(n)}\n💶 Total: <b>${nubeEur(tot)}</b>\n\n🪙 Paga en <b>USDC</b> (red Polygon) la cantidad <b>exacta</b> que sale en tu página 👇 Se confirma sola en unos minutos y te llega el recibo.\n\n¡Gracias por seguir con nosotros! 💙`;
-  const kb = url ? { inline_keyboard: [[{ text: `🪙 Pagar ${nubeEur(tot)} en USDC`, url, style: 'success' }], ...(cpStripeOk() ? [[{ text: '💳 Pagar con tarjeta', url: url + '?stripe=1' }]] : [])] } : null;
-  const via = await nubeSend(n, html + nubeWarn(n), kb);
+  const tot = nubeTot(n), url = nubeLink(n), mes = nubeMesTxt(mk), nm = hEsc(n.name), stripe = cpStripeOk();
+  const kb = url ? { inline_keyboard: [[{ text: `🪙 Pagar ${nubeEur(tot)} en USDC`, url, style: 'success' }], ...(stripe ? [[{ text: '💳 Prefiero pagar con tarjeta', url: url + '?stripe=1' }]] : [])] } : null;
+  const how = `${stripe ? '1️⃣ ' : ''}🪙 <b>USDC</b> (red Polygon): lo mejor. Pulsa el botón, envía la cantidad <b>exacta</b> que te sale y se confirma sola en unos minutos.${stripe ? '\n2️⃣ 💳 <b>Tarjeta</b>, si lo prefieres: el segundo botón.' : ''}`;
+  let via = '';
+  if (second) { // el recordatorio: amable, corto y sin repetirle la factura
+    const txt = `⏰ <b>${nubeHola()}, ${nm}</b>\n\nUn recordatorio amable: la cuota de <b>${mes}</b> (<b>${nubeEur(tot)}</b>) todavía no nos ha llegado 🙏\nRecuerda que se paga el día ${n.day} para evitar cortes o suspensiones.\n\n${how}\n\n¿Ya lo has pagado? Dímelo por aquí y lo miramos 😉`;
+    via = await nubeSend(n, txt + nubeWarn(n), kb);
+  } else {
+    const early = pre || nubeMonth() < mk;
+    const chg = nubeChanges(n), yr = nubeYear(n, mk), part = Number(((n.pays || {})[mk] || {}).partEur) || 0;
+    const cap = `☁️ <b>${nubeHola()}, ${nm} 👋</b>\n\n${yr ? yr + '\n\n' : ''}${early ? `Te dejo ya tu factura de <b>${mes}</b> (se paga el día ${n.day}).` : `Hoy toca la cuota de <b>${mes}</b>: aquí tienes tu factura.`}\n💶 Total: <b>${nubeEur(tot)}</b>${part ? ` · ya pagado ${nubeEur(part)} · <b>falta ${nubeEur(tot - part)}</b>` : ''}${chg ? '\n\n' + chg : ''}\n\n${how}\n\nAl pagar te llega el recibo aquí mismo ✅\n¡Gracias por seguir con nosotros! 💙`;
+    let png = null; try { png = nubeBill(n, mk); } catch (e) { console.error('Nube (factura):', e.message); }
+    if (png) via = await nubeSendPic(n, png, (cap + nubeWarn(n)).slice(0, 1024), kb);
+    if (!via) via = await nubeSend(n, `${cap.replace(`💶 Total:`, `${nubeLines(n)}\n💶 Total:`)}${nubeWarn(n)}`, kb); // sin imagen: la factura en texto
+    if (via) { n.billItems = (n.items || []).map((x) => [x[0], x[1]]); saveDb(); } // v643: para avisar la próxima vez si cambia algo
+  }
   if (!via) notifyStaff('payments', `☁️ No he podido mandarle a ${n.name}${n.tgUser ? ' (@' + n.tgUser + ')' : ''} el ${second ? 'segundo aviso' : 'aviso'} de la cuota de ${mes} (${nubeEur(tot)}): no ha abierto tu bot y hace más de 24 h que no te escribe por tu chat privado.\n\nMándale tú este enlace para que pague:\n${url || '(pon la dirección de tu panel en Ajustes)'}`);
   return via;
 }
@@ -14025,6 +14093,12 @@ async function nubeTick() {
   if (LIC_CLIENT || SUPERSEDED) return;
   const nb = nubeDb(), now = new Date(), mk = nubeMonth(now), d = now.getDate(), h = now.getHours();
   if (h < 10 || h >= 22) return; // de día
+  if (d >= 3 && !(nb.sum || {})[mk]) { nb.sum = { ...(nb.sum || {}), [mk]: now.toISOString() }; saveDb(); try { /* v643: el día 3, tu resumen de la nube del mes */
+    const act = nb.list.filter((n) => n.on && mk >= (n.start || nubeNext(n.day))), paid = [], late = [], next = [];
+    for (const n of act) { const p = (n.pays || {})[mk] || {}, due = Math.min(Number(n.day) || 1, 28); if (p.status === 'paid') paid.push(n); else if (due <= d) late.push(n); else next.push(n); }
+    if (act.length) { const sumE = (l) => nubeEur(l.reduce((a, n) => a + nubeTot(n), 0));
+      notifyStaff('payments', `☁️ Nube · ${nubeMesTxt(mk)}: ${paid.length} de ${act.length} pagados (${sumE(paid)})${late.length ? `\n\n⏳ Faltan (ya ha pasado su día): ${late.map((n) => `${n.name} (${nubeEur(nubeTot(n))}${((n.pays || {})[mk] || {}).claimAt ? ', dice que ya pagó' : ''})`).join(', ')}` : '\n\n✅ Nadie se ha retrasado.'}${next.length ? `\n📅 Aún no les toca: ${next.map((n) => `${n.name} (día ${n.day}, ${nubeEur(nubeTot(n))})`).join(', ')}` : ''}`); }
+  } catch (e) { console.error('Nube (resumen):', e.message); } }
   const preOn = nb.pre !== false; // v609: aviso 2 días antes (una sola vez, con sus botones)
   for (const n of nb.list) {
     if (!n.on) continue;
@@ -14057,12 +14131,14 @@ async function nubePaid(o, via) {
   const nb = nubeDb(), n = nb.list.find((x) => x.id === o.nubeId);
   o.status = 'paid'; o.paidAt = new Date().toISOString();
   if (!n) return true;
-  const p = n.pays[o.month] || (n.pays[o.month] = {}); Object.assign(p, { status: 'paid', paidAt: o.paidAt, orderId: o.id, via });
+  const p = n.pays[o.month] || (n.pays[o.month] = {}); if (p.partEur && (Number(o.amount) || 0) < nubeTot(n) - 0.01) { o.amount = Math.min(nubeTot(n), Math.round(((Number(o.amount) || 0) + Number(p.partEur)) * 100) / 100); via += ' (en varios pagos)'; } // v643: lo que pagó a medias cuenta
+  Object.assign(p, { status: 'paid', paidAt: o.paidAt, orderId: o.id, via });
+  const early0 = (() => { try { const [yy, mm] = o.month.split('-').map(Number); return Date.now() < new Date(yy, mm - 1, Math.min(Number(n.day) || 1, 28)).getTime() - 12 * 3600000; } catch { return false; } })(); // v643: ¿pagó antes de tiempo?
   addLog('ajustes', null, `☁️ ${n.name} ha pagado la cuota de ${nubeMesTxt(o.month)}: ${nubeEur(o.amount)} (${via})`, null);
   rbBillPaid(n); // v594
   setTimeout(async () => { // fuera del candado
-    const cap = `✅ <b>¡Pago recibido, ${hEsc(n.name)}!</b>\n\nCuota de <b>${nubeMesTxt(o.month)}</b> pagada:\n${nubeLines(n)}\n💶 Total: <b>${nubeEur(o.amount)}</b>\n\nGracias por seguir con nosotros 💙`;
-    let sentPic = false; try { const png = nubeCard(n, o); if (png && n.tgId && !n.rbUid) { try { await tgPhoto(n.tgId, png, cap, null, true); sentPic = true; } catch { if (bizCn(n.tgId)) { await bizPhoto(n.tgId, png, cap, null, 'recibo.png'); sentPic = true; } } } } catch (e) { console.error('Nube (recibo):', e.message); } // v625: el recibo, en imagen
+    const cap = `✅ <b>¡Pago recibido, ${hEsc(n.name)}!</b>\n\nCuota de <b>${nubeMesTxt(o.month)}</b> pagada:\n${nubeLines(n)}\n💶 Total: <b>${nubeEur(o.amount)}</b>\n\n${early0 ? `🙌 ¡Gracias por pagar antes de tiempo! Ya tienes <b>${nubeMesTxt(o.month)}</b> al día.` : 'Gracias por seguir con nosotros 💙'}`;
+    let sentPic = false; try { const png = nubeCard(n, o); if (png && n.tgId && !n.rbUid) sentPic = !!(await nubeSendPic(n, png, cap, null)); } catch (e) { console.error('Nube (recibo):', e.message); } // v625: el recibo, en imagen · v642: primero por tu chat privado
     if (!sentPic) await nubeSend(n, cap, null).catch(() => {});
     notifyStaff('payments', `☁️✅ ${n.name}${n.tgUser ? ' (@' + n.tgUser + ')' : ''} ha pagado la cuota de ${nubeMesTxt(o.month)}: ${nubeEur(o.amount)} (${via}).`);
   }, 50);
@@ -14074,8 +14150,8 @@ async function nubePage(res, pathname) {
   const n = m && nb.list.find((x) => x.id === m[1] && x.key && x.key.length === m[2].length && crypto.timingSafeEqual(Buffer.from(x.key), Buffer.from(m[2])));
   if (!n) return cpPage(res, 404, 'No encontrado', '<h1>Este enlace no existe</h1><p class="sub">Pídele uno nuevo al equipo.</p>');
   const qm = new URL('http://x' + (res.nubeQ || '/')).searchParams.get('m'), dueK = nubeDue(n); // v601: la que toca de verdad (o la que pidió él)
-  const H = hEsc, mk = qm && /^\d{4}-\d{2}$/.test(qm) && qm >= nubeCur(n) && qm <= nubeMonth(new Date(Date.now() + 70 * 86400000)) ? qm : dueK, tot = nubeTot(n), p = n.pays[mk] || {};
-  const plan = `<div class="acc">${(n.items || []).map((x) => `<div class="acc-h"><span>${H(x[0])}</span><b>${H(nubeEur(x[1]))}</b></div>`).join('')}<div class="acc-h"><span><b>Total ${H(nubeMesTxt(mk))}</b></span><b>${H(nubeEur(tot))}</b></div></div>`;
+  const H = hEsc, mk = qm && /^\d{4}-\d{2}$/.test(qm) && qm >= nubeCur(n) && qm <= nubeMonth(new Date(Date.now() + 70 * 86400000)) ? qm : dueK, p = n.pays[mk] || {}, part0 = Number(p.partEur) || 0, tot = Math.round((nubeTot(n) - part0) * 100) / 100; // v643: si ya pagó una parte, solo lo que falta
+  const plan = `<div class="acc">${(n.items || []).map((x) => `<div class="acc-h"><span>${H(x[0])}</span><b>${H(nubeEur(x[1]))}</b></div>`).join('')}${part0 ? `<div class="acc-h"><span>Ya pagado</span><b>− ${H(nubeEur(part0))}</b></div>` : ''}<div class="acc-h"><span><b>${part0 ? 'Falta' : 'Total'} ${H(nubeMesTxt(mk))}</b></span><b>${H(nubeEur(tot))}</b></div></div>`;
   if (p.status === 'paid') return cpPage(res, 200, 'Pagado', `<div class="big">✅</div><h1 class="ok">¡Cuota pagada!</h1><p class="sub">Gracias, ${H(n.name)}. La cuota de ${H(nubeMesTxt(mk))} ya está pagada.</p>${plan}`);
   const q0 = new URL('http://x' + (res.nubeQ || '/')).searchParams;
   if (q0.get('ok') && q0.get('o')) { const so = db.orders.find((x) => x.id === q0.get('o') && x.kind === 'nube' && x.nubeId === n.id && x.method === 'stripe'); if (so && so.status === 'pending' && so.extId) { try { const ss = await stripeCall('GET', `/v1/checkout/sessions/${encodeURIComponent(so.extId)}`); if (ss.payment_status === 'paid' && ss.amount_total === Math.round(so.amount * 100)) await lock(async () => { if (await nubePaid(so, 'tarjeta (Stripe)')) saveDb(); }); } catch { /* lo confirmará el aviso de Stripe */ } } if (so && so.status === 'paid') return cpPage(res, 200, 'Pagado', `<div class="big">✅</div><h1 class="ok">¡Cuota pagada!</h1><p class="sub">Gracias, ${H(n.name)}. Te llega el recibo por Telegram.</p>${plan}`); }
@@ -14090,7 +14166,7 @@ async function nubePage(res, pathname) {
   }
   const card = cpStripeOk() ? `<a class="btn2" href="/nube/${n.id}-${n.key}?stripe=1${mk !== dueK ? '&m=' + mk : ''}" style="display:block;text-align:center;margin:14px 0 4px">💳 Prefiero pagar con tarjeta</a>` : '';
   const ok = usdcOk(); if (!ok) return cpPage(res, 200, 'Pagar', `<h1>☁️ Cuota de ${H(nubeMesTxt(mk))}</h1><p class="sub">Hola, ${H(n.name)} 👋</p>${plan}${card || '<p class="sub">Escríbenos y te decimos cómo pagar.</p>'}`);
-  let o = db.orders.find((x) => x.kind === 'nube' && x.nubeId === n.id && x.month === mk && x.status === 'pending' && x.usdc && Date.now() - Date.parse(x.created) < 47 * 3600000);
+  let o = db.orders.find((x) => x.kind === 'nube' && x.nubeId === n.id && x.month === mk && x.status === 'pending' && x.usdc && Math.abs((Number(x.amount) || 0) - tot) < 0.01 && Date.now() - Date.parse(x.created) < 47 * 3600000);
   if (!o) {
     let q; try { q = await usdcQuote(tot, 'EUR'); } catch (e) { return cpPage(res, 503, 'No disponible', `<h1>Ahora mismo no se puede pagar con USDC</h1><p class="sub">${H(e.message)} Prueba en unos minutos.</p>`); }
     o = await lock(async () => { const oo = { id: 'N' + Date.now().toString(36).toUpperCase() + crypto.randomBytes(2).toString('hex').toUpperCase(), kind: 'nube', nubeId: n.id, user: n.name, month: mk, amount: tot, currency: 'EUR', method: 'usdc', status: 'pending', created: new Date().toISOString(), usdc: { micro: usdcUnique(q.micro), addr: ok.addr, rate: q.rate, exp: new Date(Date.now() + 48 * 3600000).toISOString() } }; db.orders.unshift(oo); saveDb(); return oo; });
@@ -14099,13 +14175,13 @@ async function nubePage(res, pathname) {
   return cpPage(res, 200, 'Paga con USDC', `<h1>☁️ Cuota de ${H(nubeMesTxt(mk))}</h1><p class="sub">Hola, ${H(n.name)} 👋</p>${plan}
     <p class="sub">1️⃣ En tu cartera o exchange elige <b>USDC</b> y la red <b style="color:#c4b5fd">Polygon</b> (en algunos sitios sale como «MATIC» o «POL»).</p>
     <p class="sub">2️⃣ Envía <b>exactamente</b> esta cantidad (con todos sus decimales):</p><p style="text-align:center;margin:6px 0 4px"><b class="code" style="font-size:30px">${H(amt)} USDC</b></p>
-    <p class="sub" style="font-size:13px;opacity:.8;text-align:center">Si tu exchange cobra comisión, que a la dirección <b>le llegue</b> esta cantidad exacta, ni más ni menos.</p>
+    <p class="sub" style="font-size:13px;opacity:.8;text-align:center">Si tu exchange cobra comisión, que a la dirección <b>le llegue</b> esta cantidad exacta, ni más ni menos.</p><details style="margin:8px 0"><summary class="sub" style="cursor:pointer">🤔 ¿No sabes pagar en USDC?</summary><p class="sub" style="font-size:14px">1️⃣ En tu exchange (Binance, Coinbase, Bit2Me…) compra <b>USDC</b> (1 USDC ≈ 1 $).<br>2️⃣ Ve a «Enviar / Retirar» USDC y elige la red <b>Polygon</b> (MATIC o POL).<br>3️⃣ Pega la dirección de abajo y la cantidad exacta. Se confirma solo en unos minutos.<br>¿Prefieres no liarte? Paga con tarjeta 💳</p></details>
     <p class="sub">3️⃣ A esta dirección (cópiala o escanea el código):</p><div style="background:#fff;border-radius:14px;padding:10px;width:200px;margin:8px auto">${qrSvg(o.usdc.addr)}</div>
     <p style="text-align:center;margin:6px 0 14px"><b class="code" style="font-size:14px;word-break:break-all">${H(o.usdc.addr)}</b></p>
     <p class="sub">⚠️ Solo <b>USDC</b> y solo por la red <b>Polygon</b>. Otra moneda (<b>USDT no</b>), otra red u otra cantidad no llega y se pierde (habría que pagar otra vez).</p>${n.payNote ? `<p class="sub" style="background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.4);border-radius:12px;padding:10px 12px">⚠️ <b>${H(n.name)}, ojo:</b> ${/usdt/i.test(n.payNote) ? 'paga en <b>USDC</b> (red Polygon), <b>no en USDT</b>.' : H(n.payNote)}</p>` : ''}
     <p class="sub">4️⃣ Listo: esta página se actualiza sola. En 1-2 minutos se confirma y te llega el recibo por Telegram ✅</p>${card}<meta http-equiv="refresh" content="30">`);
 }
-const nubeView = () => { const nb = nubeDb(), mk = nubeMonth(); return { testi: db.settings.testi || [], cond: nb.cond || '', month: mk, monthTxt: nubeMesTxt(mk), usdc: !!usdcOk(), stripe: cpStripeOk(), list: nb.list.map((n) => ({ cond: n.cond || '', start: n.start || nubeNext(n.day), startTxt: nubeMesTxt(n.start || nubeNext(n.day)), cur: nubeDue(n), curTxt: nubeMesTxt(nubeDue(n)), payNote: n.payNote || '', id: n.id, name: n.name, tgUser: n.tgUser || '', tgId: n.tgId || '', items: n.items || [], total: nubeTot(n), day: n.day || 1, on: n.on !== false, link: nubeLink(n), now: n.pays[nubeDue(n)] || {}, hist: Object.entries(n.pays || {}).filter(([, v]) => v.status === 'paid').map(([k, v]) => ({ m: k, t: nubeMesTxt(k), at: v.paidAt, via: v.via })).sort((a, b) => b.m.localeCompare(a.m)).slice(0, 12) })) }; };
+const nubeView = () => { const nb = nubeDb(), mk = nubeMonth(); return { testi: db.settings.testi || [], cond: nb.cond || '', month: mk, monthTxt: nubeMesTxt(mk), usdc: !!usdcOk(), stripe: cpStripeOk(), list: nb.list.map((n) => ({ cond: n.cond || '', start: n.start || nubeNext(n.day), startTxt: nubeMesTxt(n.start || nubeNext(n.day)), cur: nubeDue(n), curTxt: nubeMesTxt(nubeDue(n)), payNote: n.payNote || '', note: n.note || '', id: n.id, name: n.name, tgUser: n.tgUser || '', tgId: n.tgId || '', items: n.items || [], total: nubeTot(n), day: n.day || 1, on: n.on !== false, link: nubeLink(n), now: n.pays[nubeDue(n)] || {}, hist: Object.entries(n.pays || {}).filter(([, v]) => v.status === 'paid').map(([k, v]) => ({ m: k, t: nubeMesTxt(k), at: v.paidAt, via: v.via })).sort((a, b) => b.m.localeCompare(a.m)).slice(0, 12) })) }; };
 route('GET', '/api/nube', SUPER, () => nubeView());
 route('GET', '/api/testi', SUPER, () => ({ list: db.settings.testi || [] })); // v624: testimonios (con permiso) que usa la IA
 route('POST', '/api/testi', SUPER, ({ me, body }) => lock(async () => { const L = String((body || {}).text || '').split('\n').map((x) => x.trim()).filter(Boolean).slice(0, 20).map((x) => x.slice(0, 200)); db.settings.testi = L; addLog('ajustes', null, `⭐ Testimonios para la IA: ${L.length}`, me); saveDb(); return { ok: true, list: L }; }));
@@ -18273,6 +18349,7 @@ function aiLibro(kind) {
   L.push('- SERVIDOR PARA 100 CLIENTES (v619, lo mandó el dueño): lo que tiene que tener un servidor para unos 100 clientes (a la vez, unas 35 personas): conexión de 1 Gbit/s con tráfico ilimitado (es lo más importante: cada persona viendo gasta de 10 a 20 Mbit/s en Full HD y bastante más en 4K); procesador Intel Core i7 de 6ª generación o más nuevo (por ejemplo i7-6700 o i7-7700; un Ryzen 5/7 o un Xeon E3 v5/v6 también valen) con gráfica integrada, para convertir el vídeo cuando el aparato del cliente no puede con el original; 32 GB de RAM (64 GB va más holgado); discos SSD, mejor 2 x 512 GB, para la caché de la nube. Ejemplos: Hetzner, en su subasta de servidores (Server Auction), un i7-7700 con 32 GB y 2 x 512 GB SSD por unos 87 € al mes sin IVA (el precio de la subasta cambia cada día); u Ikoula, el Agile M3, unos 58 € al mes. Con 4K a la vez caben menos personas. Si pregunta qué servidor contratar, dale estas características y estos ejemplos, y dile que si tiene dudas nos mande el enlace del que ha visto y se lo miramos. Si te pega o te dice las características de un servidor, usa SIEMPRE evaluar_servidor y dile si vale.');
   L.push('- MONTAJE BIEN EXPLICADO (v616, caso MULLER 2, lo pidió el dueño): antes de dar precios de la nube o del montaje, pregunta SIEMPRE, una cosa cada vez y de forma natural: cuántos clientes tiene (o quiere tener), qué plataforma quiere (Emby, Jellyfin, Plex o varias: hace falta un servidor por plataforma) y qué necesita (nube + montaje, solo el montaje porque ya tiene su nube, o solo la nube con token). Si no sabe lo que quiere, explícale las tres opciones en corto y pregúntale. Cada servidor aguanta unos 100 clientes (a la vez, unas 35 personas). En el presupuesto pon SIEMPRE la nube (100 € al mes por servidor), no solo el montaje y el mantenimiento, y da los totales en números: con 1 servidor, el primer mes 160 € (nube 100 + montaje 60) y desde el segundo 130 € al mes (nube 100 + mantenimiento 30), más el servidor. Nunca digas «precio del día» a secas: explica que el servidor es el ordenador donde funciona su Emby, que se alquila por meses (el Agile M3 de Ikoula, unos 58 € al mes), que lo puede contratar él y darnos acceso, o lo contratamos nosotros y le cobramos lo que cueste ese mes. El panel de gestión es opcional (25 € al mes).');
   L.push('- QUIERE LA NUBE (v615, caso MULLER; v625: mucha gente no dirá «nube»): si alguien pide «catálogo / contenido / material / bibliotecas / pelis y series para mi server (Emby, Jellyfin, Plex) o para mi negocio», «llenar mi servidor», «¿vendéis el catálogo / el contenido?», «proveedor de contenido», «almacenamiento con pelis», «drive», «la nube», «un token», «rclone» o «unidad compartida», NO quiere una cuenta: quiere LA NUBE, nuestro catálogo para conectarlo a SU servidor. No le des las tarifas de cuentas ni la prueba gratis. Explícale en corto qué es la Nube, dile que el precio depende de lo que necesite y que le escribe una persona del equipo, pregúntale qué servidor usa y para cuántos usuarios, y avisa al dueño con avisar_dueno.');
+  L.push('- NUBE · COBROS (v643): la cuota les llega como factura en imagen con saludo, primero USDC y luego «Prefiero pagar con tarjeta». Si dicen «no sé pagar en USDC», el panel les manda 3 pasos (comprar USDC en su exchange, enviar por la red Polygon, la cantidad exacta) y la opción de tarjeta. Si preguntan «¿qué te he pagado?», el panel les manda sus últimos pagos. Si pagan una parte, el panel les dice cuánto falta con su botón. Si cambia un concepto (p. ej. el servidor de MULLER), la factura lo avisa («antes 47 €»). Tú no inventes importes: si no cuadra, pasar_a_persona.');
   L.push('- CASO MIGUEL (v636, salió bien, el dueño lo quiere así): «me va regular, se ralentiza la imagen en las pelis, antes me iba bien» es un FALLO, no un saludo: nada de menú. Lo que funcionó: resetear su cuenta, probarla, decirle que el servidor va bien y que seguramente es la app de SU aparato (por ejemplo la TV Philips), y pedirle que cierre la app del todo, espere un minuto y vuelva a entrar.');
   L.push('- CASO MIGUEL · cuando ya le funciona: alégrate UNA sola vez, en una frase. Si luego sigue diciendo cosas contentas («de puta madre», «ahora sí que sí», «y encima en 4K»), NO es una pregunta: no mandes instrucciones ni más «me alegro»; basta con un ❤️ o, como mucho, «¡Eso es, a disfrutar! 🍿». Con «y encima en 4K» está presumiendo de que va en 4K, no pide ayuda.');
   L.push('- CASO MIGUEL · calidad en la app de Emby (si la pregunta): en la app › Ajustes › Reproducción salen 3 opciones de calidad (red local, internet y la máxima de transmisión). Ponlas las 3 en lo más alto (o «Máxima»/«Auto»): así no intenta bajar la calidad, que en nuestros servidores puede dar cortes. Si dice que no le sale «calidad remota», dile que es eso mismo, con otro nombre. Si ya le va bien, dile que no hace falta tocar nada.');
