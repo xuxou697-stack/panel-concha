@@ -9617,10 +9617,39 @@ const WEB_TIP = 'Estás viendo desde el navegador y este vídeo necesita convert
 /** v253: le explica también por el bot de Telegram por qué se le ha parado (como mucho una vez cada 30 minutos) */
 const tcBotAt = new Map();
 const webWarn = new Map(); // cliente -> { at: cuándo se le avisó en el navegador, last: última vez visto convirtiendo }
-function tcBot(c, why) {
+/* v648 (lo pidió el dueño: «la solución no es cortarle, es explicarle»): cada vez que se para, en su pantalla Y en su bot le decimos QUÉ hacer según SU aparato; si vuelve a pasar, se le avisa de que se le seguirá cortando hasta que ponga bien la calidad */
+const tcCutN = new Map(); // veces que se le ha parado hoy, por cliente
+function tcCutCount(c) { const k = `${c.id}:${today()}`, n = (tcCutN.get(k) || 0) + 1; tcCutN.set(k, n); if (tcCutN.size > 5000) tcCutN.clear(); return n; }
+function tcGuide(x) { // dónde se cambia la calidad, según la app que usa
+  const a = `${(x && x.Client) || ''} ${(x && x.DeviceName) || ''}`;
+  if (/moonfin/i.test(a)) return 'Ajustes › Reproducción › «Bitrate máximo»: ponlo en el más alto';
+  if (/samsung|tizen|\blg\b|webos/i.test(a)) return 'en la app de Emby de la tele: ⚙️ Ajustes › Reproducción › «Calidad de internet» y «Calidad en red local» en MÁXIMA';
+  if (/android ?tv|fire ?tv|firetv|shield|tv ?box|mi box|chromecast|google tv/i.test(a)) return 'en la app: ⚙️ Ajustes › Reproducción › las opciones de calidad en MÁXIMA (no «Auto»)';
+  if (/android|ios|iphone|ipad/i.test(a)) return 'en la app: ⚙️ Ajustes › Reproducción › calidad con wifi y con datos en MÁXIMA';
+  return '⚙️ Ajustes › Reproducción › las opciones de calidad en MÁXIMA (no «Auto»)';
+}
+const tcIsTitle = (cause, x) => ['video', 'audio', 'container'].includes(cause.kind) || /DirectPlay/i.test(JSON.stringify(((x || {}).TranscodingInfo || {}).TranscodeReasons || [])); // el problema es el archivo, no la calidad
+function tcScreenMsg(cause, x, n, fallback) { // lo que le sale en la pantalla (corto)
+  const g = tcGuide(x);
+  if (cause.kind !== 'subs' && tcIsTitle(cause, x)) return { h: 'Este título no va bien en tu aparato', t: `Tu aparato no lo reproduce tal cual y tendría que convertirse. Prueba otro título o avísanos en el bot (🛠️ Fallos) y lo revisamos. Si no, revisa también: ${g}.` };
+  if (cause.kind === 'subs') return { h: 'Cambia los subtítulos', t: TC_FIX_SUBS };
+  if (cause.kind === 'quality' || cause.kind === 'other') return n >= 2
+    ? { h: `⚠️ Tu calidad sigue en «Auto» (${n}ª vez hoy)`, t: `Hasta que no pongas la calidad al MÁXIMO se te va a seguir cortando. Arréglalo: ${g}. Después vuelve a darle a reproducir.` }
+    : { h: 'Tu app está en calidad «Auto»', t: `Eso obliga al servidor a convertir el vídeo y por eso se ha parado. Arréglalo en 10 segundos: ${g}. Después vuelve a darle a reproducir 🍿` };
+  return { h: 'Por qué se ha parado', t: fallback };
+}
+function tcBot(c, why, x, n, cause) {
   const a = db.settings.alerts.transcode;
   if (a.bot === false || !c.tgChat || !db.settings.notices.telegram.token) return;
-  const last = tcBotAt.get(c.id) || 0; if (why !== 'loop' && Date.now() - last < 30 * 60000) return;
+  const last = tcBotAt.get(c.id) || 0; if (why !== 'loop' && Date.now() - last < (why === 'cut' || why === 'title' ? 3 : 30) * 60000) return; // v648: cada vez que se para (no repetido en 3 min)
+  if (why === 'cut' || why === 'title') { tcBotAt.set(c.id, Date.now()); const g = tcGuide(x);
+    const t = why === 'title'
+      ? `⏸️ <b>Te hemos parado el vídeo, no es un fallo</b>\n\n${hEsc((cause && cause.text) || 'Ese título')}: tu aparato no lo reproduce tal cual y tendría que convertirse, y eso satura el servidor para todos.\n\n✅ Prueba otro título, o pulsa «🛠️ Más ayuda» y avísanos de cuál es para revisarlo.\n💡 Y de paso revisa la calidad: ${hEsc(g)}.`
+      : (n || 1) >= 2
+      ? `⚠️ <b>Se te ha vuelto a parar (${n}ª vez hoy)</b>\n\nTu app <b>sigue con la calidad en «Auto»</b>. Hasta que no la pongas al <b>MÁXIMO</b>, se te va a seguir cortando 🙏\n\n✅ Así se arregla (10 segundos):\n👉 ${hEsc(g)}\n\nDespués vuelve a darle a reproducir. Si ya lo has puesto y sigue pasando, pulsa «🛠️ Más ayuda».`
+      : `⏸️ <b>Te hemos parado el vídeo, no es un fallo</b>\n\nTu app tiene la <b>calidad en «Auto»</b> y eso obliga al servidor a convertir el vídeo (lo satura para todos).\n\n✅ Arréglalo en 10 segundos:\n👉 ${hEsc(g)}\n\nDespués vuelve a darle a reproducir y irá perfecto 🍿`;
+    tg('sendMessage', { chat_id: c.tgChat, text: t, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: '🛠️ Más ayuda', callback_data: 'bm:problemas' }, { text: '🏠 Menú', callback_data: 'bm:menu' }]] } }).catch(() => {});
+    return; }
   tcBotAt.set(c.id, Date.now());
   const app = appOf(db.servers.find((v) => v.id === c.serverId));
   const t = why === 'loop'
@@ -9785,7 +9814,11 @@ async function monitor() {
             const cause = tcCause(x);
             try { tcStat(s, x, c, cause); } catch { /* la estadística no frena la vigilancia */ }
             const stopMsg = cause.kind === 'subs' ? TC_FIX_SUBS : cfg.transcode.message;
+            let tcN = 0, scr = null; // v648
             let action = 'Solo aviso';
+            /* v647 (revisión del 2/1, el 145 se cayó): la excepción de las Samsung es SOLO para la TV Samsung y SOLO si no baja la resolución (lo que dijo el socio). Desde otro aparato de esa cuenta, o si baja de 4K a 1080p, o con el servidor saturado, se corta como siempre */
+            let samOk = false; try { const vv = videoInfo(x), down = vv.trHeight && vv.height && vv.trHeight < vv.height - 40; samOk = tcAllowed(c) && c.tcOk !== true && SAMSUNG_RE.test(`${x.DeviceName || ''} ${x.Client || ''}`) && !down && cause.kind !== 'quality' && cause.kind !== 'subs' && !tcBusy.has(s.id); if (c.tcOk === true) samOk = true; } catch { /* nada */ }
+            if (samOk) action = c.tcOk === true ? 'Permitido a este cliente (lo pusiste tú)' : 'TV Samsung sin bajar la resolución: se le deja (excepción)';
             // v253: en el navegador (Emby Web, Chrome, Brave…) muchos vídeos no se pueden ver sin convertir: ahí no se corta, se le explica que use la app
             const web = /\bweb\b|chrome|firefox|safari|edge|brave|opera|navegador/i.test(`${x.Client || ''} ${x.DeviceName || ''}`);
             const wk = `w:${s.id}:${c.id}`, w = webWarn.get(wk), graceMs = (cfg.transcode.webGrace ?? 5) * 60000;
@@ -9799,21 +9832,22 @@ async function monitor() {
               tcBot(c, 'web');
             } else if (cfg.transcode.stop && web && !strict && cause.kind !== 'subs' && cfg.transcode.webSoft !== false && w && now - w.at < graceMs) {
               w.last = now; continue; // dentro de los minutos de margen tras el aviso
-            } else if (cfg.transcode.stop) {
+            } else if (cfg.transcode.stop && !samOk) {
               // v254: si después del aviso sigue (o vuelve) convirtiendo, se le corta como en las apps
               if (w && web) w.last = now;
               try {
-                await stopSession(s, x, stopMsg); action = strict && web ? (tcBusy.has(s.id) ? 'Servidor saturado: detenida al momento' : 'Servidor protegido: detenida al momento') : w && web ? 'Navegador: siguió tras el aviso, detenida' : 'Reproducción detenida'; live = live.filter((y) => y !== x);
+                tcN = tcCutCount(c); scr = tcScreenMsg(cause, x, tcN, stopMsg);
+                await stopSession(s, x, scr.t); action = strict && web ? (tcBusy.has(s.id) ? 'Servidor saturado: detenida al momento' : 'Servidor protegido: detenida al momento') : w && web ? 'Navegador: siguió tras el aviso, detenida' : 'Reproducción detenida'; live = live.filter((y) => y !== x);
                 // el mensaje se repite con la reproducción ya parada, para que le dé tiempo a leerlo y no piense que es un fallo del servidor
-                const msg = stopMsg;
-                setTimeout(() => { emby(s, 'POST', `/Sessions/${x.Id}/Message`, { Header: 'Por qué se ha parado', Text: msg, TimeoutMs: 60000 }).catch(() => {}); }, 2500);
+                const msg = scr.t, hdr = scr.h;
+                setTimeout(() => { emby(s, 'POST', `/Sessions/${x.Id}/Message`, { Header: hdr, Text: msg, TimeoutMs: 60000 }).catch(() => {}); }, 2500);
                 // v257: si el mismo aparato vuelve a convertir una y otra vez (app que reintenta sola), se le saca de la cuenta
                 const lk = `${s.id}:${c.id}:${x.DeviceId || x.DeviceName || ''}`;
                 const cuts = (tcLoop.get(lk) || []).filter((t) => now - t < 15 * 60000); cuts.push(now); tcLoop.set(lk, cuts);
                 if (cfg.transcode.loopOut !== false && cuts.length >= 5 && x.DeviceId) {
                   try { await logoutDevice(s, x, 'Tu aparato volvía a convertir el vídeo una y otra vez. Se ha cerrado la sesión: entra de nuevo y pon la calidad al máximo.'); action = `Aparato desconectado: seguía en bucle (${cuts.length} cortes en 15 min)`; tcLoop.delete(lk); tcBot(c, 'loop'); }
-                  catch { tcBot(c, cause.kind === 'subs' ? 'subs' : 'cut'); }
-                } else tcBot(c, cause.kind === 'subs' ? 'subs' : 'cut');
+                  catch { tcBot(c, cause.kind === 'subs' ? 'subs' : tcIsTitle(cause, x) ? 'title' : 'cut', x, tcN, cause); }
+                } else tcBot(c, cause.kind === 'subs' ? 'subs' : tcIsTitle(cause, x) ? 'title' : 'cut', x, tcN, cause); // v648: cada vez, con lo que tiene que hacer
               } catch (e) { action = 'No se pudo detener'; }
             } else if (tipped) action = 'Aviso de calidad en su pantalla';
             events.push({ type: 'transcode', c, s, action, device: x.DeviceName || '', app: x.Client || '', item: sessionTitle(x), cause: cause.kind, causeText: cause.text, detail: tcDetail(x), sid: x.Id, dev: x.DeviceId || '',
